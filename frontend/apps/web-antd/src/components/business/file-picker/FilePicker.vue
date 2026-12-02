@@ -131,11 +131,11 @@ defineExpose({
               class="size-10 text-white"
             />
           </div>
-          <div class="flex flex-col items-center gap-1.5">
-            <span class="text-xl font-bold text-foreground">
+          <div class="flex flex-col items-center gap-1.5 text-center">
+            <span class="text-center text-xl font-bold text-foreground">
               {{ $t('shared.filePicker.releaseToUpload') }}
             </span>
-            <span class="text-sm text-muted-foreground">
+            <span class="text-center text-sm text-muted-foreground">
               {{ $t('shared.filePicker.dropFilesAnywhere') }}
             </span>
           </div>
@@ -300,12 +300,12 @@ defineExpose({
       <!-- ========= Lower section: File list / 下半区：文件列表 ========= -->
       <div class="flex flex-1 flex-col gap-3 pt-4">
         <!-- Toolbar / 工具栏 -->
-        <div class="flex items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
           <Input
             v-model:value="searchKeyword"
             :placeholder="$t('shared.filePicker.searchPlaceholder')"
             allow-clear
-            class="max-w-[320px] flex-1"
+            class="w-full min-w-0 sm:max-w-[320px] sm:flex-1"
             @press-enter="handleSearch"
           >
             <template #prefix>
@@ -363,7 +363,10 @@ defineExpose({
                 <Col
                   v-for="({ file, previewSrc }, idx) in filesWithPreview"
                   :key="file.id"
-                  :span="4"
+                  :xs="12"
+                  :sm="8"
+                  :md="6"
+                  :lg="4"
                   :style="{ '--fp-i': idx }"
                 >
                   <!-- File card: click entire card to select/deselect / 文件卡片：点击整张卡片即选中/取消选中 -->
