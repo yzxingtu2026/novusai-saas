@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import type { AttachmentInfo } from '#/types/attachment';
+
 import { mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
 
@@ -40,7 +42,7 @@ const buildCoreState = () => ({
   currentPage: ref(1),
   effectiveMaxFileSize: ref(1024),
   errorCount: ref(0),
-  files: ref([]),
+  files: ref<AttachmentInfo[]>([]),
   getPreviewUrl: vi.fn(() => ''),
   handleCategoryChange: vi.fn(),
   handleConfirm: vi.fn(),
@@ -241,8 +243,24 @@ vi.mock('ant-design-vue', () => {
 
   const Col = defineComponent({
     name: 'ColStub',
-    setup(_, { slots }) {
-      return () => h('div', slots.default?.());
+    props: {
+      xs: { required: true, type: Number },
+      sm: { required: true, type: Number },
+      md: { required: true, type: Number },
+      lg: { required: true, type: Number },
+    },
+    setup(props, { slots }) {
+      return () =>
+        h(
+          'div',
+          {
+            'data-xs': props.xs,
+            'data-sm': props.sm,
+            'data-md': props.md,
+            'data-lg': props.lg,
+          },
+          slots.default?.(),
+        );
     },
   });
 
@@ -330,6 +348,52 @@ describe('filePicker shell slice', () => {
     await nextTick();
 
     expect(wrapper.text()).not.toContain('shared.filePicker.releaseToUpload');
+  });
+
+  it('centers drag overlay text and keeps toolbar search full-width on narrow screens', () => {
+    coreState.current = createCoreState({
+      isDragOver: ref(true),
+    });
+
+    const wrapper = mountFilePicker();
+    const overlayTitle = wrapper.find('span.text-center.text-xl');
+    const overlayHint = wrapper.find('span.text-center.text-sm');
+    const searchInput = wrapper.findComponent({ name: 'InputStub' });
+    const toolbar = searchInput.element.parentElement;
+
+    expect(overlayTitle.exists()).toBe(true);
+    expect(overlayHint.exists()).toBe(true);
+    expect(searchInput.classes()).toContain('w-full');
+    expect(searchInput.classes()).toContain('min-w-0');
+    expect(toolbar?.className).toContain('flex-wrap');
+    expect(toolbar?.className).toContain('sm:flex-nowrap');
+  });
+
+  it('uses responsive grid columns for six attachments', () => {
+    const files = Array.from({ length: 6 }, (_, index) => ({
+      id: index + 1,
+      name: `file-${index + 1}.txt`,
+      size: 128,
+      visibility: 'private' as const,
+      status: 'active',
+      createdAt: '2026-01-01',
+    }));
+    coreState.current = createCoreState({
+      files: ref(files),
+    });
+
+    const wrapper = mountFilePicker();
+    const columns = wrapper.findAll('[data-xs]');
+
+    expect(columns).toHaveLength(6);
+    expect(
+      columns.map((column) => [
+        column.attributes('data-xs'),
+        column.attributes('data-sm'),
+        column.attributes('data-md'),
+        column.attributes('data-lg'),
+      ]),
+    ).toEqual(Array.from({ length: 6 }, () => ['12', '8', '6', '4']));
   });
 
   it('renders upload queue only when tasks exist', async () => {
