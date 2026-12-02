@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 
+import type { AttachmentInfo } from '#/types/attachment';
+
 import { mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { AttachmentInfo } from '#/types/attachment';
 
 import FilePicker from '../FilePicker.vue';
 
@@ -244,10 +244,10 @@ vi.mock('ant-design-vue', () => {
   const Col = defineComponent({
     name: 'ColStub',
     props: {
-      xs: Number,
-      sm: Number,
-      md: Number,
-      lg: Number,
+      xs: { required: true, type: Number },
+      sm: { required: true, type: Number },
+      md: { required: true, type: Number },
+      lg: { required: true, type: Number },
     },
     setup(props, { slots }) {
       return () =>
