@@ -13,27 +13,12 @@ from pydantic import Field
 from app.core.base_schema import BaseSchema
 from app.core.identity_snapshot import snapshot_has_key, snapshot_value
 from app.operation_log_module_resolution import resolve_operation_log_module
-
-
-def _translate_log_field(key: str, prefix: str) -> str | None:
-    """
-    翻译日志字段 / Translate log field by i18n.
-
-    Args:
-        key: 字段值，如 "auth", "create" / Field value, e.g. "auth", "create"
-        prefix: i18n key 前缀，如 "enum.log_module" / i18n key prefix, e.g. "enum.log_module"
-
-    Returns:
-        翻译后的文本，无翻译时返回原值 / Translated text, or original if no translation.
-    """
-    if not key:
-        return None
-    from app.core.i18n import _
-
-    i18n_key = f"{prefix}.{key}"
-    translated = _(i18n_key)
-    # 如果翻译结果与 key 相同，说明无翻译，返回原值
-    return key if translated == i18n_key else translated
+from app.operation_log_translation import (
+    translate_log_field as _translate_log_field,
+)
+from app.operation_log_translation import (
+    translate_operation_log_action,
+)
 
 
 def _resolve_identity_fields(
@@ -172,7 +157,7 @@ class OperationLogResponse(BaseSchema):
             module=effective_module,
             module_label=_translate_log_field(effective_module, "enum.log_module"),
             action=log.action,
-            action_label=_translate_log_field(log.action, "enum.operation"),
+            action_label=translate_operation_log_action(log.action, effective_module),
             resource=log.resource,
             method=log.method,
             path=log.path,
@@ -251,7 +236,7 @@ class OperationLogListResponse(BaseSchema):
             module=effective_module,
             module_label=_translate_log_field(effective_module, "enum.log_module"),
             action=log.action,
-            action_label=_translate_log_field(log.action, "enum.operation"),
+            action_label=translate_operation_log_action(log.action, effective_module),
             resource=log.resource,
             method=log.method,
             path=log.path,

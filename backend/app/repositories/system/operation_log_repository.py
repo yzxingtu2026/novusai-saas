@@ -8,11 +8,22 @@ Provides operation log data access operations.
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, case, delete, func, not_, or_, select, true
 
 from app.core.base_repository import BaseRepository
 from app.enums.log import UserTypeEnum
 from app.models.system.operation_log import OperationLog
+from app.operation_log_module_resolution import (
+    _INVALID_MODULE_VALUES,
+    _MODULE_VALUE_ALIASES,
+    _PATH_PREFIX_MODULE_ALIASES,
+    _ROUTE_MODULE_ALIASES,
+)
+from app.operation_log_translation import (
+    iter_translated_module_actions,
+    iter_translated_operation_log_actions,
+    iter_translated_operation_log_modules,
+)
 from app.schemas.common.query import FilterOp, FilterRule, QuerySpec
 
 
@@ -26,6 +37,219 @@ class OperationLogRepository(BaseRepository[OperationLog]):
     """
 
     model = OperationLog
+
+    @staticmethod
+    def _escaped_ilike_pattern(value: Any) -> str:
+        escaped = str(value).replace("%", r"\%").replace("_", r"\_")
+        return f"%{escaped}%"
+
+    @staticmethod
+    def _sql_raw_normalize_token(column):
+        """Normalize a token before applying the resolver's alias table."""
+        normalized = func.regexp_replace(
+            func.lower(func.trim(column)),
+            "[^a-z0-9]+",
+            "_",
+            "g",
+        )
+        normalized = func.btrim(normalized, "_")
+        return case((normalized == "", None), else_=normalized)
+
+    @classmethod
+    def _sql_apply_module_aliases(cls, normalized):
+        return case(
+            *[
+                (normalized == source, target)
+                for source, target in _MODULE_VALUE_ALIASES.items()
+            ],
+            else_=normalized,
+        )
+
+    @classmethod
+    def _sql_normalize_token(cls, column):
+        """Mirror normalize_operation_log_module in a PostgreSQL expression."""
+        return cls._sql_apply_module_aliases(cls._sql_raw_normalize_token(column))
+
+    def _path_module_expression(self, route_module=None):
+        path = self.model.path
+        prefix_cases = []
+        for prefix, module in _PATH_PREFIX_MODULE_ALIASES:
+            if prefix.endswith("/"):
+                prefix_cases.append((path.startswith(prefix), module))
+            else:
+                prefix_cases.append(
+                    (
+                        or_(path == prefix, path.startswith(f"{prefix}/")),
+                        module,
+                    )
+                )
+
+        # After known prefixes, mirror infer_operation_log_module_from_path by
+        # removing route-scope segments and taking the first remaining segment.
+        if route_module is None:
+            remaining = func.regexp_replace(
+                func.coalesce(path, ""),
+                r"^/?(?:(?:api|internal|v1|v2|ws|admin|tenant|user|public|[0-9]+|\{[^/]+\})/)*",
+                "",
+            )
+            route_segment = func.split_part(remaining, "/", 1)
+            route_module = self._sql_normalize_token(route_segment)
+        else:
+            route_module = self._sql_apply_module_aliases(route_module)
+        route_module = case(
+            *[
+                (route_module == source, target)
+                for source, target in _ROUTE_MODULE_ALIASES.items()
+            ],
+            (
+                route_module.endswith("ies"),
+                func.substr(route_module, 1, func.length(route_module) - 3) + "y",
+            ),
+            (
+                and_(
+                    route_module.endswith("s"),
+                    not_(route_module.endswith("ss")),
+                    not_(route_module.endswith("us")),
+                ),
+                func.substr(route_module, 1, func.length(route_module) - 1),
+            ),
+            else_=route_module,
+        )
+        return case(*prefix_cases, else_=route_module)
+
+    def _operation_log_tokens(self):
+        remaining = func.regexp_replace(
+            func.coalesce(self.model.path, ""),
+            r"^/?(?:(?:api|internal|v1|v2|ws|admin|tenant|user|public|[0-9]+|\{[^/]+\})/)*",
+            "",
+        )
+        return (
+            select(
+                self._sql_raw_normalize_token(self.model.module).label("module"),
+                self._sql_raw_normalize_token(
+                    func.split_part(func.coalesce(self.model.resource, ""), ":", 1)
+                ).label("resource"),
+                self._sql_raw_normalize_token(func.split_part(remaining, "/", 1)).label(
+                    "path"
+                ),
+            )
+            .correlate(self.model)
+            .lateral("operation_log_tokens")
+        )
+
+    def _effective_module_expression(self, tokens):
+        module = self._sql_apply_module_aliases(tokens.c.module)
+        resource = self._sql_apply_module_aliases(tokens.c.resource)
+        invalid_values = tuple(_INVALID_MODULE_VALUES)
+        explicit_module = and_(
+            self.model.module.is_not(None),
+            func.trim(self.model.module) != "",
+        )
+        explicit_valid = and_(
+            module.is_not(None),
+            not_(module.in_(invalid_values)),
+        )
+        resource_valid = and_(
+            resource.is_not(None),
+            resource != "",
+            not_(resource.in_(invalid_values)),
+        )
+        return case(
+            (explicit_module, case((explicit_valid, module), else_=None)),
+            (resource_valid, resource),
+            else_=self._path_module_expression(tokens.c.path),
+        )
+
+    def _translated_module_codes(self, pattern: str) -> list[str]:
+        return [
+            code
+            for code, label in iter_translated_operation_log_modules()
+            if pattern.casefold() in label.casefold()
+        ]
+
+    def _translated_action_codes(
+        self, pattern: str
+    ) -> tuple[list[str], list[tuple[str, str]]]:
+        generic_translations = list(iter_translated_operation_log_actions())
+        generic_codes = [
+            action
+            for action, label in generic_translations
+            if pattern.casefold() in label.casefold()
+        ]
+        generic_code_set = {
+            action for action, label in generic_translations if label != action
+        }
+        module_actions = [
+            (module, action)
+            for module, action, label in iter_translated_module_actions()
+            if action not in generic_code_set and pattern.casefold() in label.casefold()
+        ]
+        return generic_codes, module_actions
+
+    def _apply_operation_log_label_filter(
+        self,
+        query,
+        rule: FilterRule,
+        module_expression,
+    ):
+        pattern = self._escaped_ilike_pattern(rule.value)
+        if rule.field == "module":
+            predicates = [
+                self.model.module.ilike(pattern, escape="\\"),
+                module_expression.ilike(pattern, escape="\\"),
+            ]
+            translated_codes = self._translated_module_codes(str(rule.value))
+            if translated_codes:
+                predicates.append(module_expression.in_(translated_codes))
+        else:
+            generic_actions, module_actions = self._translated_action_codes(
+                str(rule.value)
+            )
+            predicates = [self.model.action.ilike(pattern, escape="\\")]
+            predicates.extend(self.model.action == action for action in generic_actions)
+            actions_by_module: dict[str, list[str]] = {}
+            for module, action in module_actions:
+                actions_by_module.setdefault(module, []).append(action)
+            predicates.extend(
+                and_(
+                    module_expression == module,
+                    self.model.action.in_(actions),
+                )
+                for module, actions in actions_by_module.items()
+            )
+        return query.where(or_(*predicates))
+
+    def _apply_filters(self, query, rules, allowed_fields):
+        label_rules = [
+            rule
+            for rule in rules
+            if rule.field in {"module", "action"}
+            and rule.op in {FilterOp.like, FilterOp.ilike}
+        ]
+        if not label_rules:
+            return super()._apply_filters(query, rules, allowed_fields)
+
+        regular_rules = [rule for rule in rules if rule not in label_rules]
+        query = super()._apply_filters(query, regular_rules, allowed_fields)
+        tokens = self._operation_log_tokens()
+        query = query.join(tokens, true())
+        module_expression = self._effective_module_expression(tokens)
+        resolved_module = (
+            select(module_expression.label("resolved_module"))
+            .correlate(self.model, tokens)
+            .lateral("resolved_operation_log_module")
+        )
+        query = query.join(resolved_module, true())
+        module_expression = resolved_module.c.resolved_module
+        for rule in label_rules:
+            if rule.field not in allowed_fields:
+                raise ValueError("errors.filters.unknown_field")
+            query = self._apply_operation_log_label_filter(
+                query,
+                rule,
+                module_expression,
+            )
+        return query
 
     # 按 scope 限制可过滤字段
     _scope_fields = {

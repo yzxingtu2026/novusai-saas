@@ -71,8 +71,8 @@ class AdminOperationLogController(GlobalController):
             支持 JSON:API 风格筛选参数 / Supports JSON:API style filter params:
             - filter[trace_id]=xxx 按追踪 ID 精确筛选 / Exact filter by trace ID
             - filter[username][ilike]=xxx 用户名模糊搜索 / Username fuzzy search
-            - filter[module]=auth 按模块筛选 / Filter by module
-            - filter[action]=login 按操作类型筛选 / Filter by action type
+            - filter[module][ilike]=认证 按模块代码或当前语言译名筛选 / Filter by module code or current locale label
+            - filter[action][ilike]=登录 按操作代码或当前语言译名筛选 / Filter by action code or current locale label
             - filter[response_code]=0 按响应码筛选 / Filter by response code
             - filter[ip][ilike]=192.168 按 IP 筛选 / Filter by IP
             - filter[created_at][gte]=2026-01-01 按时间筛选 / Filter by time
