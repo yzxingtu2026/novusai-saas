@@ -9,8 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
 
 from tests.services.conftest import make_mock_model
 
@@ -33,33 +31,6 @@ def _make_log(**overrides):
 
 
 class TestLogRecord:
-    def test_action_label_prefers_module_specific_translation(self) -> None:
-        from app.operation_log_translation import translate_operation_log_action
-
-        assert (
-            translate_operation_log_action("chunk_init", "attachment")
-            == "初始化分片上传"
-        )
-
-    def test_action_label_prefers_generic_translation(self) -> None:
-        from app.operation_log_translation import translate_operation_log_action
-
-        assert translate_operation_log_action("list", "attachment") == "列表"
-
-    def test_action_label_uses_current_locale_for_module_translation(self) -> None:
-        from app.core.i18n import get_locale, set_locale
-        from app.operation_log_translation import translate_operation_log_action
-
-        previous_locale = get_locale()
-        set_locale("en")
-        try:
-            assert (
-                translate_operation_log_action("chunk_init", "attachment")
-                == "Initialize Chunked Upload"
-            )
-        finally:
-            set_locale(previous_locale)
-
     def test_build_operation_log_payload_infers_module_from_path(self) -> None:
         from app.services.system.operation_log_service_parts.payloads import (
             build_operation_log_payload,
@@ -171,38 +142,6 @@ class TestLogRecord:
 
 
 class TestLogQuery:
-    def test_label_filters_compile_before_pagination(self) -> None:
-        from app.models.system.operation_log import OperationLog
-        from app.repositories.system.operation_log_repository import (
-            OperationLogRepository,
-        )
-        from app.schemas.common.query import FilterOp, FilterRule
-
-        repo = OperationLogRepository(db=None)  # type: ignore[arg-type]
-        query = repo._apply_filters(
-            select(OperationLog),
-            [
-                FilterRule(
-                    field="module",
-                    op=FilterOp.ilike,
-                    value="偏好设置",
-                ),
-                FilterRule(
-                    field="action",
-                    op=FilterOp.ilike,
-                    value="初始化分片上传",
-                ),
-            ],
-            repo.get_allowed_fields("admin"),
-        )
-
-        sql = str(query.compile(dialect=postgresql.dialect()))
-        assert "regexp_replace" in sql
-        assert "operation_logs.module" in sql
-        assert "operation_logs.action" in sql
-        assert "operation_logs.resource" in sql
-        assert "operation_logs.path" in sql
-
     @pytest.mark.asyncio
     async def test_query_returns_list(self, mock_db):
         from app.services.system.operation_log_service import OperationLogService

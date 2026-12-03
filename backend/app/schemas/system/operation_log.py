@@ -13,12 +13,27 @@ from pydantic import Field
 from app.core.base_schema import BaseSchema
 from app.core.identity_snapshot import snapshot_has_key, snapshot_value
 from app.operation_log_module_resolution import resolve_operation_log_module
-from app.operation_log_translation import (
-    translate_log_field as _translate_log_field,
-)
-from app.operation_log_translation import (
-    translate_operation_log_action,
-)
+
+
+def _translate_log_field(key: str | None, *prefixes: str) -> str | None:
+    """中文: 采用首个可用译名，缺少译名时显示原代码。
+    EN: Use the first available label, falling back to the stored code.
+    """
+    if not key:
+        return None
+    from app.core.i18n import _
+
+    for prefix in prefixes:
+        i18n_key = f"{prefix}.{key}"
+        translated = _(i18n_key)
+        if translated != i18n_key:
+            return translated
+    return key
+
+
+def _translate_log_action(action: str | None, module: str | None) -> str | None:
+    prefixes = ("enum.operation", f"action.{module}") if module else ("enum.operation",)
+    return _translate_log_field(action, *prefixes)
 
 
 def _resolve_identity_fields(
@@ -157,7 +172,7 @@ class OperationLogResponse(BaseSchema):
             module=effective_module,
             module_label=_translate_log_field(effective_module, "enum.log_module"),
             action=log.action,
-            action_label=translate_operation_log_action(log.action, effective_module),
+            action_label=_translate_log_action(log.action, effective_module),
             resource=log.resource,
             method=log.method,
             path=log.path,
@@ -236,7 +251,7 @@ class OperationLogListResponse(BaseSchema):
             module=effective_module,
             module_label=_translate_log_field(effective_module, "enum.log_module"),
             action=log.action,
-            action_label=translate_operation_log_action(log.action, effective_module),
+            action_label=_translate_log_action(log.action, effective_module),
             resource=log.resource,
             method=log.method,
             path=log.path,

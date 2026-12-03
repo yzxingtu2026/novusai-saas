@@ -64,8 +64,8 @@ class TenantOperationLogController(TenantController):
             支持 JSON:API 风格筛选参数 / Supports JSON:API filter params:
             - filter[trace_id]=xxx 按追踪 ID 精确筛选 / Exact filter by trace ID
             - filter[username][ilike]=xxx 用户名模糊搜索 / Username fuzzy search
-            - filter[module][ilike]=认证 按模块代码或当前语言译名筛选 / Filter by module code or current locale label
-            - filter[action][ilike]=登录 按操作代码或当前语言译名筛选 / Filter by action code or current locale label
+            - filter[module]=AUTH 按模块筛选 / Filter by module
+            - filter[action]=CREATE 按操作类型筛选 / Filter by action type
             - filter[status_code]=200 按状态码筛选 / Filter by status code
             - filter[ip][ilike]=192.168 按IP模糊搜索 / IP fuzzy search
             - filter[created_at][gte]=2024-01-01 按创建时间范围筛选 / Filter by creation time range
