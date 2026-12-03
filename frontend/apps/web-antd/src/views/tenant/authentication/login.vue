@@ -10,6 +10,7 @@ import { AuthenticationLogin, z } from '@vben/common-ui';
 import { $t } from '@vben/locales';
 
 import { CaptchaProvider } from '#/components/business/captcha';
+import WeComLoginEntry from '#/components/business/wecom-login/WeComLoginEntry.vue';
 import { useMultiAuthStore, usePublicConfigStore } from '#/store';
 import { shouldRequestTenantPublicConfig } from '#/utils/public-config-domain';
 
@@ -171,6 +172,7 @@ async function handleLogin(values: Record<string, unknown>) {
         </div>
       </template>
     </AuthenticationLogin>
+    <WeComLoginEntry side="tenant" />
   </div>
 </template>
 
