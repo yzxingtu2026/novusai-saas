@@ -223,7 +223,7 @@ async def test_resolves_only_enabled_canonical_app_on_verified_tenant_host(monke
         assert await resolve_tenant_wecom_application(db, 1) is None
 
 
-async def _seed_concurrent_application(fixture):
+async def _seed_concurrent_application(fixture, permission_id=41):
     async with fixture.sessions() as db, db.begin():
         await (await db.connection()).run_sync(_install_login_tables)
         db.add_all(
@@ -238,7 +238,7 @@ async def _seed_concurrent_application(fixture):
             ]
         )
         await db.flush()
-        await _grant_plan_permission(db)
+        await _grant_plan_permission(db, permission_id)
         await db.execute(
             text(
                 "INSERT INTO px_wecom_admin_login_configs "
@@ -284,6 +284,34 @@ async def test_plan_permission_is_required_and_regrant_changes_grant_stamp(monke
             )
         async with fixture.sessions() as db, db.begin():
             assert await resolve_tenant_wecom_application(db, 1) is None
+
+
+@pytest.mark.parametrize(
+    "permission_id", [41, 43], ids=["parent-menu", "direct-action"]
+)
+async def test_recreated_plan_link_changes_grant_stamp(monkeypatch, permission_id):
+    monkeypatch.setattr(settings, "PLATFORM_DOMAINS", "platform.example.test")
+    async with notification_database(additional_models=_MODELS) as fixture:
+        await _seed_concurrent_application(fixture, permission_id)
+        async with fixture.sessions() as db, db.begin():
+            original = await resolve_tenant_wecom_application(db, 1)
+            assert original is not None
+            await db.execute(
+                tenant_plan_permissions.delete().where(
+                    tenant_plan_permissions.c.plan_id == 1,
+                    tenant_plan_permissions.c.permission_id == permission_id,
+                )
+            )
+
+        async with fixture.sessions() as db, db.begin():
+            assert await resolve_tenant_wecom_application(db, 1) is None
+            await _grant_plan_permission(db, permission_id)
+
+        async with fixture.sessions() as db, db.begin():
+            restored = await resolve_tenant_wecom_application(db, 1)
+            assert restored is not None
+            assert restored[0].grant_stamp != original[0].grant_stamp
+            assert restored[1]["revision"] == original[1]["revision"]
 
 
 @pytest.mark.parametrize(
@@ -333,11 +361,20 @@ async def test_application_snapshot_is_rechecked_after_domain_lock(monkeypatch, 
     "change",
     [
         "UPDATE resource_tenant_assignments SET is_active = false WHERE resource_type = 'plugin' AND tenant_id = 1",
+        "DELETE FROM tenant_plan_permissions WHERE plan_id = 1 AND permission_id = 41",
+        "UPDATE permissions SET is_enabled = false WHERE id = 41",
         "UPDATE tenant_plans SET is_active = false WHERE id = 1",
         "UPDATE tenants SET is_active = false WHERE id = 1",
         "UPDATE tenant_domains SET is_verified = false WHERE tenant_id = 1",
     ],
-    ids=["revoked_grant", "disabled_plan", "disabled_tenant", "unverified_domain"],
+    ids=[
+        "revoked_grant",
+        "removed_plan_link",
+        "disabled_menu",
+        "disabled_plan",
+        "disabled_tenant",
+        "unverified_domain",
+    ],
 )
 async def test_concurrent_revocation_blocks_application_resolution(monkeypatch, change):
     monkeypatch.setattr(settings, "PLATFORM_DOMAINS", "platform.example.test")
@@ -371,11 +408,13 @@ async def test_concurrent_revocation_blocks_application_resolution(monkeypatch, 
         "UPDATE px_wecom_admin_login_configs SET enabled = false WHERE tenant_id = 1",
         "UPDATE px_wecom_admin_login_configs SET revision = 'new-revision' WHERE tenant_id = 1",
         "UPDATE resource_tenant_assignments SET is_active = false WHERE resource_type = 'plugin' AND tenant_id = 1",
+        "DELETE FROM tenant_plan_permissions WHERE plan_id = 1 AND permission_id = 41",
+        "UPDATE permissions SET is_enabled = false WHERE id = 43",
         "UPDATE tenant_plans SET is_active = false WHERE id = 1",
         "UPDATE tenants SET is_active = false WHERE id = 1",
         "UPDATE tenant_domains SET is_verified = false WHERE tenant_id = 1",
     ],
-    ids=["app", "revision", "grant", "plan", "tenant", "domain"],
+    ids=["app", "revision", "grant", "plan_link", "action", "plan", "tenant", "domain"],
 )
 async def test_application_resolution_holds_authority_until_commit(monkeypatch, change):
     monkeypatch.setattr(settings, "PLATFORM_DOMAINS", "platform.example.test")
@@ -403,7 +442,16 @@ async def test_application_resolution_holds_authority_until_commit(monkeypatch, 
                     await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_revocation_wins_before_final_submission_fence(monkeypatch):
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE resource_tenant_assignments SET is_active = false "
+        "WHERE resource_type = 'plugin' AND tenant_id = 1",
+        "DELETE FROM tenant_plan_permissions WHERE plan_id = 1 AND permission_id = 41",
+    ],
+    ids=["assignment", "plan-link"],
+)
+async def test_revocation_wins_before_final_submission_fence(monkeypatch, change):
     monkeypatch.setattr(settings, "PLATFORM_DOMAINS", "platform.example.test")
     async with notification_database(additional_models=_MODELS) as fixture:
         await _seed_concurrent_application(fixture)
@@ -426,12 +474,7 @@ async def test_revocation_wins_before_final_submission_fence(monkeypatch):
 
         async with fixture.sessions() as writer:
             await writer.begin()
-            await writer.execute(
-                text(
-                    "UPDATE resource_tenant_assignments SET is_active = false "
-                    "WHERE resource_type = 'plugin' AND tenant_id = 1"
-                )
-            )
+            await writer.execute(text(change))
 
             async def final_check_and_fence():
                 async with fixture.sessions() as db, db.begin():

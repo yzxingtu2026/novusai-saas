@@ -6,9 +6,10 @@ import hashlib
 from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, literal_column, or_, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.domains import parse_http_origin
 from app.core.i18n import _
@@ -20,6 +21,7 @@ from app.models.system.plugin import Plugin
 from app.models.system.resource_tenant_assignment import ResourceTenantAssignment
 from app.models.tenant.tenant_plan import TenantPlan, tenant_plan_permissions
 from app.plugins.runtime_gate import evaluate_plugin_runtime_gate
+from app.rbac.services.permission_service import PermissionService
 
 _WECOM_PLUGIN = "wecom-admin-login"
 _PROVIDER_CAPABILITIES = {"db:own_tables", "http:outbound"}
@@ -151,37 +153,57 @@ async def _tenant_plan_entitlement(
     if plan is None:
         return None
 
-    linked = await db.execute(
-        select(Permission.id, Permission.type)
+    # 中文: 使用实际授权关联的行代次区分删除后重授，并在兑换或投递时锁住授权。
+    # EN: Version the granting link so regrants are distinct, and lock it during exchange or submission.
+    granting_permission = aliased(Permission)
+    links_query = (
+        select(
+            Permission.id,
+            Permission.updated_at,
+            granting_permission.id,
+            granting_permission.updated_at,
+            literal_column("tenant_plan_permissions.xmin::text"),
+        )
+        .select_from(Permission)
+        .join(
+            granting_permission,
+            or_(
+                granting_permission.id == Permission.id,
+                and_(
+                    granting_permission.id == Permission.parent_id,
+                    granting_permission.type == "menu",
+                ),
+            ),
+        )
         .join(
             tenant_plan_permissions,
-            tenant_plan_permissions.c.permission_id == Permission.id,
+            tenant_plan_permissions.c.permission_id == granting_permission.id,
         )
         .where(
             tenant_plan_permissions.c.plan_id == plan.plan_id,
-            Permission.is_enabled.is_(True),
-            Permission.is_deleted.is_(False),
-            Permission.scope.in_(("tenant", "both")),
-        )
-    )
-    linked_rows = linked.all()
-    linked_ids = {row.id for row in linked_rows}
-    menu_ids = {row.id for row in linked_rows if row.type == "menu"}
-    actions = await db.execute(
-        select(Permission.id, Permission.parent_id).where(
             Permission.code.in_(_TENANT_CONFIG_CODES),
             Permission.type == "operation",
-            Permission.scope.in_(("tenant", "both")),
             Permission.is_enabled.is_(True),
             Permission.is_deleted.is_(False),
+            Permission.scope.in_(("tenant", "both")),
+            granting_permission.is_enabled.is_(True),
+            granting_permission.is_deleted.is_(False),
+            granting_permission.scope.in_(("tenant", "both")),
         )
+        .order_by(Permission.id, granting_permission.id)
     )
-    effective = sorted(
-        row.id for row in actions if row.id in linked_ids or row.parent_id in menu_ids
-    )
-    if not effective:
+    if locked:
+        links_query = links_query.with_for_update(
+            of=(Permission, granting_permission, tenant_plan_permissions), read=True
+        )
+    links = (await db.execute(links_query)).all()
+    if not links:
         return None
-    return (*plan, tuple(effective))
+
+    effective = await PermissionService(db)._get_tenant_plan_permissions(tenant_id)
+    if effective is None or effective[0].isdisjoint(_TENANT_CONFIG_CODES):
+        return None
+    return (*plan, tuple(tuple(link) for link in links))
 
 
 async def _verified_tenant_domain(
@@ -189,7 +211,7 @@ async def _verified_tenant_domain(
 ) -> tuple[object, ...] | None:
     if locked:
         # Keep the same lock order as the administrator login flow: grant,
-        # tenant and plan, domain, then application. A domain lock alone does
+        # tenant and plan, permission links, domain, then application. A domain lock alone does
         # not stop another transaction from disabling its tenant.
         tenant = (
             await db.execute(

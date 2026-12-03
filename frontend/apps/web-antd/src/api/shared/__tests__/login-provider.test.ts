@@ -70,3 +70,17 @@ it('does not forward server response text to login or profile errors', async () 
     'Login provider request failed',
   );
 });
+
+it('preserves the status of a session failure without reading the response body', async () => {
+  const json = vi.fn();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({ ok: false, status: 401, json }),
+  );
+
+  await expect(loginProviderApi.binding('tenant')).rejects.toMatchObject({
+    status: 401,
+    message: 'Login provider request failed',
+  });
+  expect(json).not.toHaveBeenCalled();
+});

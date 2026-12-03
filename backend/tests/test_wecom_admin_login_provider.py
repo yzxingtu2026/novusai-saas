@@ -14,6 +14,7 @@ from app.login_provider.wecom_provider import WeComLoginProvider
 
 TOKEN_PATH = "/cgi-bin/gettoken"
 MEMBER_PATH = "/cgi-bin/auth/getuserinfo"
+AGENT_PATH = "/cgi-bin/agent/get"
 CONFIG = {
     "id": 9,
     "corp_id": "ww1234567890",
@@ -137,12 +138,18 @@ async def test_token_tracking_separates_app_revision_and_tests_credentials_fresh
 ):
     token_fetches = []
     exchanges = []
+    apps = []
 
     def responder(request):
         if request.url.path == TOKEN_PATH:
             token = f"fixture-token-{len(token_fetches)}"
             token_fetches.append(token)
             return token_success(token)
+        if request.url.path == AGENT_PATH:
+            apps.append(dict(request.url.params))
+            return httpx.Response(
+                200, json={"errcode": 0, "agentid": 1000009, "close": 0}
+            )
         assert request.url.path == MEMBER_PATH
         exchanges.append(request.url.params["access_token"])
         return httpx.Response(200, json={"errcode": 0, "userid": "InternalUser"})
@@ -157,9 +164,48 @@ async def test_token_tracking_separates_app_revision_and_tests_credentials_fresh
     assert await provider.test_connection(CONFIG) is True
     assert await provider.fetch_userid(CONFIG, FIXTURE_CODE) == "InternalUser"
     assert len(token_fetches) == 4
+    assert apps == [{"access_token": token_fetches[3], "agentid": CONFIG["agent_id"]}]
     assert exchanges == [token_fetches[i] for i in (0, 0, 1, 2, 0)]
     assert encrypted[module._token_cache_key(CONFIG)] == "sealed:" + token_fetches[0]
     assert set(ttl.values()) == {7140}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "agent_reply",
+    [
+        {"errcode": 0, "agentid": 1000020, "close": 0},
+        {"errcode": 0, "agentid": 1000009, "close": 1},
+        {"errcode": 0, "close": 0},
+        {"errcode": 60011, "errmsg": "upstream-private-details"},
+    ],
+)
+async def test_application_probe_rejects_wrong_closed_or_inaccessible_agent(
+    upstream, monkeypatch, caplog, agent_reply
+):
+    calls = []
+
+    def responder(request):
+        calls.append(request.url.path)
+        assert request.url.host == "qyapi.weixin.qq.com"
+        if request.url.path == TOKEN_PATH:
+            return token_success()
+        assert request.url.path == AGENT_PATH
+        assert request.url.params["agentid"] == CONFIG["agent_id"]
+        assert request.url.params["access_token"] == "fixture-token"
+        return httpx.Response(200, json=agent_reply)
+
+    provider, module, *_ = upstream(responder)
+    monkeypatch.setattr(logging.getLogger("httpx"), "handlers", [caplog.handler])
+    with (
+        caplog.at_level(logging.INFO, logger="httpx"),
+        pytest.raises(module.WeComProviderError) as rejected,
+    ):
+        await provider.test_connection(CONFIG)
+    assert calls == [TOKEN_PATH, AGENT_PATH]
+    assert rejected.value.reason == "provider_application_unavailable"
+    assert AGENT_PATH in caplog.text and "fixture-token" not in caplog.text
+    assert "upstream-private-details" not in str(rejected.value)
 
 
 @pytest.mark.asyncio
@@ -355,7 +401,13 @@ async def test_failed_prospective_probe_never_writes_or_acquires_config_lock(
             enabled=True,
         )
     assert failed.value.reason == "provider_bad_ip"
-    probe.assert_awaited_once()
+    probe.assert_awaited_once_with(
+        {
+            "corp_id": CONFIG["corp_id"],
+            "agent_id": CONFIG["agent_id"],
+            "secret_ciphertext": CONFIG["secret_ciphertext"],
+        }
+    )
     lock.assert_not_awaited()
     db.execute.assert_not_awaited()
 

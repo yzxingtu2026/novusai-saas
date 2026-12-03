@@ -12,7 +12,6 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.core.base_model import utc_now
 from app.core.base_service import GlobalService
 from app.core.i18n import _
 from app.enums import ErrorCode, PermissionScope, PermissionType
@@ -338,11 +337,6 @@ class TenantPlanService(GlobalService[TenantPlan, TenantPlanRepository]):
                 data={"invalid_permission_ids": invalid_ids},
             )
 
-        # The login-provider grant stamp must change even when an action is
-        # removed and later restored with the same permission ID.
-        previous_ids = {permission.id for permission in plan.permissions}
-        if previous_ids != valid_ids:
-            plan.updated_at = utc_now()
         # 更新套餐权限 / Update plan permissions
         plan.permissions = valid_permissions
         await self.db.flush()
