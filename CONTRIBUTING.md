@@ -54,6 +54,7 @@ current docs under [`docs/guides/`](docs/guides/) and
 ## Tests
 
 - **Backend:** from `backend`, run `pytest` before submitting. Add or update tests for bug fixes and new behavior where practical.
+- Operation-log case-insensitive filters match stored codes and displayed translations before pagination. Module resolution uses the stored module first, then the resource prefix and request path when the module is absent. Exact filters use stored values.
 - **Frontend:** from `frontend`, run `pnpm test:unit` when your change affects testable logic.
 
 ## Internationalization and comments

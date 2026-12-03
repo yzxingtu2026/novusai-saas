@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import re
 
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.sql import ColumnElement, SQLColumnExpression
+
 _ROUTE_SCOPE_SEGMENTS = {"admin", "tenant", "user", "public"}
 _ROUTE_NON_MODULE_SEGMENTS = {"api", "internal", "v1", "v2", "ws"}
 _INVALID_MODULE_VALUES = _ROUTE_SCOPE_SEGMENTS | {"api", "v1", "v2", "w"}
@@ -98,6 +101,14 @@ _PATH_PREFIX_MODULE_ALIASES = (
     ("/admin/articles", "article"),
 )
 _MODULE_SEPARATOR_RE = re.compile(r"[^a-z0-9]+")
+_ROUTE_IGNORED_MODULES = _ROUTE_SCOPE_SEGMENTS | _ROUTE_NON_MODULE_SEGMENTS
+# 中文: SQL 使用与 Python str.strip() 相同的空白字符。
+# EN: Use the same whitespace as Python str.strip() in the SQL fallback.
+_MODULE_WHITESPACE = (
+    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 def normalize_operation_log_module(module: str | None) -> str | None:
@@ -158,11 +169,7 @@ def infer_operation_log_module_from_path(path: str | None) -> str | None:
             continue
 
         normalized = normalize_operation_log_module(segment)
-        if (
-            not normalized
-            or normalized in _ROUTE_NON_MODULE_SEGMENTS
-            or normalized in _ROUTE_SCOPE_SEGMENTS
-        ):
+        if not normalized or normalized in _ROUTE_IGNORED_MODULES:
             continue
 
         return _singularize_route_module(normalized)
@@ -192,8 +199,102 @@ def resolve_operation_log_module(
     return infer_operation_log_module_from_path(path)
 
 
+def _normalized_sql_module(
+    value: SQLColumnExpression[str | None],
+) -> ColumnElement[str | None]:
+    normalized = func.nullif(
+        func.btrim(
+            func.regexp_replace(
+                func.lower(value), _MODULE_SEPARATOR_RE.pattern, "_", "g"
+            ),
+            "_",
+        ),
+        "",
+    )
+    return case(_MODULE_VALUE_ALIASES, value=normalized, else_=normalized)
+
+
+def _valid_sql_module(
+    value: SQLColumnExpression[str | None],
+) -> ColumnElement[str | None]:
+    normalized = _normalized_sql_module(value)
+    return case((normalized.not_in(sorted(_INVALID_MODULE_VALUES)), normalized))
+
+
+def _infer_sql_module_from_path(
+    path: SQLColumnExpression[str],
+) -> ColumnElement[str | None]:
+    # 中文: 按与响应序列化相同的顺序匹配路径前缀和首个有效片段。
+    # EN: Match path prefixes and the first eligible segment in serializer order.
+    clean_path = func.rtrim(path, "/")
+    prefixes = []
+    for prefix, module in _PATH_PREFIX_MODULE_ALIASES:
+        if prefix.endswith("/"):
+            matches = clean_path.startswith(prefix, autoescape=True)
+        else:
+            matches = or_(
+                clean_path == prefix,
+                clean_path.startswith(f"{prefix}/", autoescape=True),
+            )
+        prefixes.append((matches, module))
+
+    parts = (
+        func.unnest(func.string_to_array(path, "/"))
+        .table_valued("segment", with_ordinality="position")
+        .render_derived()
+    )
+    segment = parts.c.segment
+    normalized = _normalized_sql_module(segment)
+    singular = case(
+        (
+            and_(normalized.endswith("ies"), func.length(normalized) > 3),
+            func.concat(func.left(normalized, -3), "y"),
+        ),
+        (
+            and_(
+                normalized.endswith("s"),
+                ~normalized.endswith("ss"),
+                ~normalized.endswith("us"),
+            ),
+            func.left(normalized, -1),
+        ),
+        else_=normalized,
+    )
+    generic = (
+        select(case(_ROUTE_MODULE_ALIASES, value=normalized, else_=singular))
+        .where(
+            normalized.not_in(sorted(_ROUTE_IGNORED_MODULES)),
+            ~segment.regexp_match(r"^[[:digit:]]+$"),
+            ~and_(segment.startswith("{"), segment.endswith("}")),
+        )
+        .order_by(parts.c.position)
+        .limit(1)
+        .scalar_subquery()
+    )
+    return case(*prefixes, else_=generic)
+
+
+def operation_log_module_for_search(
+    *,
+    module: SQLColumnExpression[str | None],
+    resource: SQLColumnExpression[str | None],
+    path: SQLColumnExpression[str],
+) -> ColumnElement[str | None]:
+    """中文: 在 PostgreSQL 中解析显示用模块，供筛选和分页使用。
+    EN: Resolve the displayed module in PostgreSQL before filtering and pagination.
+    """
+    return case(
+        (func.btrim(module, _MODULE_WHITESPACE) != "", _valid_sql_module(module)),
+        else_=func.coalesce(
+            _valid_sql_module(func.split_part(resource, ":", 1)),
+            _infer_sql_module_from_path(path),
+        ),
+    )
+
+
 __all__ = [
     "infer_operation_log_module_from_path",
     "normalize_operation_log_module",
+    "operation_log_module_for_search",
     "resolve_operation_log_module",
 ]

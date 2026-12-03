@@ -8,12 +8,24 @@ Provides operation log data access operations.
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, false, func, or_, select
+from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.sql import Select
 
 from app.core.base_repository import BaseRepository
+from app.core.i18n import get_translations
 from app.enums.log import UserTypeEnum
 from app.models.system.operation_log import OperationLog
+from app.operation_log_module_resolution import operation_log_module_for_search
 from app.schemas.common.query import FilterOp, FilterRule, QuerySpec
+
+
+def _matching_label_keys(labels: dict[str, Any], term: str) -> set[str]:
+    return {
+        key
+        for key, label in labels.items()
+        if isinstance(label, str) and term in label.casefold()
+    }
 
 
 class OperationLogRepository(BaseRepository[OperationLog]):
@@ -65,6 +77,66 @@ class OperationLogRepository(BaseRepository[OperationLog]):
             "created_at",
         },
     }
+
+    def _module_for_search(self):
+        return operation_log_module_for_search(
+            module=self.model.module,
+            resource=self.model.resource,
+            path=self.model.path,
+        )
+
+    def _label_search(self, column: InstrumentedAttribute, rule: FilterRule):
+        term = rule.value.casefold()
+        translations = get_translations()
+        enums = translations.get("enum", {})
+        matches = [column.icontains(rule.value, autoescape=True)]
+        if rule.field == "module":
+            keys = _matching_label_keys(enums.get("log_module", {}), term)
+            if term.isascii() and term.replace("_", "").isalnum():
+                keys.add(term)
+            if keys:
+                matches.append(self._module_for_search().in_(sorted(keys)))
+        else:
+            actions = enums.get("operation", {})
+            keys = _matching_label_keys(actions, term)
+            if keys:
+                matches.append(column.in_(sorted(keys)))
+            module_actions = {}
+            for module, labels in translations.get("action", {}).items():
+                if not isinstance(labels, dict):
+                    continue
+                # 中文: 通用动作已有翻译时，列表优先显示通用翻译。
+                # EN: The common action label takes precedence in the list.
+                keys = _matching_label_keys(labels, term) - actions.keys()
+                if keys:
+                    module_actions[module] = column.in_(sorted(keys))
+            if module_actions:
+                matches.append(
+                    case(module_actions, value=self._module_for_search(), else_=false())
+                )
+        return or_(*matches)
+
+    def _apply_filters(
+        self,
+        query: Select,
+        rules: list[FilterRule],
+        allowed_fields: dict[str, InstrumentedAttribute],
+    ) -> Select:
+        raw_filters = []
+        for rule in rules:
+            if (
+                rule.op == FilterOp.ilike
+                and rule.field in {"module", "action"}
+                and rule.field in allowed_fields
+                and isinstance(rule.value, str)
+                and rule.value
+            ):
+                query = query.where(
+                    self._label_search(allowed_fields[rule.field], rule)
+                )
+            else:
+                raw_filters.append(rule)
+        return super()._apply_filters(query, raw_filters, allowed_fields)
 
     async def create_log(self, data: dict[str, Any]) -> OperationLog:
         """
