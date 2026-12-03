@@ -24,11 +24,20 @@ import { setupDocumentTitleSync } from './layouts/document-title-sync';
 import { router } from './router';
 import { TokenStorage } from './store/shared/token-storage';
 import { setupAriaHiddenFix, setupConsoleFilter } from './utils/console-filter';
+import { readLoginProviderReturn } from './utils/login-provider-navigation';
 import { trackSharedSessionRefresh } from './utils/request/instance';
 
 import './styles/vxe-table-modern.css';
 
 async function bootstrap(namespace: string) {
+  const providerReturn = readLoginProviderReturn(window.location.href);
+  if (providerReturn.cleanUrl) {
+    window.history.replaceState(
+      window.history.state,
+      '',
+      providerReturn.cleanUrl,
+    );
+  }
   disableOnlineIconifyRequests();
   ensureLucideIconSubsetRegistered();
 
@@ -113,6 +122,11 @@ async function bootstrap(namespace: string) {
   });
 
   app.mount('#app');
+  if (providerReturn.returned) {
+    const { finishLoginProviderReturn } =
+      await import('#/composables/use-login-provider-return');
+    await finishLoginProviderReturn(router, providerReturn.returned);
+  }
 }
 
 export { bootstrap };

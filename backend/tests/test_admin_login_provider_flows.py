@@ -1,11 +1,15 @@
 """中文: 扫码回调及当前管理员身份约束。 EN: QR callback and current administrator constraints."""
 
 from http.cookies import SimpleCookie
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import HTTPException, Request, Response
 
+from app.api.login_provider_management import _verify_password
+from app.core.i18n import _
+from app.core.security import get_password_hash
 from app.login_provider import flows
 
 
@@ -77,3 +81,16 @@ async def test_binding_claims_reject_missing_different_and_impersonated_sessions
     with pytest.raises(HTTPException) as error:
         await flows.regular_admin_claims(request, "tenant", 1)
     assert error.value.status_code == 401
+
+
+def test_bcrypt_input_rejection_returns_safe_invalid_credentials():
+    admin = SimpleNamespace(
+        password_hash=get_password_hash("fixture-ordinary-password")
+    )
+    for password in ("long-input-" * 7, "密" * 25):
+        with pytest.raises(HTTPException) as caught:
+            _verify_password(admin, password)
+        assert caught.value.status_code == 403
+        assert caught.value.detail == _("wecom_login.password_invalid")
+        assert password not in str(caught.value)
+    _verify_password(admin, "fixture-ordinary-password")

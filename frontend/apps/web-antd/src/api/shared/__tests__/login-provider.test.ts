@@ -5,6 +5,10 @@ import { TokenStorage } from '#/store/shared/token-storage';
 
 import { loginProviderApi } from '../login-provider';
 
+vi.mock('#/locales/runtime-locale', () => ({
+  resolveRuntimeLocale: () => 'zh-CN',
+}));
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -34,7 +38,7 @@ it('starts a same-origin browser-bound login without adding secrets to the URL',
   );
 });
 
-it('puts the one-time exchange ticket in a POST body and keeps the admin token in a header', async () => {
+it('exchanges a browser-held binding receipt with the current admin token and an empty body', async () => {
   vi.spyOn(TokenStorage, 'getToken').mockReturnValue('existing-session');
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -42,13 +46,27 @@ it('puts the one-time exchange ticket in a POST body and keeps the admin token i
   });
   vi.stubGlobal('fetch', fetchMock);
 
-  await loginProviderApi.exchangeBinding('admin', 'one-time-ticket');
+  await loginProviderApi.exchangeBinding('admin');
   const [path, options] = fetchMock.mock.calls[0] as [string, RequestInit];
   expect(path).toBe('/admin/login-provider/binding/exchange');
-  expect(JSON.parse(String(options.body))).toEqual({
-    ticket: 'one-time-ticket',
-  });
+  expect(options.body).toBeUndefined();
   expect(options.headers).toMatchObject({
     Authorization: 'Bearer existing-session',
   });
+});
+
+it('does not forward server response text to login or profile errors', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({
+      ok: false,
+      json: async () => ({
+        code: 5000,
+        message: 'synthetic-private-error',
+      }),
+    }),
+  );
+  await expect(loginProviderApi.exchangeLogin('tenant')).rejects.toThrow(
+    'Login provider request failed',
+  );
 });

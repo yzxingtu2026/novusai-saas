@@ -1,25 +1,11 @@
-/** Same-origin login-provider API. Browser cookies never leave the callback origin. */
+import { resolveRuntimeLocale } from '#/locales/runtime-locale';
 import { TokenStorage } from '#/store/shared/token-storage';
 
 export type LoginSide = 'admin' | 'tenant';
 
-export interface ProviderConfig {
-  corp_id: string;
-  agent_id: string;
-  callback_host: string;
-  enabled: boolean;
-  secret_set: boolean;
-}
-
-export interface ProviderConfigInfo {
-  config: null | ProviderConfig;
-  domains: string[];
-  callback_path: string;
-}
-
 async function call<T>(
   path: string,
-  method: 'DELETE' | 'GET' | 'POST' | 'PUT' = 'GET',
+  method: 'DELETE' | 'GET' | 'POST' = 'GET',
   body?: unknown,
   side?: LoginSide,
 ): Promise<T> {
@@ -28,6 +14,7 @@ async function call<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: 'same-origin',
     headers: {
+      'Accept-Language': resolveRuntimeLocale(),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
@@ -37,10 +24,9 @@ async function call<T>(
   const envelope = (await response.json()) as {
     code: number;
     data: T;
-    message: string;
   };
   if (!response.ok || envelope.code !== 0) {
-    throw new Error(envelope.message || '登录提供方请求失败');
+    throw new Error('Login provider request failed');
   }
   return envelope.data;
 }
@@ -52,35 +38,12 @@ export const loginProviderApi = {
     call<{ authorize_url: string }>(
       `/api/public/login-provider/${side}/start`,
       'POST',
-      {
-        router_mode:
-          import.meta.env.VITE_ROUTER_HISTORY === 'hash' ? 'hash' : 'history',
-      },
+      {},
     ),
-  exchangeLogin: (side: LoginSide, ticket: string) =>
+  exchangeLogin: (side: LoginSide) =>
     call<{ access_token: string; refresh_token: string }>(
       `/api/public/login-provider/${side}/exchange`,
       'POST',
-      { ticket },
-    ),
-  config: (side: LoginSide) =>
-    call<ProviderConfigInfo>(
-      `/${side}/login-provider/config`,
-      'GET',
-      undefined,
-      side,
-    ),
-  saveConfig: (
-    side: LoginSide,
-    value: Omit<ProviderConfig, 'secret_set'> & { secret?: string },
-  ) =>
-    call<ProviderConfig>(`/${side}/login-provider/config`, 'PUT', value, side),
-  test: (side: LoginSide) =>
-    call<{ callback_verified: boolean; credentials_valid: boolean }>(
-      `/${side}/login-provider/test`,
-      'POST',
-      undefined,
-      side,
     ),
   binding: (side: LoginSide) =>
     call<{ bound: boolean; corp_id: null | string; userid: null | string }>(
@@ -93,18 +56,14 @@ export const loginProviderApi = {
     call<{ authorize_url: string }>(
       `/${side}/login-provider/binding/start`,
       'POST',
-      {
-        password,
-        router_mode:
-          import.meta.env.VITE_ROUTER_HISTORY === 'hash' ? 'hash' : 'history',
-      },
+      { password },
       side,
     ),
-  exchangeBinding: (side: LoginSide, ticket: string) =>
+  exchangeBinding: (side: LoginSide) =>
     call<{ bound: boolean }>(
       `/${side}/login-provider/binding/exchange`,
       'POST',
-      { ticket },
+      undefined,
       side,
     ),
   unbind: (side: LoginSide, password: string) =>

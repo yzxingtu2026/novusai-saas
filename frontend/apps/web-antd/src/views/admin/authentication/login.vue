@@ -162,8 +162,10 @@ async function handleLogin(values: Record<string, unknown>) {
           />
         </div>
       </template>
+      <template #third-party-login>
+        <WeComLoginEntry side="admin" :disabled="multiAuthStore.loginLoading" />
+      </template>
     </AuthenticationLogin>
-    <WeComLoginEntry side="admin" />
   </div>
 </template>
 

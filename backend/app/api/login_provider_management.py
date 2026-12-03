@@ -61,7 +61,13 @@ async def _require_config_permission(db, side: str, admin, tenant_id: int | None
 
 
 def _verify_password(admin, password: str):
-    if not password or not verify_password(password, admin.password_hash):
+    try:
+        valid = bool(password) and verify_password(password, admin.password_hash)
+    except ValueError:
+        # 中文: 无法由当前哈希实现校验的输入视为密码错误。
+        # EN: Treat input the current hash implementation cannot verify as invalid credentials.
+        valid = False
+    if not valid:
         raise HTTPException(403, _("wecom_login.password_invalid"))
 
 

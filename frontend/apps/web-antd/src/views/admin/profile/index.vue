@@ -41,7 +41,9 @@ const userStore = useUserStore();
 const loading = ref(false);
 const saving = ref(false);
 const avatarUploading = ref(false);
-const activeTab = ref(useRoute().query.wecom_ticket ? 'password' : 'basic');
+const activeTab = ref(
+  useRoute().query.tab === 'password' ? 'password' : 'basic',
+);
 const passwordSaving = ref(false);
 
 interface ProfileFormState {

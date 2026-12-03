@@ -35,14 +35,16 @@ interface ConnectionTest {
 }
 
 const route = useRoute();
-const base = computed(() => {
+const endpoint = computed(() => {
   const side = getPluginHostEndpoint(route.path);
   return (side === "admin" || side === "tenant") &&
-    route.path.replace(/\/+$/u, "") ===
-      "/" + side + "/plugins/wecom-admin-login"
-    ? "/" + side + "/login-provider"
-    : "";
+    route.path.replace(/\/+$/u, "") === `/${side}/plugins/wecom-admin-login`
+    ? side
+    : null;
 });
+const base = computed(() =>
+  endpoint.value ? `/${endpoint.value}/login-provider` : "",
+);
 const requestOptions = {
   baseURL: window.location.origin,
   showCodeMessage: false,
@@ -89,12 +91,20 @@ const dirty = computed(() => {
     Boolean(draft.secret)
   );
 });
-const callbackUrl = computed(() =>
-  domainSelected.value &&
-  info.value?.callback_path.startsWith("/api/public/login-provider/")
-    ? "https://" + form.value.callback_host + info.value.callback_path
-    : "",
-);
+const callbackUrl = computed(() => {
+  const path = info.value?.callback_path;
+  if (!domainSelected.value || !path || !endpoint.value) return "";
+
+  const expectedPath = `/api/public/login-provider/${endpoint.value}/callback`;
+  try {
+    const callback = new URL(path, window.location.origin);
+    return callback.pathname === expectedPath
+      ? `https://${form.value.callback_host}${expectedPath}`
+      : "";
+  } catch {
+    return "";
+  }
+});
 
 async function load(path: string) {
   if (!path) {
@@ -204,19 +214,66 @@ async function copyCallbackDomain() {
       :loading="loading"
       class="max-w-2xl"
     >
+      <section v-if="info" class="mb-6 rounded-md border p-4">
+        <h2 class="mb-2 text-base font-semibold">
+          {{ $t("shared.wecomLogin.setupTitle") }}
+        </h2>
+        <div class="mb-3 flex flex-wrap gap-x-4 gap-y-1">
+          <a
+            class="text-primary underline"
+            href="https://work.weixin.qq.com/wework_admin"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {{ $t("shared.wecomLogin.openWeComAdmin") }}
+          </a>
+          <a
+            class="text-primary underline"
+            href="https://developer.work.weixin.qq.com/document/path/98151"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {{ $t("shared.wecomLogin.openWeComDocs") }}
+          </a>
+        </div>
+        <ol class="list-decimal space-y-2 pl-5 leading-relaxed">
+          <li>{{ $t("shared.wecomLogin.setupGetCredentials") }}</li>
+          <li>{{ $t("shared.wecomLogin.setupAppVisibility") }}</li>
+          <li>{{ $t("shared.wecomLogin.setupCallbackDomain") }}</li>
+          <li>{{ $t("shared.wecomLogin.setupTrustedIp") }}</li>
+          <li>{{ $t("shared.wecomLogin.setupTestAndBind") }}</li>
+        </ol>
+      </section>
       <Alert
         v-if="loadFailed"
         type="error"
         :message="$t('shared.wecomLogin.loadFailed')"
       />
-      <Form v-else :disabled="!canConfigure || Boolean(busy)" layout="vertical">
-        <Form.Item :label="$t('shared.wecomLogin.corpId')">
+      <Form
+        v-else
+        :disabled="!canConfigure || Boolean(busy)"
+        :model="form"
+        layout="vertical"
+      >
+        <Form.Item
+          :extra="$t('shared.wecomLogin.findCorpId')"
+          :label="$t('shared.wecomLogin.corpId')"
+          name="corp_id"
+        >
           <Input v-model:value="form.corp_id" />
         </Form.Item>
-        <Form.Item :label="$t('shared.wecomLogin.agentId')">
+        <Form.Item
+          :extra="$t('shared.wecomLogin.findAgentId')"
+          :label="$t('shared.wecomLogin.agentId')"
+          name="agent_id"
+        >
           <Input v-model:value="form.agent_id" inputmode="numeric" />
         </Form.Item>
-        <Form.Item :label="$t('shared.wecomLogin.secret')">
+        <Form.Item
+          :extra="$t('shared.wecomLogin.findSecret')"
+          :label="$t('shared.wecomLogin.secret')"
+          name="secret"
+        >
           <Input.Password
             v-model:value="form.secret"
             autocomplete="new-password"
@@ -227,9 +284,16 @@ async function copyCallbackDomain() {
             "
           />
         </Form.Item>
-        <Form.Item :label="$t('shared.wecomLogin.domain')">
+        <Form.Item
+          :extra="
+            domains.length === 0 ? $t('shared.wecomLogin.noDomain') : undefined
+          "
+          :label="$t('shared.wecomLogin.domain')"
+          name="callback_host"
+        >
           <Select
             v-model:value="form.callback_host"
+            :disabled="domains.length === 0 || !canConfigure || Boolean(busy)"
             :options="
               domains.map((domain) => ({ label: domain, value: domain }))
             "
@@ -243,7 +307,7 @@ async function copyCallbackDomain() {
             </Button>
           </div>
         </Form.Item>
-        <Form.Item :label="$t('shared.wecomLogin.enabled')">
+        <Form.Item :label="$t('shared.wecomLogin.enabled')" name="enabled">
           <Switch v-model:checked="form.enabled" />
         </Form.Item>
         <div v-if="canConfigure" class="flex flex-wrap gap-2">

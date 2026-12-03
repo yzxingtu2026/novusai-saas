@@ -2,45 +2,18 @@
 import type { LoginSide } from '#/api/shared/login-provider';
 
 import { onMounted, ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
 
 import { Button, message } from 'ant-design-vue';
 
 import { loginProviderApi } from '#/api/shared/login-provider';
 import { $t } from '#/locales';
-import { useMultiAuthStore } from '#/store';
+import { resolveWeComAuthorization } from '#/utils/login-provider-navigation';
 
-const props = defineProps<{ side: LoginSide }>();
-const route = useRoute();
-const router = useRouter();
-const auth = useMultiAuthStore();
+const props = defineProps<{ disabled?: boolean; side: LoginSide }>();
 const available = ref(false);
 const busy = ref(false);
 
 onMounted(async () => {
-  const ticket = route.query.wecom_ticket;
-  if (typeof ticket === 'string') {
-    const query = { ...route.query };
-    delete query.wecom_ticket;
-    if (import.meta.env.VITE_ROUTER_HISTORY !== 'hash') {
-      window.history.replaceState(window.history.state, '', route.path);
-    }
-    await router.replace({ path: route.path, query });
-    try {
-      busy.value = true;
-      const tokens = await loginProviderApi.exchangeLogin(props.side, ticket);
-      await auth.completeProviderLogin(props.side, {
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
-      });
-    } catch (error) {
-      message.error(
-        error instanceof Error ? error.message : $t('shared.wecomLogin.failed'),
-      );
-    } finally {
-      busy.value = false;
-    }
-  }
   try {
     const status = await loginProviderApi.availability(props.side);
     available.value = status.available;
@@ -50,23 +23,35 @@ onMounted(async () => {
 });
 
 async function start() {
+  if (!available.value || busy.value || props.disabled) return;
+  busy.value = true;
   try {
-    busy.value = true;
     const result = await loginProviderApi.startLogin(props.side);
-    window.location.assign(result.authorize_url);
-  } catch (error) {
-    message.error(
-      error instanceof Error ? error.message : $t('shared.wecomLogin.failed'),
-    );
+    const target = resolveWeComAuthorization(result.authorize_url);
+    if (!target) {
+      message.error($t('shared.wecomLogin.failed'));
+      return;
+    }
+    window.location.assign(target);
+  } catch {
+    message.error($t('shared.wecomLogin.failed'));
+  } finally {
     busy.value = false;
   }
 }
 </script>
 
 <template>
-  <div v-if="available" class="mt-4 flex justify-center px-3">
-    <Button class="w-full max-w-sm" :loading="busy" @click="start">
-      {{ $t('shared.wecomLogin.scan') }}
-    </Button>
-  </div>
+  <Button
+    v-if="available"
+    block
+    class="mt-3"
+    :disabled="disabled"
+    html-type="button"
+    :loading="busy"
+    size="large"
+    @click="start"
+  >
+    {{ $t('shared.wecomLogin.scan') }}
+  </Button>
 </template>
