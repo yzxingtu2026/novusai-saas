@@ -11,7 +11,7 @@ icon: ""
 scope: admin_and_selected_tenants
 tags: ["login", "security", "wecom"]
 capabilities: ["db:own_tables", "http:outbound"]
-db_table_prefixes: ["px_wecom_login_"]
+db_table_prefixes: ["px_wecom_admin_login_"]
 dependencies:
   python: ["httpx>=0.26.0"]
   plugins: []

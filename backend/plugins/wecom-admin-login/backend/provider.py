@@ -34,7 +34,7 @@ class WeComLoginProvider:
     async def get_config(db: AsyncSession, side: str, tenant_id: int | None):
         result = await db.execute(
             text(
-                "SELECT id, corp_id, agent_id, secret_ciphertext, callback_host, enabled, revision FROM px_wecom_login_configs WHERE side = :side AND tenant_id IS NOT DISTINCT FROM :tenant_id"
+                "SELECT id, corp_id, agent_id, secret_ciphertext, callback_host, enabled, revision FROM px_wecom_admin_login_configs WHERE side = :side AND tenant_id IS NOT DISTINCT FROM :tenant_id"
             ),
             {"side": side, "tenant_id": tenant_id},
         )
@@ -44,7 +44,7 @@ class WeComLoginProvider:
     async def lock_config(db: AsyncSession, side: str, tenant_id: int | None):
         result = await db.execute(
             text(
-                "SELECT id, corp_id, agent_id, secret_ciphertext, callback_host, enabled, revision FROM px_wecom_login_configs WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id FOR UPDATE"
+                "SELECT id, corp_id, agent_id, secret_ciphertext, callback_host, enabled, revision FROM px_wecom_admin_login_configs WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id FOR UPDATE"
             ),
             {"side": side, "tenant_id": tenant_id},
         )
@@ -94,7 +94,7 @@ class WeComLoginProvider:
         if old:
             await db.execute(
                 text(
-                    "UPDATE px_wecom_login_configs SET corp_id=:corp_id, agent_id=:agent_id, secret_ciphertext=:cipher, callback_host=:host, enabled=:enabled, revision=:revision WHERE id=:id"
+                    "UPDATE px_wecom_admin_login_configs SET corp_id=:corp_id, agent_id=:agent_id, secret_ciphertext=:cipher, callback_host=:host, enabled=:enabled, revision=:revision WHERE id=:id"
                 ),
                 {
                     "corp_id": corp_id,
@@ -109,7 +109,7 @@ class WeComLoginProvider:
         else:
             await db.execute(
                 text(
-                    "INSERT INTO px_wecom_login_configs (side, tenant_id, corp_id, agent_id, secret_ciphertext, callback_host, enabled, revision) VALUES (:side, :tenant_id, :corp_id, :agent_id, :cipher, :host, :enabled, :revision)"
+                    "INSERT INTO px_wecom_admin_login_configs (side, tenant_id, corp_id, agent_id, secret_ciphertext, callback_host, enabled, revision) VALUES (:side, :tenant_id, :corp_id, :agent_id, :cipher, :host, :enabled, :revision)"
                 ),
                 {
                     "side": side,
@@ -125,7 +125,7 @@ class WeComLoginProvider:
         # A saved application identity invalidates previous explicit bindings.
         await db.execute(
             text(
-                "DELETE FROM px_wecom_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id"
+                "DELETE FROM px_wecom_admin_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id"
             ),
             {"side": side, "tenant_id": tenant_id},
         )
@@ -208,7 +208,7 @@ class WeComLoginProvider:
     ):
         result = await db.execute(
             text(
-                "SELECT corp_id, userid, created_at FROM px_wecom_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id AND admin_id=:admin_id"
+                "SELECT corp_id, userid, created_at FROM px_wecom_admin_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id AND admin_id=:admin_id"
             ),
             {"side": side, "tenant_id": tenant_id, "admin_id": admin_id},
         )
@@ -225,7 +225,7 @@ class WeComLoginProvider:
     ):
         result = await db.execute(
             text(
-                "SELECT admin_id FROM px_wecom_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id AND corp_id=:corp_id AND userid=:userid AND config_revision=:revision"
+                "SELECT admin_id FROM px_wecom_admin_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id AND corp_id=:corp_id AND userid=:userid AND config_revision=:revision"
             ),
             {
                 "side": side,
@@ -250,13 +250,13 @@ class WeComLoginProvider:
         # Unique indexes on both member and administrator prevent concurrent duplicates.
         await db.execute(
             text(
-                "DELETE FROM px_wecom_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id AND admin_id=:admin_id"
+                "DELETE FROM px_wecom_admin_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id AND admin_id=:admin_id"
             ),
             {"side": side, "tenant_id": tenant_id, "admin_id": admin_id},
         )
         await db.execute(
             text(
-                "INSERT INTO px_wecom_login_bindings (side, tenant_id, corp_id, userid, config_revision, admin_id) VALUES (:side, :tenant_id, :corp_id, :userid, :revision, :admin_id)"
+                "INSERT INTO px_wecom_admin_login_bindings (side, tenant_id, corp_id, userid, config_revision, admin_id) VALUES (:side, :tenant_id, :corp_id, :userid, :revision, :admin_id)"
             ),
             {
                 "side": side,
@@ -272,7 +272,7 @@ class WeComLoginProvider:
     async def unbind(db: AsyncSession, side: str, tenant_id: int | None, admin_id: int):
         await db.execute(
             text(
-                "DELETE FROM px_wecom_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id AND admin_id=:admin_id"
+                "DELETE FROM px_wecom_admin_login_bindings WHERE side=:side AND tenant_id IS NOT DISTINCT FROM :tenant_id AND admin_id=:admin_id"
             ),
             {"side": side, "tenant_id": tenant_id, "admin_id": admin_id},
         )
