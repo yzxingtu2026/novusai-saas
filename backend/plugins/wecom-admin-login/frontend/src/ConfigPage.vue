@@ -57,6 +57,18 @@ const busy = ref<"save" | "test">();
 const loadFailed = ref(false);
 const form = ref(emptyForm());
 
+function hasConfigAccess(side: "admin" | "tenant") {
+  const shared = (window as unknown as {
+    NovusPluginShared?: { hasAccessByCodes?: (codes: string[]) => boolean };
+  }).NovusPluginShared;
+  if (typeof shared?.hasAccessByCodes !== "function") return false;
+
+  const resource =
+    side === "admin" ? "wecom_login_config" : "wecom_login_config_tenant";
+  const prefix = `plugin.wecom-admin-login.${resource}`;
+  return shared.hasAccessByCodes([`${prefix}:view`, `${prefix}:configure`]);
+}
+
 function emptyForm() {
   return {
     agent_id: "",
@@ -68,7 +80,18 @@ function emptyForm() {
 }
 
 const canConfigure = computed(() => info.value?.can_configure === true);
+const canView = computed(() =>
+  endpoint.value ? hasConfigAccess(endpoint.value) : false,
+);
 const domains = computed(() => info.value?.domains ?? []);
+const identityChanged = computed(() => {
+  const saved = info.value?.config;
+  return Boolean(
+    saved &&
+      (form.value.corp_id.trim() !== saved.corp_id ||
+        form.value.agent_id.trim() !== saved.agent_id),
+  );
+});
 const domainSelected = computed(() =>
   domains.value.includes(form.value.callback_host),
 );
@@ -77,6 +100,7 @@ const canSave = computed(
     domainSelected.value &&
     Boolean(form.value.corp_id.trim()) &&
     /^\d+$/.test(form.value.agent_id.trim()) &&
+    (!identityChanged.value || Boolean(form.value.secret)) &&
     (info.value?.config?.secret_set || Boolean(form.value.secret)),
 );
 const dirty = computed(() => {
@@ -135,7 +159,13 @@ async function load(path: string) {
   }
 }
 
-onMounted(() => load(base.value));
+onMounted(() => {
+  if (!canView.value) {
+    loading.value = false;
+    return;
+  }
+  void load(base.value);
+});
 
 async function save() {
   const path = base.value;
@@ -156,11 +186,12 @@ async function save() {
     );
     if (path === base.value) {
       form.value.secret = "";
-      message.success($t("shared.wecomLogin.saved"));
+      message.success($t("plugin.wecom-admin-login.config.saved"));
       await load(path);
     }
   } catch {
-    if (path === base.value) message.error($t("shared.wecomLogin.saveFailed"));
+    if (path === base.value)
+      message.error($t("plugin.wecom-admin-login.config.saveFailed"));
   } finally {
     busy.value = undefined;
   }
@@ -178,7 +209,7 @@ async function testConnection() {
     )) as ConnectionTest;
     if (path !== base.value) return;
     if (result.credentials_valid) {
-      message.success($t("shared.wecomLogin.credentialOk"));
+      message.success($t("plugin.wecom-admin-login.config.credentialOk"));
     } else {
       const key =
         result.reason === "invalid_callback_domain"
@@ -186,11 +217,11 @@ async function testConnection() {
           : result.reason === "untrusted_ip"
             ? "untrustedIp"
             : "credentialFail";
-      message.error($t("shared.wecomLogin." + key));
+      message.error($t(`plugin.wecom-admin-login.config.${key}`));
     }
   } catch {
     if (path === base.value)
-      message.error($t("shared.wecomLogin.credentialFail"));
+      message.error($t("plugin.wecom-admin-login.config.credentialFail"));
   } finally {
     busy.value = undefined;
   }
@@ -200,9 +231,9 @@ async function copyCallbackDomain() {
   if (!domainSelected.value) return;
   try {
     await navigator.clipboard.writeText(form.value.callback_host);
-    message.success($t("shared.wecomLogin.domainCopied"));
+    message.success($t("plugin.wecom-admin-login.config.domainCopied"));
   } catch {
-    message.error($t("shared.wecomLogin.copyFailed"));
+    message.error($t("plugin.wecom-admin-login.config.copyFailed"));
   }
 }
 </script>
@@ -210,13 +241,18 @@ async function copyCallbackDomain() {
 <template>
   <div class="p-4 md:p-6">
     <Card
-      :title="$t('shared.wecomLogin.configured')"
+      :title="$t('plugin.wecom-admin-login.config.configured')"
       :loading="loading"
       class="max-w-2xl"
     >
-      <section v-if="info" class="mb-6 rounded-md border p-4">
+      <Alert
+        v-if="!canView"
+        type="error"
+        :message="$t('plugin.wecom-admin-login.config.permissionDenied')"
+      />
+      <section v-else-if="info" class="mb-6 rounded-md border p-4">
         <h2 class="mb-2 text-base font-semibold">
-          {{ $t("shared.wecomLogin.setupTitle") }}
+          {{ $t("plugin.wecom-admin-login.config.setupTitle") }}
         </h2>
         <div class="mb-3 flex flex-wrap gap-x-4 gap-y-1">
           <a
@@ -225,7 +261,7 @@ async function copyCallbackDomain() {
             rel="noopener noreferrer"
             target="_blank"
           >
-            {{ $t("shared.wecomLogin.openWeComAdmin") }}
+            {{ $t("plugin.wecom-admin-login.config.openWeComAdmin") }}
           </a>
           <a
             class="text-primary underline"
@@ -233,45 +269,45 @@ async function copyCallbackDomain() {
             rel="noopener noreferrer"
             target="_blank"
           >
-            {{ $t("shared.wecomLogin.openWeComDocs") }}
+            {{ $t("plugin.wecom-admin-login.config.openWeComDocs") }}
           </a>
         </div>
         <ol class="list-decimal space-y-2 pl-5 leading-relaxed">
-          <li>{{ $t("shared.wecomLogin.setupGetCredentials") }}</li>
-          <li>{{ $t("shared.wecomLogin.setupAppVisibility") }}</li>
-          <li>{{ $t("shared.wecomLogin.setupCallbackDomain") }}</li>
-          <li>{{ $t("shared.wecomLogin.setupTrustedIp") }}</li>
-          <li>{{ $t("shared.wecomLogin.setupTestAndBind") }}</li>
+          <li>{{ $t("plugin.wecom-admin-login.config.setupGetCredentials") }}</li>
+          <li>{{ $t("plugin.wecom-admin-login.config.setupAppVisibility") }}</li>
+          <li>{{ $t("plugin.wecom-admin-login.config.setupCallbackDomain") }}</li>
+          <li>{{ $t("plugin.wecom-admin-login.config.setupTrustedIp") }}</li>
+          <li>{{ $t("plugin.wecom-admin-login.config.setupTestAndBind") }}</li>
         </ol>
       </section>
       <Alert
         v-if="loadFailed"
         type="error"
-        :message="$t('shared.wecomLogin.loadFailed')"
+        :message="$t('plugin.wecom-admin-login.config.loadFailed')"
       />
       <Form
-        v-else
+        v-else-if="canView"
         :disabled="!canConfigure || Boolean(busy)"
         :model="form"
         layout="vertical"
       >
         <Form.Item
-          :extra="$t('shared.wecomLogin.findCorpId')"
-          :label="$t('shared.wecomLogin.corpId')"
+          :extra="$t('plugin.wecom-admin-login.config.findCorpId')"
+          :label="$t('plugin.wecom-admin-login.config.corpId')"
           name="corp_id"
         >
           <Input v-model:value="form.corp_id" />
         </Form.Item>
         <Form.Item
-          :extra="$t('shared.wecomLogin.findAgentId')"
-          :label="$t('shared.wecomLogin.agentId')"
+          :extra="$t('plugin.wecom-admin-login.config.findAgentId')"
+          :label="$t('plugin.wecom-admin-login.config.agentId')"
           name="agent_id"
         >
           <Input v-model:value="form.agent_id" inputmode="numeric" />
         </Form.Item>
         <Form.Item
-          :extra="$t('shared.wecomLogin.findSecret')"
-          :label="$t('shared.wecomLogin.secret')"
+          :extra="identityChanged ? $t('plugin.wecom-admin-login.config.secretForNewIdentity') : $t('plugin.wecom-admin-login.config.findSecret')"
+          :label="$t('plugin.wecom-admin-login.config.secret')"
           name="secret"
         >
           <Input.Password
@@ -279,16 +315,16 @@ async function copyCallbackDomain() {
             autocomplete="new-password"
             :placeholder="
               info?.config?.secret_set
-                ? $t('shared.wecomLogin.secretKeep')
+                ? $t('plugin.wecom-admin-login.config.secretKeep')
                 : undefined
             "
           />
         </Form.Item>
         <Form.Item
           :extra="
-            domains.length === 0 ? $t('shared.wecomLogin.noDomain') : undefined
+            domains.length === 0 ? $t('plugin.wecom-admin-login.config.noDomain') : undefined
           "
-          :label="$t('shared.wecomLogin.domain')"
+          :label="$t('plugin.wecom-admin-login.config.domain')"
           name="callback_host"
         >
           <Select
@@ -299,15 +335,15 @@ async function copyCallbackDomain() {
             "
           />
         </Form.Item>
-        <Form.Item v-if="callbackUrl" :label="$t('shared.wecomLogin.callback')">
+        <Form.Item v-if="callbackUrl" :label="$t('plugin.wecom-admin-login.config.callback')">
           <div class="flex flex-wrap items-center gap-2 break-all">
             <span>{{ callbackUrl }}</span>
             <Button size="small" @click="copyCallbackDomain">
-              {{ $t("shared.wecomLogin.copyDomain") }}
+              {{ $t("plugin.wecom-admin-login.config.copyDomain") }}
             </Button>
           </div>
         </Form.Item>
-        <Form.Item :label="$t('shared.wecomLogin.enabled')" name="enabled">
+        <Form.Item :label="$t('plugin.wecom-admin-login.config.enabled')" name="enabled">
           <Switch v-model:checked="form.enabled" />
         </Form.Item>
         <div v-if="canConfigure" class="flex flex-wrap gap-2">
@@ -317,7 +353,7 @@ async function copyCallbackDomain() {
             :loading="busy === 'save'"
             @click="save"
           >
-            {{ $t("shared.wecomLogin.save") }}
+            {{ $t("plugin.wecom-admin-login.config.save") }}
           </Button>
           <Button
             v-if="info?.config"
@@ -325,7 +361,7 @@ async function copyCallbackDomain() {
             :loading="busy === 'test'"
             @click="testConnection"
           >
-            {{ $t("shared.wecomLogin.test") }}
+            {{ $t("plugin.wecom-admin-login.config.test") }}
           </Button>
         </div>
       </Form>
