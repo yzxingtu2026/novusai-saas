@@ -7,10 +7,16 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.deps import ActiveAdmin, ActiveTenantAdmin, DbSession
 from app.core.domains import normalize_configured_host, normalize_hostname
+from app.core.i18n import _
 from app.core.rate_limit import check_login_rate_limit
 from app.core.response import success
 from app.core.security import verify_password
-from app.login_provider.flows import consume_ticket, start_flow
+from app.login_provider.flows import (
+    clear_exchange_cookie,
+    consume_ticket,
+    regular_admin_claims,
+    start_flow,
+)
 from app.login_provider.runtime import require_login_provider
 from app.models import TenantDomain
 from app.plugins.api_dispatcher import _check_plugin_permission
@@ -29,38 +35,34 @@ class ConfigUpdate(BaseModel):
 
 
 class PasswordCheck(BaseModel):
-    password: str
-    router_mode: str = "hash"
+    password: str = Field(max_length=1024)
 
 
-class BindingExchange(BaseModel):
-    ticket: str
-
-
-async def _require_config_permission(db, side: str, admin, tenant_id: int | None):
+async def _has_config_permission(
+    db, side: str, admin, tenant_id: int | None, action: str
+) -> bool:
     is_privileged = admin.is_super if side == "admin" else admin.is_owner
     if is_privileged:
-        return
-    permission = (
-        "wecom_login_config:configure"
-        if side == "admin"
-        else "wecom_login_config_tenant:configure"
-    )
-    allowed = await _check_plugin_permission(
+        return True
+    resource = "wecom_login_config" if side == "admin" else "wecom_login_config_tenant"
+    return await _check_plugin_permission(
         db,
         "wecom-admin-login",
-        permission,
+        f"{resource}:{action}",
         admin.id,
         "admin" if side == "admin" else "tenant_admin",
         tenant_id,
     )
-    if not allowed:
-        raise HTTPException(403, "缺少企业微信登录配置权限")
+
+
+async def _require_config_permission(db, side: str, admin, tenant_id: int | None):
+    if not await _has_config_permission(db, side, admin, tenant_id, "configure"):
+        raise HTTPException(403, _("wecom_login.configure_denied"))
 
 
 def _verify_password(admin, password: str):
     if not password or not verify_password(password, admin.password_hash):
-        raise HTTPException(403, "原账号密码校验失败")
+        raise HTTPException(403, _("wecom_login.password_invalid"))
 
 
 async def _domains(db, side, tenant_id):
@@ -79,8 +81,15 @@ async def _domains(db, side, tenant_id):
 
 
 async def _config_info(db, request, side, admin):
+    await regular_admin_claims(request, side, admin.id)
     bundle = await require_login_provider(db, request, side)
-    await _require_config_permission(db, side, admin, bundle.tenant_id)
+    can_configure = await _has_config_permission(
+        db, side, admin, bundle.tenant_id, "configure"
+    )
+    if not can_configure and not await _has_config_permission(
+        db, side, admin, bundle.tenant_id, "view"
+    ):
+        raise HTTPException(403, _("wecom_login.configure_denied"))
     domains = await _domains(db, side, bundle.tenant_id)
     row = await bundle.provider.get_config(db, side, bundle.tenant_id)
     config = None
@@ -95,19 +104,24 @@ async def _config_info(db, request, side, admin):
     return {
         "config": config,
         "domains": domains,
-        "callback_path": f"https://{bundle.host}/api/public/login-provider/{side}/callback",
+        "can_configure": can_configure,
+        "callback_path": f"https://{row['callback_host'] if row else bundle.host}/api/public/login-provider/{side}/callback",
     }
 
 
 async def _save_config(db, request, side, admin, body: ConfigUpdate):
+    await regular_admin_claims(request, side, admin.id)
     bundle = await require_login_provider(db, request, side)
     await _require_config_permission(db, side, admin, bundle.tenant_id)
+    limited = await check_login_rate_limit(request)
+    if limited:
+        return limited
     try:
         host = normalize_hostname(body.callback_host)
     except ValueError as exc:
-        raise HTTPException(400, "回调域名无效") from exc
-    if host != bundle.host or host not in await _domains(db, side, bundle.tenant_id):
-        raise HTTPException(400, "回调域名未经验证或不可信")
+        raise HTTPException(400, _("wecom_login.callback_invalid")) from exc
+    if host not in await _domains(db, side, bundle.tenant_id):
+        raise HTTPException(400, _("wecom_login.callback_untrusted"))
     try:
         result = await bundle.provider.save_config(
             db,
@@ -121,23 +135,41 @@ async def _save_config(db, request, side, admin, body: ConfigUpdate):
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
+    live = await require_login_provider(db, request, side)
+    if live.grant_stamp != bundle.grant_stamp:
+        raise HTTPException(409, _("wecom_login.flow_invalid"))
     await db.commit()
     return result
 
 
 async def _test_config(db, request, side, admin):
+    await regular_admin_claims(request, side, admin.id)
     bundle = await require_login_provider(db, request, side)
     await _require_config_permission(db, side, admin, bundle.tenant_id)
     row = await bundle.provider.get_config(db, side, bundle.tenant_id)
     if row is None:
-        raise HTTPException(404, "尚未配置应用")
+        raise HTTPException(404, _("wecom_login.not_configured"))
+    limited = await check_login_rate_limit(request)
+    if limited:
+        return limited
+    reason = None
+    try:
+        valid = bool(await bundle.provider.test_connection(row))
+    except ValueError as exc:
+        valid = False
+        reason = {
+            "provider_bad_domain": "invalid_callback_domain",
+            "provider_bad_ip": "untrusted_ip",
+        }.get(getattr(exc, "reason", None), "connection_failed")
     return {
-        "credentials_valid": bool(await bundle.provider.test_connection(row)),
+        "credentials_valid": valid,
         "callback_verified": False,
+        "reason": reason,
     }
 
 
 async def _binding(db, request, side, admin):
+    await regular_admin_claims(request, side, admin.id)
     bundle = await require_login_provider(db, request, side)
     row = await bundle.provider.binding(db, side, bundle.tenant_id, admin.id)
     return {
@@ -150,7 +182,8 @@ async def _binding(db, request, side, admin):
 async def _unbind(db, request, side, admin, body: PasswordCheck):
     limited = await check_login_rate_limit(request)
     if limited:
-        raise HTTPException(429, "请求过于频繁")
+        return limited
+    await regular_admin_claims(request, side, admin.id)
     bundle = await require_login_provider(db, request, side)
     _verify_password(admin, body.password)
     await bundle.provider.unbind(db, side, bundle.tenant_id, admin.id)
@@ -169,13 +202,15 @@ async def admin_config(request: Request, db: DbSession, admin: ActiveAdmin):
 async def save_admin_config(
     request: Request, db: DbSession, admin: ActiveAdmin, body: ConfigUpdate
 ):
-    return success(data=await _save_config(db, request, "admin", admin, body))
+    result = await _save_config(db, request, "admin", admin, body)
+    return result if isinstance(result, Response) else success(data=result)
 
 
 @admin_router.post("/test")
 @auth_only
 async def test_admin_config(request: Request, db: DbSession, admin: ActiveAdmin):
-    return success(data=await _test_config(db, request, "admin", admin))
+    result = await _test_config(db, request, "admin", admin)
+    return result if isinstance(result, Response) else success(data=result)
 
 
 @admin_router.get("/binding")
@@ -189,7 +224,8 @@ async def admin_binding(request: Request, db: DbSession, admin: ActiveAdmin):
 async def unbind_admin(
     request: Request, db: DbSession, admin: ActiveAdmin, body: PasswordCheck
 ):
-    return success(data=await _unbind(db, request, "admin", admin, body))
+    result = await _unbind(db, request, "admin", admin, body)
+    return result if isinstance(result, Response) else success(data=result)
 
 
 @admin_router.post("/binding/start")
@@ -204,6 +240,7 @@ async def start_admin_binding(
     limited = await check_login_rate_limit(request)
     if limited:
         return limited
+    await regular_admin_claims(request, "admin", admin.id)
     _verify_password(admin, body.password)
     result = await start_flow(
         db,
@@ -213,7 +250,6 @@ async def start_admin_binding(
         action="bind",
         admin_id=admin.id,
         already_limited=True,
-        router_mode=body.router_mode,
     )
     return result if isinstance(result, Response) else success(data=result)
 
@@ -221,14 +257,15 @@ async def start_admin_binding(
 @admin_router.post("/binding/exchange")
 @auth_only
 async def exchange_admin_binding(
-    request: Request, db: DbSession, admin: ActiveAdmin, body: BindingExchange
+    request: Request, response: Response, db: DbSession, admin: ActiveAdmin
 ):
     result = await consume_ticket(
-        db, request, "admin", body.ticket, action="bind", admin_id=admin.id
+        db, request, "admin", action="bind", admin_id=admin.id
     )
     if isinstance(result, Response):
         return result
     await db.commit()
+    clear_exchange_cookie(response, "admin")
     return success(data=result)
 
 
@@ -243,13 +280,15 @@ async def tenant_config(request: Request, db: DbSession, admin: ActiveTenantAdmi
 async def save_tenant_config(
     request: Request, db: DbSession, admin: ActiveTenantAdmin, body: ConfigUpdate
 ):
-    return success(data=await _save_config(db, request, "tenant", admin, body))
+    result = await _save_config(db, request, "tenant", admin, body)
+    return result if isinstance(result, Response) else success(data=result)
 
 
 @tenant_router.post("/test")
 @auth_only
 async def test_tenant_config(request: Request, db: DbSession, admin: ActiveTenantAdmin):
-    return success(data=await _test_config(db, request, "tenant", admin))
+    result = await _test_config(db, request, "tenant", admin)
+    return result if isinstance(result, Response) else success(data=result)
 
 
 @tenant_router.get("/binding")
@@ -263,7 +302,8 @@ async def tenant_binding(request: Request, db: DbSession, admin: ActiveTenantAdm
 async def unbind_tenant(
     request: Request, db: DbSession, admin: ActiveTenantAdmin, body: PasswordCheck
 ):
-    return success(data=await _unbind(db, request, "tenant", admin, body))
+    result = await _unbind(db, request, "tenant", admin, body)
+    return result if isinstance(result, Response) else success(data=result)
 
 
 @tenant_router.post("/binding/start")
@@ -278,6 +318,7 @@ async def start_tenant_binding(
     limited = await check_login_rate_limit(request)
     if limited:
         return limited
+    await regular_admin_claims(request, "tenant", admin.id)
     _verify_password(admin, body.password)
     result = await start_flow(
         db,
@@ -287,7 +328,6 @@ async def start_tenant_binding(
         action="bind",
         admin_id=admin.id,
         already_limited=True,
-        router_mode=body.router_mode,
     )
     return result if isinstance(result, Response) else success(data=result)
 
@@ -295,12 +335,13 @@ async def start_tenant_binding(
 @tenant_router.post("/binding/exchange")
 @auth_only
 async def exchange_tenant_binding(
-    request: Request, db: DbSession, admin: ActiveTenantAdmin, body: BindingExchange
+    request: Request, response: Response, db: DbSession, admin: ActiveTenantAdmin
 ):
     result = await consume_ticket(
-        db, request, "tenant", body.ticket, action="bind", admin_id=admin.id
+        db, request, "tenant", action="bind", admin_id=admin.id
     )
     if isinstance(result, Response):
         return result
     await db.commit()
+    clear_exchange_cookie(response, "tenant")
     return success(data=result)

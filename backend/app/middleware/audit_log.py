@@ -45,9 +45,6 @@ EXCLUDED_PATTERNS = [
 
 # Sensitive fields (need masking) / 敏感字段（需要脱敏）
 SENSITIVE_FIELDS = {
-    "code",
-    "state",
-    "ticket",
     "corp_secret",
     "authorization",
     "aes_key",

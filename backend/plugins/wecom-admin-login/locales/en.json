@@ -1,0 +1,14 @@
+{
+  "wecom_login": {
+    "provider_unavailable": "WeCom identity verification is temporarily unavailable. Try again.",
+    "provider_bad_code": "The WeCom authorization code has expired. Start a new sign-in.",
+    "provider_bad_domain": "Check that the authorization callback domain in the WeCom application matches this configuration.",
+    "provider_bad_ip": "Add the server's outbound IP to the WeCom application's trusted IP list and test the connection again.",
+    "provider_bad_credentials": "The WeCom application credentials could not be verified. Check the corporation ID and application Secret.",
+    "provider_bad_identity": "The WeCom CorpID or AgentID format is invalid.",
+    "provider_secret_for_new_identity": "Enter the application Secret when changing the CorpID or AgentID.",
+    "provider_secret_required": "Enter the WeCom application Secret.",
+    "provider_config_conflict": "The WeCom application configuration has changed. Reload and try again.",
+    "provider_internal_member_only": "Use a WeCom account belonging to an internal member of this enterprise."
+  }
+}

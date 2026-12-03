@@ -43,9 +43,10 @@ COPY --exclude=frontend/dist backend/plugins/novusdoc/ ./plugins/novusdoc/
 COPY --exclude=frontend/dist backend/plugins/slider-captcha/ ./plugins/slider-captcha/
 COPY --exclude=frontend/dist backend/plugins/storage-billing/ ./plugins/storage-billing/
 COPY --exclude=frontend/dist backend/plugins/storage-migration/ ./plugins/storage-migration/
+COPY --exclude=frontend/dist backend/plugins/wecom-admin-login/ ./plugins/wecom-admin-login/
 
 RUN set -eux; \
-    for plugin in novusdoc slider-captcha storage-billing storage-migration; do \
+    for plugin in novusdoc slider-captcha storage-billing storage-migration wecom-admin-login; do \
         frontend="plugins/$plugin/frontend"; \
         if [ -f "$frontend/pnpm-lock.yaml" ]; then \
             pnpm --dir "$frontend" install --frozen-lockfile; \
@@ -62,6 +63,7 @@ COPY --from=plugin-builder /app/plugins/novusdoc/frontend/dist/ /plugins/novusdo
 COPY --from=plugin-builder /app/plugins/slider-captcha/frontend/dist/ /plugins/slider-captcha/frontend/dist/
 COPY --from=plugin-builder /app/plugins/storage-billing/frontend/dist/ /plugins/storage-billing/frontend/dist/
 COPY --from=plugin-builder /app/plugins/storage-migration/frontend/dist/ /plugins/storage-migration/frontend/dist/
+COPY --from=plugin-builder /app/plugins/wecom-admin-login/frontend/dist/ /plugins/wecom-admin-login/frontend/dist/
 
 FROM python:3.12-slim AS runtime
 
@@ -93,6 +95,7 @@ COPY --chown=novusai:novusai \
     --exclude=plugins/slider-captcha/frontend/dist \
     --exclude=plugins/storage-billing/frontend/dist \
     --exclude=plugins/storage-migration/frontend/dist \
+    --exclude=plugins/wecom-admin-login/frontend/dist \
     backend/ .
 COPY --from=plugin-assets --chown=novusai:novusai /plugins/ ./plugins/
 

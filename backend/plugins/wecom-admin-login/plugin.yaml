@@ -18,13 +18,6 @@ dependencies:
 pricing:
   type: free
 extensions:
-  custom:
-    - type: login_provider
-      name: wecom
-      description: "WeCom CorpApp website QR login"
-      data:
-        entry_point: "provider.WeComLoginProvider"
-        public_endpoints: ["admin", "tenant"]
   permissions:
     - code: wecom_login_config
       name:

@@ -4,7 +4,7 @@ from app.plugins.base import PluginBase
 
 
 class WeComAdminLoginPlugin(PluginBase):
-    """The host resolves this plugin through the login_provider extension."""
+    """中文: 管理可信企微登录插件生命周期。 EN: Manage the trusted WeCom plugin lifecycle."""
 
     async def on_install(self, ctx) -> None:
         ctx.get_logger().info("WeCom administrator login installed")
