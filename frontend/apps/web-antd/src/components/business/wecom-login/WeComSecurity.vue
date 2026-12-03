@@ -88,8 +88,13 @@ async function unbind() {
       }}
     </p>
     <Form layout="vertical" @finish="bind">
-      <Form.Item :label="$t('shared.wecomLogin.password')">
+      <Form.Item
+        :label="$t('shared.wecomLogin.password')"
+        html-for="wecom-current-password"
+        name="current_password"
+      >
         <Input.Password
+          id="wecom-current-password"
           v-model:value="password"
           autocomplete="current-password"
           :disabled="busy"

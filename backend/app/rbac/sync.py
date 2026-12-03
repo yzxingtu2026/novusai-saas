@@ -371,9 +371,6 @@ class PermissionSyncService(LoggerMixin):
                 )
 
         plugin_perms = [*plugin_menu_perms, *plugin_action_perms]
-        if not plugin_perms:
-            return 0
-
         registered_keys = {self._make_key(p.code, p.scope.value) for p in plugin_perms}
 
         # Query existing plugin permissions (including is_deleted) / 查询已有的插件权限（含 is_deleted）
@@ -391,8 +388,10 @@ class PermissionSyncService(LoggerMixin):
         }
 
         # Build parent ID mapping (query all existing IDs for parent association) / 构建父级 ID 映射（先查出所有已有 ID 以便关联父级）
-        all_result = await self.db.execute(select(Permission.code, Permission.id))
-        code_to_id: dict[str, int] = {row[0]: row[1] for row in all_result.all()}
+        code_to_id: dict[str, int] = {}
+        if plugin_perms:
+            all_result = await self.db.execute(select(Permission.code, Permission.id))
+            code_to_id = {row[0]: row[1] for row in all_result.all()}
 
         count = 0
         sorted_perms = self._topological_sort(plugin_perms)

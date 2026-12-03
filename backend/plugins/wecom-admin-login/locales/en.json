@@ -1,14 +1,42 @@
 {
-  "wecom_login": {
-    "provider_unavailable": "WeCom identity verification is temporarily unavailable. Try again.",
-    "provider_bad_code": "The WeCom authorization code has expired. Start a new sign-in.",
-    "provider_bad_domain": "Check that the authorization callback domain in the WeCom application matches this configuration.",
-    "provider_bad_ip": "Add the server's outbound IP to the WeCom application's trusted IP list and test the connection again.",
-    "provider_bad_credentials": "The WeCom application credentials could not be verified. Check the corporation ID and application Secret.",
-    "provider_bad_identity": "The WeCom CorpID or AgentID format is invalid.",
-    "provider_secret_for_new_identity": "Enter the application Secret when changing the CorpID or AgentID.",
-    "provider_secret_required": "Enter the WeCom application Secret.",
-    "provider_config_conflict": "The WeCom application configuration has changed. Reload and try again.",
-    "provider_internal_member_only": "Use a WeCom account belonging to an internal member of this enterprise."
+  "plugin": {
+    "wecom-admin-login": {
+      "config": {
+    "configured": "WeCom Login Configuration",
+    "setupTitle": "Configure a WeCom custom application",
+    "openWeComAdmin": "Open WeCom Admin Console",
+    "openWeComDocs": "Read the web sign-in guide",
+    "setupGetCredentials": "Create a custom application and note its CorpID, AgentID, and Secret.",
+    "setupAppVisibility": "Add internal members who need QR sign-in to the application's visible range.",
+    "setupCallbackDomain": "Select a verified callback domain and enable web authorization in WeCom.",
+    "setupTrustedIp": "If WeCom requires a trusted IP, add the server's actual outbound IP.",
+    "setupTestAndBind": "Save and test the credentials. Each administrator must also link their WeCom member in personal security settings.",
+    "permissionDenied": "You do not have permission to view or configure WeCom sign-in.",
+    "loadFailed": "WeCom sign-in configuration could not be loaded.",
+    "corpId": "Corporation ID (CorpID)",
+    "findCorpId": "Find this in the corporation information in the WeCom Admin Console.",
+    "agentId": "Application AgentID",
+    "findAgentId": "Find this in the custom application details in the WeCom Admin Console.",
+    "secret": "Application Secret",
+    "findSecret": "The Secret is encrypted on the server and is never returned to the browser.",
+    "secretForNewIdentity": "Enter a new Secret when changing the CorpID or AgentID.",
+    "secretKeep": "Leave blank to keep the saved Secret. Enter a new Secret when changing the CorpID or AgentID.",
+    "domain": "Authorization Callback Domain",
+    "noDomain": "No verified domain is available.",
+    "callback": "Authorization Callback URL",
+    "copyDomain": "Copy domain",
+    "enabled": "Enable QR sign-in",
+    "save": "Save Configuration",
+    "test": "Test Application Credentials",
+    "saved": "WeCom sign-in configuration saved.",
+    "saveFailed": "Failed to save WeCom sign-in configuration.",
+    "credentialOk": "WeCom application credentials are valid.",
+    "invalidCallbackDomain": "Check the authorization callback domain in the WeCom application.",
+    "untrustedIp": "Add the server's outbound IP to the WeCom application's trusted IP list.",
+    "credentialFail": "Could not verify the WeCom application credentials.",
+    "domainCopied": "Callback domain copied.",
+        "copyFailed": "Failed to copy callback domain."
+      }
+    }
   }
 }

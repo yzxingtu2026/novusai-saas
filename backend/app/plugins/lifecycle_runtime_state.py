@@ -112,8 +112,8 @@ class LifecycleRuntimeStateMixin:
         auto_grant_plans: bool = True,
     ) -> None:
         """
-        Strictly rebuild and enable plugin permission rows.
-        / 严格重建并启用插件权限记录。
+        Restore declared plugin permissions and disable retired rows.
+        / 恢复清单声明的插件权限并停用已退役的权限记录。
 
         This is shared by enable / repair / startup restore so those flows
         fail-close consistently when menu/action permissions cannot be restored.
@@ -123,7 +123,6 @@ class LifecycleRuntimeStateMixin:
 
         perm_sync = PermissionSyncService(self._db)
         await perm_sync.sync_plugin_permissions(plugin_name)
-        await self.permissions.set_enabled(plugin_name, True)
         if auto_grant_plans:
             await self.permissions.auto_grant_plan_menus(plugin_name)
 

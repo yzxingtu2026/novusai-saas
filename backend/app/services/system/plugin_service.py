@@ -370,9 +370,7 @@ class PluginService(BaseService[Plugin, PluginRepository]):
                 )
 
             sync_service = PermissionSyncService(self.db)
-            await self._lifecycle._delete_plugin_permissions_from_db(plugin.name)
             await sync_service.sync_plugin_permissions(plugin.name)
-            await self._lifecycle._set_plugin_permissions_enabled(plugin.name, True)
             if manifest.extensions.tasks:
                 await self._lifecycle._sync_plugin_task_definitions(
                     plugin.name,

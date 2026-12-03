@@ -18,6 +18,12 @@ dependencies:
 pricing:
   type: free
 extensions:
+  custom:
+    - type: tenant_menu_policy
+      name: manual_tenant_entitlement
+      description: "Tenant access is granted explicitly through plan permissions and tenant assignments."
+      data:
+        grant_mode: manual_entitlement
   permissions:
     - code: wecom_login_config
       name:

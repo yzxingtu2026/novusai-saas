@@ -296,6 +296,35 @@ async def test_existing_config_preserves_bindings_except_credentials_change(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "identity_change",
+    [{"corp_id": "ww9876543210"}, {"agent_id": "1000099"}],
+)
+async def test_identity_change_requires_new_secret(
+    upstream, monkeypatch, identity_change
+):
+    provider, module, *_ = upstream(None)
+    old = {**CONFIG, "secret_ciphertext": "sealed:fixture-application-secret"}
+    db = AsyncMock()
+    monkeypatch.setattr(provider, "get_config", AsyncMock(return_value=old))
+
+    with pytest.raises(module.WeComProviderError) as rejected:
+        await provider.save_config(
+            db,
+            "tenant",
+            5,
+            corp_id=identity_change.get("corp_id", CONFIG["corp_id"]),
+            agent_id=identity_change.get("agent_id", CONFIG["agent_id"]),
+            secret=None,
+            callback_host="example.invalid",
+            enabled=False,
+        )
+
+    assert rejected.value.key == "wecom_login.provider_secret_for_new_identity"
+    db.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_failed_prospective_probe_never_writes_or_acquires_config_lock(
     upstream, monkeypatch
 ):
