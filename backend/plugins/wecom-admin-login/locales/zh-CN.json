@@ -1,0 +1,14 @@
+{
+  "wecom_login": {
+    "provider_unavailable": "暂时无法验证企业微信身份，请重试。",
+    "provider_bad_code": "企业微信授权码已失效，请重新发起扫码。",
+    "provider_bad_domain": "请在企业微信自建应用中检查授权回调域名是否与当前配置一致。",
+    "provider_bad_ip": "请在企业微信应用的企业可信 IP 中登记服务器出口 IP，再测试连接。",
+    "provider_bad_credentials": "无法验证企业微信应用凭据，请检查企业 ID 和应用 Secret。",
+    "provider_bad_identity": "企业微信 CorpID 或 AgentID 的格式无效。",
+    "provider_secret_for_new_identity": "更换 CorpID 或 AgentID 时，请同时填写应用 Secret。",
+    "provider_secret_required": "请填写企业微信应用 Secret。",
+    "provider_config_conflict": "企业微信应用配置已变更，请刷新后重试。",
+    "provider_internal_member_only": "请使用本企业内部成员的企业微信账号。"
+  }
+}

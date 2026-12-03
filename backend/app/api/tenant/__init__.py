@@ -33,6 +33,7 @@ from app.api.tenant.announcement import router as announcement_router
 from app.api.tenant.attachments import TenantAttachmentController
 from app.api.tenant.attachments import router as attachments_router
 from app.api.tenant.auth import router as auth_router
+from app.api.login_provider_management import tenant_router as login_provider_router
 from app.api.tenant.configs import TenantConfigController
 from app.api.tenant.configs import router as configs_router
 from app.api.tenant.conversations import TenantConversationController
@@ -110,6 +111,7 @@ tenant_router.include_router(notification_preferences_router)
 tenant_router.include_router(preferences_router)
 # 插件（企业端只读列表，按 scope + 分配过滤）/ Plugins (tenant read-only, scope+assignment)
 tenant_router.include_router(plugins_router)
+tenant_router.include_router(login_provider_router)
 # 数据分析 / Analytics
 tenant_router.include_router(analytics_router)
 tenant_router.include_router(execution_decisions_router)

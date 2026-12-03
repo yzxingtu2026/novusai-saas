@@ -43,6 +43,7 @@ from app.api.admin.announcement import router as announcement_router
 from app.api.admin.attachments import AdminAttachmentController
 from app.api.admin.attachments import router as attachments_router
 from app.api.admin.auth import router as auth_router
+from app.api.login_provider_management import admin_router as login_provider_router
 from app.api.admin.cache import AdminCacheController
 from app.api.admin.cache import router as cache_router
 from app.api.admin.codegen import AdminCodegenController
@@ -178,6 +179,7 @@ admin_router.include_router(preferences_router)
 admin_router.include_router(notification_templates_router)
 # 插件管理 / Plugin management
 admin_router.include_router(plugins_router)
+admin_router.include_router(login_provider_router)
 # 中文: 保留编辑器域富文本 AI 操作流；旧 `/ai/writing/*` 路由仍不挂载。
 # EN: Keep editor-domain rich-text AI operations; legacy `/ai/writing/*` routes stay unmounted.
 # 缓存管理 / Cache management

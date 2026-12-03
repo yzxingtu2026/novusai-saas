@@ -10,6 +10,7 @@ import { AuthenticationLogin, z } from '@vben/common-ui';
 import { $t } from '@vben/locales';
 
 import { CaptchaProvider } from '#/components/business/captcha';
+import WeComLoginEntry from '#/components/business/wecom-login/WeComLoginEntry.vue';
 import { useMultiAuthStore, usePublicConfigStore } from '#/store';
 import { shouldRequestTenantPublicConfig } from '#/utils/public-config-domain';
 
@@ -169,6 +170,12 @@ async function handleLogin(values: Record<string, unknown>) {
             @verified="handleCaptchaVerified"
           />
         </div>
+      </template>
+      <template #third-party-login>
+        <WeComLoginEntry
+          side="tenant"
+          :disabled="multiAuthStore.loginLoading"
+        />
       </template>
     </AuthenticationLogin>
   </div>

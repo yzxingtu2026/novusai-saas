@@ -350,6 +350,37 @@ export const useMultiAuthStore = defineStore('multi-auth', () => {
     return { captchaRequired, userInfo };
   }
 
+  /** Complete an already verified plugin login through the normal session path. */
+  async function completeProviderLogin(
+    endpoint: 'admin' | 'tenant',
+    tokens: { accessToken: string; refreshToken: string },
+  ) {
+    if (
+      loginLoading.value ||
+      !tokens.accessToken ||
+      !tokens.refreshToken ||
+      TokenStorage.hasToken(endpoint)
+    ) {
+      return null;
+    }
+    loginLoading.value = true;
+    try {
+      return await finalizeLoginSuccess(endpoint, tokens);
+    } catch {
+      if (TokenStorage.getToken(endpoint) === tokens.accessToken) {
+        TokenStorage.clearToken(endpoint);
+        if (accessStore.accessToken === tokens.accessToken) {
+          accessStore.setAccessToken(null);
+          accessStore.setRefreshToken(null);
+          userStore.setUserInfo(null);
+        }
+      }
+      return null;
+    } finally {
+      loginLoading.value = false;
+    }
+  }
+
   /**
    * Logout / 登出
    * @param redirect Whether to redirect to login page / 是否重定向到登录页
@@ -523,6 +554,7 @@ export const useMultiAuthStore = defineStore('multi-auth', () => {
     $reset,
     authLogin,
     authCodeLogin,
+    completeProviderLogin,
     currentEndpoint,
     currentHomePath,
     currentLoginPath,

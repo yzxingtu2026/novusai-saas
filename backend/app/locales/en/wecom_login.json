@@ -1,0 +1,15 @@
+{
+  "wecom_login": {
+    "flow_invalid": "This WeCom sign-in expired. Start again.",
+    "unavailable": "WeCom sign-in is unavailable on this site",
+    "session_changed": "Your administrator session changed. Sign in to your own account again.",
+    "account_unavailable": "This administrator account is unavailable",
+    "member_already_bound": "This WeCom member is already linked to another administrator",
+    "member_unbound": "This WeCom member has not linked an administrator account",
+    "configure_denied": "You do not have permission to configure WeCom sign-in",
+    "password_invalid": "The current account password is incorrect",
+    "callback_invalid": "The callback domain is invalid",
+    "callback_untrusted": "The callback domain is unverified or untrusted",
+    "not_configured": "A WeCom application has not been configured"
+  }
+}

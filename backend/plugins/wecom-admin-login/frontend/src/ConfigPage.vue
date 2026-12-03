@@ -1,0 +1,334 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
+
+import { $t, getPluginHostEndpoint, requestClient } from "@novus/plugin-shared";
+import {
+  Alert,
+  Button,
+  Card,
+  Form,
+  Input,
+  message,
+  Select,
+  Switch,
+} from "ant-design-vue";
+
+interface StoredConfiguration {
+  agent_id: string;
+  callback_host: string;
+  corp_id: string;
+  enabled: boolean;
+  secret_set: boolean;
+}
+
+interface ConfigurationInfo {
+  callback_path: string;
+  can_configure: boolean;
+  config: null | StoredConfiguration;
+  domains: string[];
+}
+
+interface ConnectionTest {
+  credentials_valid: boolean;
+  reason?: "connection_failed" | "invalid_callback_domain" | "untrusted_ip";
+}
+
+const route = useRoute();
+const endpoint = computed(() => {
+  const side = getPluginHostEndpoint(route.path);
+  return (side === "admin" || side === "tenant") &&
+    route.path.replace(/\/+$/u, "") === `/${side}/plugins/wecom-admin-login`
+    ? side
+    : null;
+});
+const base = computed(() =>
+  endpoint.value ? `/${endpoint.value}/login-provider` : "",
+);
+const requestOptions = {
+  baseURL: window.location.origin,
+  showCodeMessage: false,
+  showErrorMessage: false,
+  skipAuthRecovery: true,
+};
+const info = ref<ConfigurationInfo>();
+const loading = ref(true);
+const busy = ref<"save" | "test">();
+const loadFailed = ref(false);
+const form = ref(emptyForm());
+
+function emptyForm() {
+  return {
+    agent_id: "",
+    callback_host: "",
+    corp_id: "",
+    enabled: false,
+    secret: "",
+  };
+}
+
+const canConfigure = computed(() => info.value?.can_configure === true);
+const domains = computed(() => info.value?.domains ?? []);
+const domainSelected = computed(() =>
+  domains.value.includes(form.value.callback_host),
+);
+const canSave = computed(
+  () =>
+    domainSelected.value &&
+    Boolean(form.value.corp_id.trim()) &&
+    /^\d+$/.test(form.value.agent_id.trim()) &&
+    (info.value?.config?.secret_set || Boolean(form.value.secret)),
+);
+const dirty = computed(() => {
+  const saved = info.value?.config;
+  const draft = form.value;
+  return (
+    !saved ||
+    draft.corp_id.trim() !== saved.corp_id ||
+    draft.agent_id.trim() !== saved.agent_id ||
+    draft.callback_host !== saved.callback_host ||
+    draft.enabled !== saved.enabled ||
+    Boolean(draft.secret)
+  );
+});
+const callbackUrl = computed(() => {
+  const path = info.value?.callback_path;
+  if (!domainSelected.value || !path || !endpoint.value) return "";
+
+  const expectedPath = `/api/public/login-provider/${endpoint.value}/callback`;
+  try {
+    const callback = new URL(path, window.location.origin);
+    return callback.pathname === expectedPath
+      ? `https://${form.value.callback_host}${expectedPath}`
+      : "";
+  } catch {
+    return "";
+  }
+});
+
+async function load(path: string) {
+  if (!path) {
+    loadFailed.value = true;
+    loading.value = false;
+    return;
+  }
+  try {
+    const response = (await requestClient.get(
+      path + "/config",
+      requestOptions,
+    )) as ConfigurationInfo;
+    if (path !== base.value) return;
+    info.value = response;
+    const saved = response.config;
+    form.value = {
+      agent_id: saved?.agent_id ?? "",
+      callback_host: saved?.callback_host ?? response.domains[0] ?? "",
+      corp_id: saved?.corp_id ?? "",
+      enabled: saved?.enabled ?? false,
+      secret: "",
+    };
+    loadFailed.value = false;
+  } catch {
+    if (path === base.value) loadFailed.value = true;
+  } finally {
+    if (path === base.value) loading.value = false;
+  }
+}
+
+onMounted(() => load(base.value));
+
+async function save() {
+  const path = base.value;
+  if (!path || !canConfigure.value || !canSave.value || busy.value) return;
+  busy.value = "save";
+  const { agent_id, callback_host, corp_id, enabled, secret } = form.value;
+  try {
+    await requestClient.put(
+      path + "/config",
+      {
+        agent_id: agent_id.trim(),
+        callback_host,
+        corp_id: corp_id.trim(),
+        enabled,
+        ...(secret ? { secret } : {}),
+      },
+      requestOptions,
+    );
+    if (path === base.value) {
+      form.value.secret = "";
+      message.success($t("shared.wecomLogin.saved"));
+      await load(path);
+    }
+  } catch {
+    if (path === base.value) message.error($t("shared.wecomLogin.saveFailed"));
+  } finally {
+    busy.value = undefined;
+  }
+}
+
+async function testConnection() {
+  const path = base.value;
+  if (!path || !canConfigure.value || dirty.value || busy.value) return;
+  busy.value = "test";
+  try {
+    const result = (await requestClient.post(
+      path + "/test",
+      undefined,
+      requestOptions,
+    )) as ConnectionTest;
+    if (path !== base.value) return;
+    if (result.credentials_valid) {
+      message.success($t("shared.wecomLogin.credentialOk"));
+    } else {
+      const key =
+        result.reason === "invalid_callback_domain"
+          ? "invalidCallbackDomain"
+          : result.reason === "untrusted_ip"
+            ? "untrustedIp"
+            : "credentialFail";
+      message.error($t("shared.wecomLogin." + key));
+    }
+  } catch {
+    if (path === base.value)
+      message.error($t("shared.wecomLogin.credentialFail"));
+  } finally {
+    busy.value = undefined;
+  }
+}
+
+async function copyCallbackDomain() {
+  if (!domainSelected.value) return;
+  try {
+    await navigator.clipboard.writeText(form.value.callback_host);
+    message.success($t("shared.wecomLogin.domainCopied"));
+  } catch {
+    message.error($t("shared.wecomLogin.copyFailed"));
+  }
+}
+</script>
+
+<template>
+  <div class="p-4 md:p-6">
+    <Card
+      :title="$t('shared.wecomLogin.configured')"
+      :loading="loading"
+      class="max-w-2xl"
+    >
+      <section v-if="info" class="mb-6 rounded-md border p-4">
+        <h2 class="mb-2 text-base font-semibold">
+          {{ $t("shared.wecomLogin.setupTitle") }}
+        </h2>
+        <div class="mb-3 flex flex-wrap gap-x-4 gap-y-1">
+          <a
+            class="text-primary underline"
+            href="https://work.weixin.qq.com/wework_admin"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {{ $t("shared.wecomLogin.openWeComAdmin") }}
+          </a>
+          <a
+            class="text-primary underline"
+            href="https://developer.work.weixin.qq.com/document/path/98151"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {{ $t("shared.wecomLogin.openWeComDocs") }}
+          </a>
+        </div>
+        <ol class="list-decimal space-y-2 pl-5 leading-relaxed">
+          <li>{{ $t("shared.wecomLogin.setupGetCredentials") }}</li>
+          <li>{{ $t("shared.wecomLogin.setupAppVisibility") }}</li>
+          <li>{{ $t("shared.wecomLogin.setupCallbackDomain") }}</li>
+          <li>{{ $t("shared.wecomLogin.setupTrustedIp") }}</li>
+          <li>{{ $t("shared.wecomLogin.setupTestAndBind") }}</li>
+        </ol>
+      </section>
+      <Alert
+        v-if="loadFailed"
+        type="error"
+        :message="$t('shared.wecomLogin.loadFailed')"
+      />
+      <Form
+        v-else
+        :disabled="!canConfigure || Boolean(busy)"
+        :model="form"
+        layout="vertical"
+      >
+        <Form.Item
+          :extra="$t('shared.wecomLogin.findCorpId')"
+          :label="$t('shared.wecomLogin.corpId')"
+          name="corp_id"
+        >
+          <Input v-model:value="form.corp_id" />
+        </Form.Item>
+        <Form.Item
+          :extra="$t('shared.wecomLogin.findAgentId')"
+          :label="$t('shared.wecomLogin.agentId')"
+          name="agent_id"
+        >
+          <Input v-model:value="form.agent_id" inputmode="numeric" />
+        </Form.Item>
+        <Form.Item
+          :extra="$t('shared.wecomLogin.findSecret')"
+          :label="$t('shared.wecomLogin.secret')"
+          name="secret"
+        >
+          <Input.Password
+            v-model:value="form.secret"
+            autocomplete="new-password"
+            :placeholder="
+              info?.config?.secret_set
+                ? $t('shared.wecomLogin.secretKeep')
+                : undefined
+            "
+          />
+        </Form.Item>
+        <Form.Item
+          :extra="
+            domains.length === 0 ? $t('shared.wecomLogin.noDomain') : undefined
+          "
+          :label="$t('shared.wecomLogin.domain')"
+          name="callback_host"
+        >
+          <Select
+            v-model:value="form.callback_host"
+            :disabled="domains.length === 0 || !canConfigure || Boolean(busy)"
+            :options="
+              domains.map((domain) => ({ label: domain, value: domain }))
+            "
+          />
+        </Form.Item>
+        <Form.Item v-if="callbackUrl" :label="$t('shared.wecomLogin.callback')">
+          <div class="flex flex-wrap items-center gap-2 break-all">
+            <span>{{ callbackUrl }}</span>
+            <Button size="small" @click="copyCallbackDomain">
+              {{ $t("shared.wecomLogin.copyDomain") }}
+            </Button>
+          </div>
+        </Form.Item>
+        <Form.Item :label="$t('shared.wecomLogin.enabled')" name="enabled">
+          <Switch v-model:checked="form.enabled" />
+        </Form.Item>
+        <div v-if="canConfigure" class="flex flex-wrap gap-2">
+          <Button
+            type="primary"
+            :disabled="!canSave || !dirty"
+            :loading="busy === 'save'"
+            @click="save"
+          >
+            {{ $t("shared.wecomLogin.save") }}
+          </Button>
+          <Button
+            v-if="info?.config"
+            :disabled="dirty"
+            :loading="busy === 'test'"
+            @click="testConnection"
+          >
+            {{ $t("shared.wecomLogin.test") }}
+          </Button>
+        </div>
+      </Form>
+    </Card>
+  </div>
+</template>

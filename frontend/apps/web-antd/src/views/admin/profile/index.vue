@@ -5,6 +5,7 @@
  * 现代化布局：顶部 Hero 区域（头像+基本信息） + 下方 Tab 内容
  */
 import { computed, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
@@ -29,6 +30,7 @@ import {
 } from '#/api/admin/auth';
 import { getAdminIdentityDetailApi } from '#/api/admin/users';
 import { IdentityDisplay } from '#/components/business/identity-display';
+import WeComSecurity from '#/components/business/wecom-login/WeComSecurity.vue';
 import { $t } from '#/locales';
 import { toAvatarDisplayUrl } from '#/utils/image';
 
@@ -39,7 +41,9 @@ const userStore = useUserStore();
 const loading = ref(false);
 const saving = ref(false);
 const avatarUploading = ref(false);
-const activeTab = ref('basic');
+const activeTab = ref(
+  useRoute().query.tab === 'password' ? 'password' : 'basic',
+);
 const passwordSaving = ref(false);
 
 interface ProfileFormState {
@@ -418,6 +422,7 @@ onMounted(() => {
                 </Form.Item>
               </Form>
             </div>
+            <WeComSecurity side="admin" />
           </Tabs.TabPane>
         </Tabs>
       </Card>

@@ -1,0 +1,15 @@
+{
+  "wecom_login": {
+    "flow_invalid": "企业微信登录流程已失效，请重新发起",
+    "unavailable": "当前站点未启用企业微信登录",
+    "session_changed": "管理员会话已变更，请用本人账号重新登录",
+    "account_unavailable": "管理员账号不可用",
+    "member_already_bound": "该企业微信成员已绑定其他管理员",
+    "member_unbound": "该企业微信成员尚未绑定管理员",
+    "configure_denied": "缺少企业微信登录配置权限",
+    "password_invalid": "当前账号密码校验失败",
+    "callback_invalid": "回调域名无效",
+    "callback_untrusted": "回调域名未经验证或不可信",
+    "not_configured": "尚未配置企业微信应用"
+  }
+}

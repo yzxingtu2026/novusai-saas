@@ -116,13 +116,29 @@ class InterceptHandler(logging.Handler):
         bind_kw: dict[str, str] = {"log_logger": record.name}
         if self._category:
             bind_kw["category"] = self._category
-        message = record.getMessage()
+        message = _format_log_message(record)
         extra_message = self._format_extra(record)
         if extra_message:
             message = f"{message} | {extra_message}"
-        logger.bind(**bind_kw).opt(exception=record.exc_info).log(
-            level, message
-        )
+        logger.bind(**bind_kw).opt(exception=record.exc_info).log(level, message)
+
+
+def _format_log_message(record: logging.LogRecord) -> str:
+    """中文: 代理开启访问日志时也不记录扫码回调查询串。
+    EN: Strip the QR callback query even if Uvicorn access logging is enabled.
+    """
+    if record.name != "uvicorn.access" or not isinstance(record.args, tuple):
+        return record.getMessage()
+    args = record.args
+    if len(args) != 5 or not isinstance(args[2], str):
+        return record.getMessage()
+    path = args[2].partition("?")[0]
+    if path.removesuffix("/") not in {
+        "/api/public/login-provider/admin/callback",
+        "/api/public/login-provider/tenant/callback",
+    }:
+        return record.getMessage()
+    return str(record.msg) % (*args[:2], path, *args[3:])
 
 
 def _ignore_sigint_on_shutdown() -> None:

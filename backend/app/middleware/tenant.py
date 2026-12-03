@@ -135,6 +135,7 @@ class TenantMiddleware:
         "/api/public/tenant",
         "/api/public/captcha",
         "/api/public/plugins/",
+        "/api/public/login-provider/tenant",
         "/plugin-public-assets/tenant/",
         "/plugin-public-assets/user/",
         "/plugin-assets/",

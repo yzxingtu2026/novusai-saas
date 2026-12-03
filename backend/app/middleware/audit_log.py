@@ -45,6 +45,7 @@ EXCLUDED_PATTERNS = [
 
 # Sensitive fields (need masking) / 敏感字段（需要脱敏）
 SENSITIVE_FIELDS = {
+    "corp_secret",
     "authorization",
     "aes_key",
     "app_key",
@@ -482,9 +483,9 @@ class AuditLogMiddleware:
         info: dict[str, Any] = {
             "method": scope.get("method", ""),
             "path": scope.get("path", ""),
-            "query_string": scope.get("query_string", b"").decode(
-                "utf-8", errors="ignore"
-            ),
+            "query_string": ""
+            if scope.get("path", "").startswith("/api/public/login-provider/")
+            else scope.get("query_string", b"").decode("utf-8", errors="ignore"),
             "ip": get_client_ip(scope),
             "user_agent": headers.get("user-agent"),
         }

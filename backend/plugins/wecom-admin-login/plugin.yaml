@@ -1,0 +1,67 @@
+name: wecom-admin-login
+version: "0.1.0"
+display_name:
+  zh-CN: "企业微信管理员登录"
+  en: "WeCom Admin Login"
+description:
+  zh-CN: "平台和已授权企业的管理员显式绑定企业微信后扫码登录。"
+  en: "Explicit WeCom binding and QR login for platform and selected tenant administrators."
+author: "NovusAI"
+icon: ""
+scope: admin_and_selected_tenants
+tags: ["login", "security", "wecom"]
+capabilities: ["db:own_tables", "http:outbound"]
+db_table_prefixes: ["px_wecom_admin_login_"]
+dependencies:
+  python: ["httpx>=0.26.0"]
+  plugins: []
+pricing:
+  type: free
+extensions:
+  permissions:
+    - code: wecom_login_config
+      name:
+        zh-CN: "企业微信登录配置"
+        en: "WeCom login configuration"
+      scope: admin
+      actions: [view, configure]
+    - code: wecom_login_config_tenant
+      name:
+        zh-CN: "企业微信登录配置"
+        en: "WeCom login configuration"
+      scope: tenant
+      actions: [view, configure]
+  frontend:
+    pages:
+      - name: wecom-login-admin-config
+        path: /admin/plugins/wecom-admin-login
+        component: WeComAdminConfigPage
+        scope: admin
+        icon: "lucide:scan-face"
+        title:
+          zh-CN: "企业微信登录"
+          en: "WeCom Login"
+        menu:
+          icon: "lucide:scan-face"
+          sort_order: 81
+          title:
+            zh-CN: "企业微信登录"
+            en: "WeCom Login"
+      - name: wecom-login-tenant-config
+        path: /tenant/plugins/wecom-admin-login
+        component: WeComTenantConfigPage
+        scope: tenant
+        icon: "lucide:scan-face"
+        title:
+          zh-CN: "企业微信登录"
+          en: "WeCom Login"
+        menu:
+          icon: "lucide:scan-face"
+          sort_order: 81
+          title:
+            zh-CN: "企业微信登录"
+            en: "WeCom Login"
+    dev:
+      entry: "src/index.ts"
+    release:
+      manifest: "plugin.manifest.json"
