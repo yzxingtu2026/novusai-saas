@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
 from sqlalchemy import func, select
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.domains import parse_http_origin
@@ -68,14 +69,9 @@ def request_login_scope(request: Request, side: str) -> tuple[int | None, str]:
     return tenant.tenant_id, host
 
 
-async def resolve_login_provider(
-    db: AsyncSession,
-    request: Request,
-    side: str,
-    *,
-    locked: bool = False,
-) -> LoginProviderBundle | None:
-    tenant_id, host = request_login_scope(request, side)
+async def _wecom_grant_stamp(
+    db: AsyncSession, tenant_id: int | None, *, locked: bool
+) -> tuple[object, ...] | None:
     plugin_query = select(Plugin.id, Plugin.updated_at, Plugin.enabled_at).where(
         Plugin.name == _WECOM_PLUGIN, Plugin.is_deleted.is_(False)
     )
@@ -92,13 +88,13 @@ async def resolve_login_provider(
         or not _PROVIDER_CAPABILITIES.issubset(gate.granted_capabilities)
     ):
         return None
-    if side == "admin" and not ScopeChecker.is_visible_to_admin(
+    if tenant_id is None and not ScopeChecker.is_visible_to_admin(
         gate.plugin_scope or ""
     ):
         return None
 
     stamp = tuple(plugin)
-    if side == "tenant":
+    if tenant_id is not None:
         # 中文: 企业始终需要平台的明确分配，即使插件作用域被改成全体企业。
         # EN: Always require an explicit tenant assignment, even if the plugin scope changes.
         grant_query = select(
@@ -117,29 +113,67 @@ async def resolve_login_provider(
         grant = (await db.execute(grant_query)).one_or_none()
         if grant is None:
             return None
-        domain_query = (
-            select(
-                TenantDomain.id,
-                TenantDomain.verified_at,
-                Tenant.session_revocation_epoch,
-            )
-            .join(Tenant, Tenant.id == TenantDomain.tenant_id)
-            .where(
-                TenantDomain.tenant_id == tenant_id,
-                func.lower(func.rtrim(TenantDomain.domain, ".")) == host,
-                TenantDomain.is_verified.is_(True),
-                TenantDomain.is_deleted.is_(False),
-                Tenant.is_active.is_(True),
-                Tenant.is_deleted.is_(False),
-            )
-        )
-        if locked:
-            domain_query = domain_query.with_for_update(of=TenantDomain, read=True)
-        domain = (await db.execute(domain_query)).one_or_none()
-        if domain is None:
-            return None
-        stamp += (*grant, *domain)
+        stamp += tuple(grant)
+    return stamp
 
+
+async def _verified_tenant_domain(
+    db: AsyncSession, tenant_id: int, host: str, *, locked: bool
+) -> tuple[object, ...] | None:
+    if locked:
+        # Keep the same lock order as the administrator login flow: grant,
+        # tenant, domain, then application. A domain lock alone does not stop
+        # another transaction from disabling its tenant.
+        tenant = (
+            await db.execute(
+                select(Tenant.id, Tenant.session_revocation_epoch)
+                .where(
+                    Tenant.id == tenant_id,
+                    Tenant.is_active.is_(True),
+                    Tenant.is_deleted.is_(False),
+                )
+                .with_for_update(of=Tenant, read=True)
+            )
+        ).one_or_none()
+        if tenant is None:
+            return None
+        domain = (
+            await db.execute(
+                select(TenantDomain.id, TenantDomain.verified_at)
+                .where(
+                    TenantDomain.tenant_id == tenant_id,
+                    func.lower(func.rtrim(TenantDomain.domain, ".")) == host,
+                    TenantDomain.is_verified.is_(True),
+                    TenantDomain.is_deleted.is_(False),
+                )
+                .with_for_update(of=TenantDomain, read=True)
+            )
+        ).one_or_none()
+        return (*domain, tenant.session_revocation_epoch) if domain else None
+
+    domain_query = (
+        select(
+            TenantDomain.id,
+            TenantDomain.verified_at,
+            Tenant.session_revocation_epoch,
+        )
+        .join(Tenant, Tenant.id == TenantDomain.tenant_id)
+        .where(
+            TenantDomain.tenant_id == tenant_id,
+            func.lower(func.rtrim(TenantDomain.domain, ".")) == host,
+            TenantDomain.is_verified.is_(True),
+            TenantDomain.is_deleted.is_(False),
+            Tenant.is_active.is_(True),
+            Tenant.is_deleted.is_(False),
+        )
+    )
+    domain = (await db.execute(domain_query)).one_or_none()
+    return tuple(domain) if domain is not None else None
+
+
+def _wecom_bundle(
+    side: str, tenant_id: int | None, host: str, stamp: tuple[object, ...]
+) -> LoginProviderBundle:
     # 中文: 认证提供方在宿主中静态注册，插件清单不能指定可签发管理员会话的代码。
     # EN: Only the host registers this provider; a plugin manifest cannot select code for session issuance.
     return LoginProviderBundle(
@@ -150,6 +184,67 @@ async def resolve_login_provider(
         host,
         hashlib.sha256(repr(stamp).encode()).hexdigest(),
     )
+
+
+async def resolve_login_provider(
+    db: AsyncSession,
+    request: Request,
+    side: str,
+    *,
+    locked: bool = False,
+) -> LoginProviderBundle | None:
+    tenant_id, host = request_login_scope(request, side)
+    stamp = await _wecom_grant_stamp(db, tenant_id, locked=locked)
+    if stamp is None:
+        return None
+    if tenant_id is not None:
+        domain = await _verified_tenant_domain(db, tenant_id, host, locked=locked)
+        if domain is None:
+            return None
+        stamp += domain
+    return _wecom_bundle(side, tenant_id, host, stamp)
+
+
+async def resolve_tenant_wecom_application(
+    db: AsyncSession, tenant_id: int
+) -> tuple[LoginProviderBundle, RowMapping] | None:
+    """在短事务内为受信服务读取企业应用。 / Resolve a tenant app for trusted services in a short transaction."""
+    if type(tenant_id) is not int or tenant_id <= 0:
+        return None
+    stamp = await _wecom_grant_stamp(db, tenant_id, locked=True)
+    if stamp is None:
+        return None
+
+    # Read only to select the domain. Re-read under the application row lock
+    # after the tenant and domain locks, and reject any changed snapshot.
+    config = await WeComLoginProvider.get_config(db, "tenant", tenant_id)
+    if config is None or not (
+        config["enabled"]
+        and config["corp_id"]
+        and config["agent_id"]
+        and config["secret_ciphertext"]
+    ):
+        return None
+    host = config["callback_host"]
+    authority = parse_http_origin(f"https://{host}")
+    if authority is None or authority.host != host or is_platform_host(host):
+        return None
+    domain = await _verified_tenant_domain(db, tenant_id, host, locked=True)
+    if domain is None:
+        return None
+    current = await WeComLoginProvider.lock_config(db, "tenant", tenant_id)
+    fields = (
+        "id",
+        "corp_id",
+        "agent_id",
+        "secret_ciphertext",
+        "callback_host",
+        "enabled",
+        "revision",
+    )
+    if current is None or any(current[field] != config[field] for field in fields):
+        return None
+    return _wecom_bundle("tenant", tenant_id, host, stamp + domain), current
 
 
 async def require_login_provider(db, request, side, *, locked=False):

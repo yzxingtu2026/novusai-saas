@@ -7,12 +7,14 @@ configuration and external SMTP/broker/adapters are fictional only.
 import asyncio
 import json
 import smtplib
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import func, select, text, update
 
 from app.core.i18n import get_locale, set_locale
-from app.core.security import decrypt_data
+from app.core.security import decrypt_data, encrypt_data
 from app.models.common.notification import Notification
 from app.models.common.notification_delivery import NotificationDelivery
 from app.models.common.notification_preference import NotificationPreference
@@ -63,6 +65,23 @@ async def expire_claim(fixture, delivery_id):
                 lease_expires_at=func.clock_timestamp() - text("INTERVAL '1 second'")
             )
         )
+
+
+async def add_plugin_delivery(fixture, *, channel="fixture_message", delay_seconds=0):
+    async with fixture.sessions() as db, db.begin():
+        now = await db.scalar(select(func.clock_timestamp()))
+        row = NotificationDelivery(
+            template_code="fixture.plugin_notice",
+            channel=channel,
+            tenant_id=77,
+            recipient_type="fixture_group",
+            recipient_id=24,
+            payload_ciphertext=encrypt_data("fictional payload"),
+            available_at=now + timedelta(seconds=delay_seconds),
+        )
+        db.add(row)
+        await db.flush()
+        return row.id
 
 
 def fake_smtp(monkeypatch, submit):
@@ -126,6 +145,250 @@ async def test_savepoint_and_outer_rollback_drop_only_their_hints(monkeypatch):
         schedule_notification_delivery_after_commit(db, 4)
         await db.commit()
         assert published == [1, 4]
+
+
+@pytest.mark.behavioral
+async def test_delivery_scan_claim_and_fence_are_channel_scoped(monkeypatch):
+    fake_notification_configuration(monkeypatch)
+    async with notification_database() as fixture:
+        plugin_id = await add_plugin_delivery(fixture)
+        other_id = await add_plugin_delivery(fixture, channel="fixture_other")
+        later_id = await add_plugin_delivery(fixture, delay_seconds=300)
+        await seed_notification_fixture(fixture)
+        [builtin_id] = await plan_notification(fixture)
+
+        builtin = NotificationDeliveryClaimRepository(fixture.sessions)
+        assert await builtin.due_ids(limit=1) == [builtin_id]
+        assert await builtin.claim(plugin_id) is None
+        assert await NotificationDeliveryService(fixture.sessions).dispatch(
+            plugin_id
+        ) == ("not_claimed")
+
+        plugin = NotificationDeliveryClaimRepository(
+            fixture.sessions, channels={"fixture_message"}
+        )
+        assert await plugin.due_ids() == [plugin_id]
+        assert await plugin.claim(builtin_id) is None
+        assert await plugin.claim(other_id) is None
+        assert await plugin.claim(later_id) is None
+        claim = await plugin.claim(plugin_id)
+        assert (
+            claim.delivery_id,
+            claim.channel,
+            claim.tenant_id,
+            claim.recipient_type,
+            claim.recipient_id,
+            claim.template_code,
+            claim.attempt,
+            decrypt_data(claim.payload_ciphertext),
+        ) == (
+            plugin_id,
+            "fixture_message",
+            77,
+            "fixture_group",
+            24,
+            "fixture.plugin_notice",
+            1,
+            "fictional payload",
+        )
+        with pytest.raises(ValueError, match="notification_lease_lost"):
+            await builtin.mark_submitting(claim)
+        assert await builtin.finish(claim, "sent") is False
+        assert await builtin.defer(claim, delay_seconds=300) is False
+        assert await plugin.mark_submitting(claim) is None
+        row = await delivery_row(fixture, plugin_id)
+        assert (row.status, row.lease_token) == ("submitting", claim.token)
+        assert row.submission_started_at is not None
+        assert await plugin.defer(claim, delay_seconds=300) is False
+
+        await expire_claim(fixture, plugin_id)
+        assert await builtin.due_ids() == [builtin_id]
+        assert await builtin.claim(plugin_id) is None
+        assert await plugin.due_ids() == [plugin_id]
+        assert await plugin.claim(plugin_id) is None
+        row = await delivery_row(fixture, plugin_id)
+        assert (row.status, row.attempt, row.last_error) == (
+            "uncertain",
+            1,
+            "submission_lease_expired",
+        )
+        assert await plugin.due_ids() == []
+        assert await plugin.finish(claim, "failed", retryable=True) is False
+        assert await plugin.finish(claim, "sent") is True
+
+
+@pytest.mark.behavioral
+@pytest.mark.parametrize("channel", ["email", "ws", "webhook"])
+async def test_builtin_submission_fence_still_validates_its_recipient(channel):
+    async with notification_database() as fixture:
+        delivery_id = await add_plugin_delivery(fixture, channel=channel)
+        claims = NotificationDeliveryClaimRepository(
+            fixture.sessions, channels={channel}
+        )
+        claim = await claims.claim(delivery_id)
+        with pytest.raises(ValueError, match="notification_recipient_invalid"):
+            await claims.mark_submitting(claim)
+        row = await delivery_row(fixture, delivery_id)
+        assert (row.status, row.submission_started_at) == ("claimed", None)
+
+
+@pytest.mark.behavioral
+async def test_caller_transaction_controls_submission_fence_commit_and_rollback():
+    async with notification_database() as fixture:
+        delivery_id = await add_plugin_delivery(fixture)
+        claims = NotificationDeliveryClaimRepository(
+            fixture.sessions, channels={"fixture_message"}
+        )
+        claim = await claims.claim(delivery_id)
+        async with fixture.sessions() as db:
+            await db.begin()
+            assert await claims.mark_submitting_in_transaction(db, claim) is None
+            # The caller can roll back its final authorization check and fence together.
+            await db.rollback()
+        row = await delivery_row(fixture, delivery_id)
+        assert (row.status, row.submission_started_at) == ("claimed", None)
+
+        async with fixture.sessions() as db, db.begin():
+            assert await claims.mark_submitting_in_transaction(db, claim) is None
+            # A separate session cannot see a submission before this transaction commits.
+            row = await delivery_row(fixture, delivery_id)
+            assert row.status == "claimed"
+        row = await delivery_row(fixture, delivery_id)
+        assert (row.status, row.lease_token) == ("submitting", claim.token)
+        assert row.submission_started_at is not None
+
+
+@pytest.mark.behavioral
+async def test_transaction_fence_rejects_wrong_channel_and_lease():
+    async with notification_database() as fixture:
+        delivery_id = await add_plugin_delivery(fixture)
+        claims = NotificationDeliveryClaimRepository(
+            fixture.sessions, channels={"fixture_message"}
+        )
+        claim = await claims.claim(delivery_id)
+        async with fixture.sessions() as db, db.begin():
+            for wrong in (
+                replace(claim, channel="fixture_other"),
+                replace(claim, token="wrong-token"),
+            ):
+                with pytest.raises(ValueError, match="notification_lease_lost"):
+                    await claims.mark_submitting_in_transaction(db, wrong)
+        row = await delivery_row(fixture, delivery_id)
+        assert row.status == "claimed" and row.submission_started_at is None
+
+
+@pytest.mark.behavioral
+async def test_deferral_uses_database_time_and_restores_only_the_owned_attempt():
+    async with notification_database() as fixture:
+        delivery_id = await add_plugin_delivery(fixture)
+        claims = NotificationDeliveryClaimRepository(
+            fixture.sessions, channels={"fixture_message"}
+        )
+        expired = await claims.claim(delivery_id)
+        assert expired.attempt == 1
+        await expire_claim(fixture, delivery_id)
+        assert await claims.defer(expired, delay_seconds=180) is False
+
+        delay = timedelta(seconds=180)
+        for _ in range(4):
+            owner = await claims.claim(delivery_id)
+            assert owner.attempt == 2 and owner.token != expired.token
+            assert await claims.defer(expired, delay_seconds=180) is False
+            async with fixture.sessions() as db:
+                before = await db.scalar(select(func.clock_timestamp()))
+            assert (
+                await claims.defer(
+                    owner,
+                    delay_seconds=delay.total_seconds(),
+                    error="fixture_rate_limited",
+                )
+                is True
+            )
+            async with fixture.sessions() as db:
+                after = await db.scalar(select(func.clock_timestamp()))
+            row = await delivery_row(fixture, delivery_id)
+            assert before + delay <= row.available_at <= after + delay
+            assert (
+                row.status,
+                row.attempt,
+                row.lease_token,
+                row.lease_expires_at,
+                row.submission_started_at,
+                row.last_error,
+            ) == ("pending", 1, None, None, None, "fixture_rate_limited")
+            assert await claims.defer(owner, delay_seconds=180) is False
+            with pytest.raises(ValueError, match="notification_lease_lost"):
+                await claims.mark_submitting(owner)
+            assert await claims.due_ids() == []
+            assert await claims.claim(delivery_id) is None
+            async with fixture.sessions() as db, db.begin():
+                await db.execute(
+                    update(NotificationDelivery)
+                    .where(NotificationDelivery.id == delivery_id)
+                    .values(available_at=func.clock_timestamp())
+                )
+            assert await claims.due_ids() == [delivery_id]
+
+        owner = await claims.claim(delivery_id)
+        assert owner.attempt == 2
+        await expire_claim(fixture, delivery_id)
+        owner = await claims.claim(delivery_id)
+        assert owner.attempt == 3
+        await expire_claim(fixture, delivery_id)
+        assert await claims.claim(delivery_id) is None
+        row = await delivery_row(fixture, delivery_id)
+        assert (row.status, row.attempt, row.last_error) == (
+            "failed",
+            3,
+            "notification_attempts_exhausted",
+        )
+
+
+@pytest.mark.behavioral
+async def test_deferral_cannot_refund_a_lease_that_expires_while_waiting_for_lock():
+    async with notification_database() as fixture:
+        delivery_id = await add_plugin_delivery(fixture)
+        claims = NotificationDeliveryClaimRepository(
+            fixture.sessions, channels={"fixture_message"}
+        )
+        claim = await claims.claim(delivery_id)
+        async with fixture.sessions() as db, db.begin():
+            await db.execute(
+                update(NotificationDelivery)
+                .where(NotificationDelivery.id == delivery_id)
+                .values(
+                    lease_expires_at=func.clock_timestamp()
+                    + text("INTERVAL '1 second'")
+                )
+            )
+        async with fixture.sessions() as blocker, blocker.begin():
+            await blocker.scalar(
+                select(NotificationDelivery)
+                .where(NotificationDelivery.id == delivery_id)
+                .with_for_update()
+            )
+            blocker_pid = await blocker.scalar(select(func.pg_backend_pid()))
+            deferred = asyncio.create_task(claims.defer(claim, delay_seconds=180))
+            async with fixture.sessions() as observer:
+                for _ in range(40):
+                    waiting = await observer.scalar(
+                        text(
+                            "SELECT EXISTS (SELECT FROM pg_locks "
+                            "WHERE NOT granted AND :pid = ANY(pg_blocking_pids(pid)))"
+                        ),
+                        {"pid": blocker_pid},
+                    )
+                    if waiting:
+                        break
+                    await asyncio.sleep(0.025)
+                assert waiting is True
+            # 等待数据库租约过期 / Let the database lease expire under lock.
+            await blocker.execute(text("SELECT pg_sleep(1)"))
+        assert await deferred is False
+        row = await delivery_row(fixture, delivery_id)
+        assert (row.status, row.attempt, row.lease_token) == ("claimed", 1, claim.token)
+        replacement = await claims.claim(delivery_id)
+        assert replacement.attempt == 2 and replacement.token != claim.token
 
 
 async def test_parallel_claims_and_expiry_fence_the_old_owner(monkeypatch):

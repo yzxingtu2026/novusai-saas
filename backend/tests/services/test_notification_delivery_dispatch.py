@@ -9,6 +9,8 @@ from threading import BoundedSemaphore
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 from app.services.common import notification_delivery_dispatch as dispatch
 from tests.integration.notification_postgres_support import (
@@ -113,6 +115,120 @@ def test_publisher_has_owned_bounded_connection_and_id_only_task(monkeypatch):
         ),
         ("close",),
     ]
+
+
+@pytest.mark.behavioral
+def test_explicit_task_hint_uses_registered_queue_and_id_only(monkeypatch):
+    from celery import Celery
+
+    from app import celery_app as celery_module
+
+    publisher_app = Celery("fixture-notification", set_as_current=False)
+
+    @publisher_app.task(
+        name="fixture.notification_delivery", queue="scheduled", shared=False
+    )
+    def fixture_delivery(delivery_id):
+        raise AssertionError("The producer must only publish the hint")
+
+    connection = object()
+
+    @contextmanager
+    def bounded_connection(**_kwargs):
+        yield connection
+
+    sent = []
+    monkeypatch.setattr(celery_module, "celery_app", publisher_app)
+    monkeypatch.setattr(publisher_app, "connection_for_write", bounded_connection)
+    monkeypatch.setattr(
+        publisher_app, "send_task", lambda *args, **kwargs: sent.append((args, kwargs))
+    )
+
+    dispatch.publish_notification_delivery(42, task_name=fixture_delivery.name)
+    dispatch.publish_notification_delivery(43, task_name="fixture.unregistered")
+    with pytest.raises(TypeError, match="notification_requires_delivery_id"):
+        dispatch.publish_notification_delivery(
+            "fixture payload", task_name=fixture_delivery.name
+        )
+    assert sent == [
+        (
+            ("fixture.notification_delivery",),
+            {
+                "kwargs": {"delivery_id": 42},
+                "queue": "scheduled",
+                "connection": connection,
+                "retry": False,
+                "ignore_result": True,
+            },
+        )
+    ]
+
+
+@pytest.mark.behavioral
+def test_task_hints_follow_outer_commit_and_savepoint_rollback(monkeypatch):
+    published = []
+
+    def publish(delivery_id, *, task_name=None):
+        published.append((delivery_id, task_name))
+
+    class ImmediatePublisher:
+        def submit(self, fn, *args, **kwargs):
+            fn(*args, **kwargs)
+            future = Future()
+            future.set_result(None)
+            return future
+
+    monkeypatch.setattr(dispatch, "publish_notification_delivery", publish)
+    monkeypatch.setattr(dispatch, "_publisher", ImmediatePublisher())
+    schedule = dispatch.schedule_notification_delivery_after_commit
+    task_name = "fixture.notification_delivery"
+    engine = create_engine("sqlite://")
+    with engine.begin() as db:
+        db.execute(text("CREATE TABLE intents (id INTEGER PRIMARY KEY)"))
+    with Session(engine) as db:
+        with db.begin():
+            db.execute(text("INSERT INTO intents (id) VALUES (1)"))
+            schedule(db, 1, task_name=task_name)
+            schedule(db, 1, task_name=task_name)
+            with db.begin_nested():
+                db.execute(text("INSERT INTO intents (id) VALUES (2)"))
+                schedule(db, 2)
+            with db.begin_nested() as savepoint:
+                db.execute(text("INSERT INTO intents (id) VALUES (3)"))
+                schedule(db, 1, task_name="fixture.other_task")
+                with db.begin_nested():
+                    db.execute(text("INSERT INTO intents (id) VALUES (4)"))
+                    schedule(db, 4, task_name=task_name)
+                savepoint.rollback()
+            closed_savepoint = db.begin_nested()
+            db.execute(text("INSERT INTO intents (id) VALUES (7)"))
+            schedule(db, 7, task_name=task_name)
+            closed_savepoint.close()
+            assert published == []
+        assert sorted(published) == [(1, task_name), (2, None)]
+
+        with db.begin() as outer:
+            db.execute(text("INSERT INTO intents (id) VALUES (5)"))
+            with db.begin_nested():
+                schedule(db, 5, task_name=task_name)
+            outer.rollback()
+        with db.begin():
+            assert db.scalars(text("SELECT id FROM intents ORDER BY id")).all() == [
+                1,
+                2,
+            ]
+        assert sorted(published) == [(1, task_name), (2, None)]
+
+        db.execute(text("INSERT INTO intents (id) VALUES (6)"))
+        schedule(db, 6, task_name=task_name)
+        db.close()
+        with db.begin():
+            assert db.scalars(text("SELECT id FROM intents ORDER BY id")).all() == [
+                1,
+                2,
+            ]
+        assert sorted(published) == [(1, task_name), (2, None)]
+    engine.dispose()
 
 
 def test_broker_failure_drops_hint_and_closes_owned_connection(monkeypatch):
