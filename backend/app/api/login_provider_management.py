@@ -41,8 +41,7 @@ class PasswordCheck(BaseModel):
 async def _has_config_permission(
     db, side: str, admin, tenant_id: int | None, action: str
 ) -> bool:
-    is_privileged = admin.is_super if side == "admin" else admin.is_owner
-    if is_privileged:
+    if side == "admin" and admin.is_super:
         return True
     resource = "wecom_login_config" if side == "admin" else "wecom_login_config_tenant"
     return await _check_plugin_permission(

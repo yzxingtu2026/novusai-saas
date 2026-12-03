@@ -57,6 +57,18 @@ const busy = ref<"save" | "test">();
 const loadFailed = ref(false);
 const form = ref(emptyForm());
 
+function safeConfigurationError(error: unknown, fallback: string): string {
+  const response = (error as {
+    response?: { data?: { message?: unknown }; status?: number };
+  })?.response;
+  const detail = response?.data?.message;
+  return (response?.status === 400 || response?.status === 409) &&
+    typeof detail === "string" &&
+    detail.length > 0
+    ? detail
+    : $t(`plugin.wecom-admin-login.config.${fallback}`);
+}
+
 function hasConfigAccess(side: "admin" | "tenant") {
   const shared = (window as unknown as {
     NovusPluginShared?: { hasAccessByCodes?: (codes: string[]) => boolean };
@@ -190,9 +202,9 @@ async function save() {
       message.success($t("plugin.wecom-admin-login.config.saved"));
       await load(path);
     }
-  } catch {
+  } catch (error) {
     if (path === base.value)
-      message.error($t("plugin.wecom-admin-login.config.saveFailed"));
+      message.error(safeConfigurationError(error, "saveFailed"));
   } finally {
     busy.value = undefined;
   }
@@ -251,7 +263,14 @@ async function copyCallbackDomain() {
         type="error"
         :message="$t('plugin.wecom-admin-login.config.permissionDenied')"
       />
-      <section v-else-if="info" class="mb-6 rounded-md border p-4">
+      <Alert
+        v-if="endpoint === 'tenant' && canView"
+        class="mb-4"
+        type="info"
+        show-icon
+        :message="$t('plugin.wecom-admin-login.config.useOriginalAccount')"
+      />
+      <section v-if="canView && info" class="mb-6 rounded-md border p-4">
         <h2 class="mb-2 text-base font-semibold">
           {{ $t("plugin.wecom-admin-login.config.setupTitle") }}
         </h2>

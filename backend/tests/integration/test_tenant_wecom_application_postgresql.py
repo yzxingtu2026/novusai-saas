@@ -8,18 +8,21 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
+from sqlalchemy.schema import CreateTable
 
 from app.core.config import settings
 from app.core.security import encrypt_data
 from app.login_provider.runtime import resolve_tenant_wecom_application
 from app.login_provider.wecom_provider import WeComLoginProvider
-from app.models import Tenant, TenantDomain
+from app.models import Permission, Tenant, TenantDomain
 from app.models.common.notification_delivery import NotificationDelivery
 from app.models.system.plugin import Plugin
 from app.models.system.resource_tenant_assignment import ResourceTenantAssignment
+from app.models.tenant.tenant_plan import TenantPlan, tenant_plan_permissions
 from app.repositories.common.notification_delivery_repository import (
     NotificationDeliveryClaimRepository,
 )
+from app.services.tenant.tenant_plan_service import TenantPlanService
 from tests.integration.notification_postgres_support import (
     POSTGRES_DSN,
     notification_database,
@@ -31,7 +34,7 @@ pytestmark = [
         not POSTGRES_DSN, reason="Disposable loopback PostgreSQL required"
     ),
 ]
-_MODELS = (Plugin, ResourceTenantAssignment, TenantDomain)
+_MODELS = (Plugin, ResourceTenantAssignment, TenantDomain, TenantPlan, Permission)
 _HOST = "login.example.test"
 
 
@@ -49,12 +52,57 @@ def _plugin(**options):
 
 
 def _install_login_tables(connection):
+    connection.execute(CreateTable(tenant_plan_permissions))
     migration = (
         Path(__file__).resolve().parents[2]
         / "plugins/wecom-admin-login/backend/migrations/versions/001_initial.py"
     )
     with Operations.context(MigrationContext.configure(connection)):
         run_path(str(migration))["upgrade"]()
+
+
+def _plan_and_permissions():
+    return [
+        TenantPlan(id=1, code="fixture-plan", name="Fixture plan"),
+        Permission(
+            id=41,
+            code="menu:tenant.plugin_wecom_admin_login_wecom-login-tenant-config",
+            name="WeCom menu",
+            type="menu",
+            scope="tenant",
+            resource="menu",
+            action="wecom-login-tenant-config",
+        ),
+        Permission(
+            id=42,
+            code="plugin.wecom-admin-login.wecom_login_config_tenant:view",
+            name="WeCom view",
+            type="operation",
+            scope="tenant",
+            resource="plugin",
+            action="view",
+            parent_id=41,
+        ),
+        Permission(
+            id=43,
+            code="plugin.wecom-admin-login.wecom_login_config_tenant:configure",
+            name="WeCom configure",
+            type="operation",
+            scope="tenant",
+            resource="plugin",
+            action="configure",
+            parent_id=41,
+        ),
+    ]
+
+
+async def _grant_plan_permission(db, permission_id=41):
+    await db.execute(
+        text(
+            "INSERT INTO tenant_plan_permissions (plan_id, permission_id) VALUES (1, :id)"
+        ),
+        {"id": permission_id},
+    )
 
 
 async def test_denied_tenant_grants_return_without_plugin_tables():
@@ -86,6 +134,10 @@ async def test_denied_tenant_grants_return_without_plugin_tables():
         await db.flush()
         assert await resolve_tenant_wecom_application(db, 1) is None
 
+        plugin.status = "enabled"
+        await db.flush()
+        assert await resolve_tenant_wecom_application(db, 1) is None
+
 
 async def test_resolves_only_enabled_canonical_app_on_verified_tenant_host(monkeypatch):
     monkeypatch.setattr(settings, "PLATFORM_DOMAINS", "platform.example.test")
@@ -96,7 +148,7 @@ async def test_resolves_only_enabled_canonical_app_on_verified_tenant_host(monke
     ):
         connection = await db.connection()
         await connection.run_sync(_install_login_tables)
-        tenant = Tenant(id=1, name="Fixture tenant", code="fixture-one")
+        tenant = Tenant(id=1, name="Fixture tenant", code="fixture-one", plan_id=1)
         domain = TenantDomain(tenant_id=1, domain=_HOST, is_verified=True)
         db.add_all(
             [
@@ -113,9 +165,11 @@ async def test_resolves_only_enabled_canonical_app_on_verified_tenant_host(monke
                 ResourceTenantAssignment(
                     resource_type="plugin", resource_id=4, tenant_id=1
                 ),
+                *_plan_and_permissions(),
             ]
         )
         await db.flush()
+        await _grant_plan_permission(db)
         assert await resolve_tenant_wecom_application(db, 1) is None
 
         await db.execute(
@@ -174,15 +228,17 @@ async def _seed_concurrent_application(fixture):
         await (await db.connection()).run_sync(_install_login_tables)
         db.add_all(
             [
-                Tenant(id=1, name="Fixture tenant", code="fixture-one"),
+                Tenant(id=1, name="Fixture tenant", code="fixture-one", plan_id=1),
                 TenantDomain(tenant_id=1, domain=_HOST, is_verified=True),
                 _plugin(),
                 ResourceTenantAssignment(
                     resource_type="plugin", resource_id=4, tenant_id=1
                 ),
+                *_plan_and_permissions(),
             ]
         )
         await db.flush()
+        await _grant_plan_permission(db)
         await db.execute(
             text(
                 "INSERT INTO px_wecom_admin_login_configs "
@@ -193,6 +249,41 @@ async def _seed_concurrent_application(fixture):
             ),
             {"host": _HOST},
         )
+
+
+async def test_plan_permission_is_required_and_regrant_changes_grant_stamp(monkeypatch):
+    monkeypatch.setattr(settings, "PLATFORM_DOMAINS", "platform.example.test")
+    async with notification_database(additional_models=_MODELS) as fixture:
+        await _seed_concurrent_application(fixture)
+        async with fixture.sessions() as db, db.begin():
+            first = await resolve_tenant_wecom_application(db, 1)
+            assert first is not None  # Parent menu grants both configuration actions.
+            first_stamp = first[0].grant_stamp
+
+        async with fixture.sessions() as db, db.begin():
+            await TenantPlanService(db).assign_permissions(1, [])
+        async with fixture.sessions() as db, db.begin():
+            assert await resolve_tenant_wecom_application(db, 1) is None
+
+        async with fixture.sessions() as db, db.begin():
+            await TenantPlanService(db).assign_permissions(1, [41])
+        async with fixture.sessions() as db, db.begin():
+            restored = await resolve_tenant_wecom_application(db, 1)
+            assert restored is not None
+            assert restored[0].grant_stamp != first_stamp
+
+        # A direct operation grant also permits the login provider.
+        async with fixture.sessions() as db, db.begin():
+            await TenantPlanService(db).assign_permissions(1, [43])
+        async with fixture.sessions() as db, db.begin():
+            assert await resolve_tenant_wecom_application(db, 1) is not None
+
+        async with fixture.sessions() as db, db.begin():
+            await db.execute(
+                text("UPDATE tenant_plans SET is_active = false WHERE id = 1")
+            )
+        async with fixture.sessions() as db, db.begin():
+            assert await resolve_tenant_wecom_application(db, 1) is None
 
 
 @pytest.mark.parametrize(
@@ -242,10 +333,11 @@ async def test_application_snapshot_is_rechecked_after_domain_lock(monkeypatch, 
     "change",
     [
         "UPDATE resource_tenant_assignments SET is_active = false WHERE resource_type = 'plugin' AND tenant_id = 1",
+        "UPDATE tenant_plans SET is_active = false WHERE id = 1",
         "UPDATE tenants SET is_active = false WHERE id = 1",
         "UPDATE tenant_domains SET is_verified = false WHERE tenant_id = 1",
     ],
-    ids=["revoked_grant", "disabled_tenant", "unverified_domain"],
+    ids=["revoked_grant", "disabled_plan", "disabled_tenant", "unverified_domain"],
 )
 async def test_concurrent_revocation_blocks_application_resolution(monkeypatch, change):
     monkeypatch.setattr(settings, "PLATFORM_DOMAINS", "platform.example.test")
@@ -279,10 +371,11 @@ async def test_concurrent_revocation_blocks_application_resolution(monkeypatch, 
         "UPDATE px_wecom_admin_login_configs SET enabled = false WHERE tenant_id = 1",
         "UPDATE px_wecom_admin_login_configs SET revision = 'new-revision' WHERE tenant_id = 1",
         "UPDATE resource_tenant_assignments SET is_active = false WHERE resource_type = 'plugin' AND tenant_id = 1",
+        "UPDATE tenant_plans SET is_active = false WHERE id = 1",
         "UPDATE tenants SET is_active = false WHERE id = 1",
         "UPDATE tenant_domains SET is_verified = false WHERE tenant_id = 1",
     ],
-    ids=["app", "revision", "grant", "tenant", "domain"],
+    ids=["app", "revision", "grant", "plan", "tenant", "domain"],
 )
 async def test_application_resolution_holds_authority_until_commit(monkeypatch, change):
     monkeypatch.setattr(settings, "PLATFORM_DOMAINS", "platform.example.test")

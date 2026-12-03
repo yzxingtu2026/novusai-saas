@@ -12,6 +12,7 @@
     "setupTrustedIp": "如企业微信要求可信 IP，请登记服务器实际出口 IP。",
     "setupTestAndBind": "保存配置并测试凭据；管理员还需在个人安全设置中绑定自己的企业微信成员。",
     "permissionDenied": "当前账号没有查看或配置企业微信登录的权限。",
+    "useOriginalAccount": "请使用企业原账号登录后配置并绑定企业微信；平台代登会话不能操作此页面。",
     "loadFailed": "无法加载企业微信登录配置。",
     "corpId": "企业 ID（CorpID）",
     "findCorpId": "可在企业微信管理后台的企业信息中查找。",
@@ -29,11 +30,11 @@
     "save": "保存配置",
     "test": "测试应用凭据",
     "saved": "企业微信登录配置已保存。",
-    "saveFailed": "保存企业微信登录配置失败。",
+    "saveFailed": "保存失败。请检查企业可信 IP、授权回调域以及 CorpID、AgentID 和 Secret。",
     "credentialOk": "企业微信应用凭据有效。",
     "invalidCallbackDomain": "请检查企业微信应用中的授权回调域名。",
     "untrustedIp": "请将服务器出口 IP 加入企业微信应用的可信 IP。",
-    "credentialFail": "无法验证企业微信应用凭据。",
+    "credentialFail": "无法验证应用。请检查企业可信 IP、授权回调域以及 CorpID 和 Secret。",
     "domainCopied": "回调域名已复制。",
         "copyFailed": "复制回调域名失败。"
       }

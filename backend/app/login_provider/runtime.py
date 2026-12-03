@@ -15,13 +15,18 @@ from app.core.i18n import _
 from app.core.scope import ScopeChecker
 from app.login_provider.wecom_provider import WeComLoginProvider
 from app.middleware.tenant import get_tenant_context, is_platform_host
-from app.models import Tenant, TenantDomain
+from app.models import Permission, Tenant, TenantDomain
 from app.models.system.plugin import Plugin
 from app.models.system.resource_tenant_assignment import ResourceTenantAssignment
+from app.models.tenant.tenant_plan import TenantPlan, tenant_plan_permissions
 from app.plugins.runtime_gate import evaluate_plugin_runtime_gate
 
 _WECOM_PLUGIN = "wecom-admin-login"
 _PROVIDER_CAPABILITIES = {"db:own_tables", "http:outbound"}
+_TENANT_CONFIG_CODES = {
+    "plugin.wecom-admin-login.wecom_login_config_tenant:view",
+    "plugin.wecom-admin-login.wecom_login_config_tenant:configure",
+}
 
 
 @dataclass(frozen=True)
@@ -114,7 +119,69 @@ async def _wecom_grant_stamp(
         if grant is None:
             return None
         stamp += tuple(grant)
+        entitlement = await _tenant_plan_entitlement(db, tenant_id, locked=locked)
+        if entitlement is None:
+            return None
+        stamp += entitlement
     return stamp
+
+
+async def _tenant_plan_entitlement(
+    db: AsyncSession, tenant_id: int, *, locked: bool
+) -> tuple[object, ...] | None:
+    """Apply the same direct-action and parent-menu grants as tenant RBAC."""
+    plan_query = (
+        select(
+            Tenant.plan_id,
+            Tenant.updated_at,
+            TenantPlan.updated_at,
+        )
+        .join(TenantPlan, TenantPlan.id == Tenant.plan_id)
+        .where(
+            Tenant.id == tenant_id,
+            Tenant.is_active.is_(True),
+            Tenant.is_deleted.is_(False),
+            TenantPlan.is_active.is_(True),
+            TenantPlan.is_deleted.is_(False),
+        )
+    )
+    if locked:
+        plan_query = plan_query.with_for_update(of=(Tenant, TenantPlan), read=True)
+    plan = (await db.execute(plan_query)).one_or_none()
+    if plan is None:
+        return None
+
+    linked = await db.execute(
+        select(Permission.id, Permission.type)
+        .join(
+            tenant_plan_permissions,
+            tenant_plan_permissions.c.permission_id == Permission.id,
+        )
+        .where(
+            tenant_plan_permissions.c.plan_id == plan.plan_id,
+            Permission.is_enabled.is_(True),
+            Permission.is_deleted.is_(False),
+            Permission.scope.in_(("tenant", "both")),
+        )
+    )
+    linked_rows = linked.all()
+    linked_ids = {row.id for row in linked_rows}
+    menu_ids = {row.id for row in linked_rows if row.type == "menu"}
+    actions = await db.execute(
+        select(Permission.id, Permission.parent_id).where(
+            Permission.code.in_(_TENANT_CONFIG_CODES),
+            Permission.type == "operation",
+            Permission.scope.in_(("tenant", "both")),
+            Permission.is_enabled.is_(True),
+            Permission.is_deleted.is_(False),
+        )
+    )
+    effective = sorted(
+        row.id for row in actions if row.id in linked_ids or row.parent_id in menu_ids
+    )
+    if not effective:
+        return None
+    return (*plan, tuple(effective))
 
 
 async def _verified_tenant_domain(
@@ -122,8 +189,8 @@ async def _verified_tenant_domain(
 ) -> tuple[object, ...] | None:
     if locked:
         # Keep the same lock order as the administrator login flow: grant,
-        # tenant, domain, then application. A domain lock alone does not stop
-        # another transaction from disabling its tenant.
+        # tenant and plan, domain, then application. A domain lock alone does
+        # not stop another transaction from disabling its tenant.
         tenant = (
             await db.execute(
                 select(Tenant.id, Tenant.session_revocation_epoch)
