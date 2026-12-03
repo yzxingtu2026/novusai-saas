@@ -1,10 +1,11 @@
 """中文: 通知的租户读取与短事务领取。 EN: Recipient boundaries and short delivery claims."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 from uuid import uuid4
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import Select, and_, func, or_, select, text
 
 from app.core.base_repository import BaseRepository
 from app.models.common.notification import Notification
@@ -152,8 +153,9 @@ class DeliveryClaim:
 class NotificationDeliveryClaimRepository:
     """中文: 每次操作独立提交且不持锁等待外发。 EN: Commit each short operation before network work."""
 
-    def __init__(self, sessions):
+    def __init__(self, sessions, *, channels: Iterable[str] = EXTERNAL_CHANNELS):
         self.sessions = sessions
+        self._channels = frozenset(channels)
 
     async def quarantine_legacy(self, delivery_id):
         """中文: 不推断旧排队记录是否已发送。 EN: Never infer whether old queued records were submitted."""
@@ -163,6 +165,7 @@ class NotificationDeliveryClaimRepository:
                 select(NotificationDelivery)
                 .where(
                     NotificationDelivery.id == delivery_id,
+                    NotificationDelivery.channel.in_(self._channels),
                     NotificationDelivery.payload_ciphertext.is_(None),
                     NotificationDelivery.status.in_(["pending", "queued"]),
                     NotificationDelivery.is_deleted.is_(False),
@@ -173,11 +176,11 @@ class NotificationDeliveryClaimRepository:
                 row.status = "uncertain"
                 row.last_error = "legacy_submission_unknown"
 
-    @staticmethod
-    def _due():
+    def _due(self):
         row = NotificationDelivery
         now = func.clock_timestamp()
         return and_(
+            row.channel.in_(self._channels),
             row.is_deleted.is_(False),
             row.payload_ciphertext.is_not(None),
             or_(
@@ -247,27 +250,70 @@ class NotificationDeliveryClaimRepository:
                 row.attempt,
             )
 
-    async def mark_submitting(self, claim, *, email=None) -> int | None:
+    def _owned_claim(self, claim: DeliveryClaim) -> Select[tuple[NotificationDelivery]]:
+        row = NotificationDelivery
+        return select(row).where(
+            row.id == claim.delivery_id,
+            row.channel == claim.channel,
+            row.channel.in_(self._channels),
+            row.lease_token == claim.token,
+            row.is_deleted.is_(False),
+        )
+
+    def _active_claim(
+        self, claim: DeliveryClaim
+    ) -> Select[tuple[NotificationDelivery]]:
+        return self._owned_claim(claim).where(
+            NotificationDelivery.status == "claimed",
+            NotificationDelivery.lease_expires_at > func.clock_timestamp(),
+        )
+
+    async def defer(
+        self, claim: DeliveryClaim, *, delay_seconds: float, error: str | None = None
+    ) -> bool:
+        """释放有效的外发前租约并退还领取次数。 / Defer an active pre-submission claim and refund its attempt."""
+        delay = timedelta(seconds=delay_seconds)
+        if delay <= timedelta(0):
+            raise ValueError("notification_deferral_delay_must_be_positive")
         async with self.sessions() as db, db.begin():
             await self._bounded(db)
             row = await db.scalar(
-                select(NotificationDelivery)
+                self._active_claim(claim)
                 .where(
-                    NotificationDelivery.id == claim.delivery_id,
-                    NotificationDelivery.lease_token == claim.token,
-                    NotificationDelivery.status == "claimed",
-                    NotificationDelivery.lease_expires_at > func.clock_timestamp(),
-                    NotificationDelivery.is_deleted.is_(False),
+                    NotificationDelivery.attempt > 0,
+                    NotificationDelivery.submission_started_at.is_(None),
                 )
-                .with_for_update(skip_locked=True)
+                .with_for_update()
+            )
+            if row is None:
+                return False
+            now = await db.scalar(select(func.clock_timestamp()))
+            # 等锁后重新检查到期时间 / Recheck expiry after waiting for the row lock.
+            if row.lease_expires_at is None or row.lease_expires_at <= now:
+                return False
+            row.status = "pending"
+            row.available_at = now + delay
+            row.attempt -= 1
+            row.lease_token = None
+            row.lease_expires_at = None
+            row.last_error = error
+            return True
+
+    async def mark_submitting(self, claim, *, email=None) -> int | None:
+        """投递方校验权限后提交租约围栏。 / Commit the submission fence after the worker checks authority."""
+        async with self.sessions() as db, db.begin():
+            await self._bounded(db)
+            row = await db.scalar(
+                self._active_claim(claim).with_for_update(skip_locked=True)
             )
             if row is None:
                 raise ValueError("notification_lease_lost")
-            await NotificationDeliveryRepository(db).delivery_email(
-                row, expected_email=email
-            )
+            if row.channel in EXTERNAL_CHANNELS:
+                await NotificationDeliveryRepository(db).delivery_email(
+                    row, expected_email=email
+                )
             notification_id = None
-            if claim.channel == "ws" and row.notification_id is not None:
+            if row.channel == "ws" and row.notification_id is not None:
                 notification_id = await db.scalar(
                     select(Notification.id).where(
                         Notification.id == row.notification_id,
@@ -292,12 +338,7 @@ class NotificationDeliveryClaimRepository:
         async with self.sessions() as db, db.begin():
             await self._bounded(db)
             row = await db.scalar(
-                select(NotificationDelivery)
-                .where(
-                    NotificationDelivery.id == claim.delivery_id,
-                    NotificationDelivery.lease_token == claim.token,
-                    NotificationDelivery.is_deleted.is_(False),
-                )
+                self._owned_claim(claim)
                 # 中文: 已知外发结果要等待短锁，超时由调用方明确报告未落库。
                 # EN: Wait for short locks on known results; callers report bounded timeout.
                 .with_for_update()
