@@ -120,6 +120,37 @@ async def _wecom_grant_stamp(
 async def _verified_tenant_domain(
     db: AsyncSession, tenant_id: int, host: str, *, locked: bool
 ) -> tuple[object, ...] | None:
+    if locked:
+        # Keep the same lock order as the administrator login flow: grant,
+        # tenant, domain, then application. A domain lock alone does not stop
+        # another transaction from disabling its tenant.
+        tenant = (
+            await db.execute(
+                select(Tenant.id, Tenant.session_revocation_epoch)
+                .where(
+                    Tenant.id == tenant_id,
+                    Tenant.is_active.is_(True),
+                    Tenant.is_deleted.is_(False),
+                )
+                .with_for_update(of=Tenant, read=True)
+            )
+        ).one_or_none()
+        if tenant is None:
+            return None
+        domain = (
+            await db.execute(
+                select(TenantDomain.id, TenantDomain.verified_at)
+                .where(
+                    TenantDomain.tenant_id == tenant_id,
+                    func.lower(func.rtrim(TenantDomain.domain, ".")) == host,
+                    TenantDomain.is_verified.is_(True),
+                    TenantDomain.is_deleted.is_(False),
+                )
+                .with_for_update(of=TenantDomain, read=True)
+            )
+        ).one_or_none()
+        return (*domain, tenant.session_revocation_epoch) if domain else None
+
     domain_query = (
         select(
             TenantDomain.id,
@@ -136,8 +167,6 @@ async def _verified_tenant_domain(
             Tenant.is_deleted.is_(False),
         )
     )
-    if locked:
-        domain_query = domain_query.with_for_update(of=TenantDomain, read=True)
     domain = (await db.execute(domain_query)).one_or_none()
     return tuple(domain) if domain is not None else None
 
@@ -186,6 +215,8 @@ async def resolve_tenant_wecom_application(
     if stamp is None:
         return None
 
+    # Read only to select the domain. Re-read under the application row lock
+    # after the tenant and domain locks, and reject any changed snapshot.
     config = await WeComLoginProvider.get_config(db, "tenant", tenant_id)
     if config is None or not (
         config["enabled"]
@@ -201,7 +232,19 @@ async def resolve_tenant_wecom_application(
     domain = await _verified_tenant_domain(db, tenant_id, host, locked=True)
     if domain is None:
         return None
-    return _wecom_bundle("tenant", tenant_id, host, stamp + domain), config
+    current = await WeComLoginProvider.lock_config(db, "tenant", tenant_id)
+    fields = (
+        "id",
+        "corp_id",
+        "agent_id",
+        "secret_ciphertext",
+        "callback_host",
+        "enabled",
+        "revision",
+    )
+    if current is None or any(current[field] != config[field] for field in fields):
+        return None
+    return _wecom_bundle("tenant", tenant_id, host, stamp + domain), current
 
 
 async def require_login_provider(db, request, side, *, locked=False):

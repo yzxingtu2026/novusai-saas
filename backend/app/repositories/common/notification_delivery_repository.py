@@ -300,38 +300,48 @@ class NotificationDeliveryClaimRepository:
             return True
 
     async def mark_submitting(self, claim, *, email=None) -> int | None:
-        """投递方校验权限后提交租约围栏。 / Commit the submission fence after the worker checks authority."""
+        """在独立短事务中提交租约围栏。 / Commit a fence in its own short transaction."""
         async with self.sessions() as db, db.begin():
             await self._bounded(db)
-            row = await db.scalar(
-                self._active_claim(claim).with_for_update(skip_locked=True)
+            notification_id = await self.mark_submitting_in_transaction(
+                db, claim, email=email
             )
-            if row is None:
-                raise ValueError("notification_lease_lost")
-            if row.channel in EXTERNAL_CHANNELS:
-                await NotificationDeliveryRepository(db).delivery_email(
-                    row, expected_email=email
-                )
-            notification_id = None
-            if row.channel == "ws" and row.notification_id is not None:
-                notification_id = await db.scalar(
-                    select(Notification.id).where(
-                        Notification.id == row.notification_id,
-                        Notification.recipient_type == claim.recipient_type,
-                        Notification.recipient_id == claim.recipient_id,
-                        Notification.tenant_id == claim.tenant_id,
-                        Notification.template_code == claim.template_code,
-                        Notification.is_deleted.is_(False),
-                    )
-                )
-                if notification_id is None:
-                    raise ValueError("notification_inbox_unavailable")
-            now = await db.scalar(select(func.clock_timestamp()))
-            row.status = "submitting"
-            row.submission_started_at = now
-            row.lease_expires_at = now + timedelta(seconds=120)
         # 中文: begin 上下文已成功提交后才允许调用 SMTP。 EN: Permit SMTP only after begin has successfully committed.
+        return notification_id
 
+    async def mark_submitting_in_transaction(
+        self, db, claim: DeliveryClaim, *, email=None
+    ) -> int | None:
+        """调用方持有授权锁时，在同一短事务内转换唯一租约；提交后才可外发。"""
+        row = await db.scalar(
+            self._active_claim(claim).with_for_update(skip_locked=True)
+        )
+        if row is None:
+            raise ValueError("notification_lease_lost")
+        if row.channel in EXTERNAL_CHANNELS:
+            await NotificationDeliveryRepository(db).delivery_email(
+                row, expected_email=email
+            )
+        notification_id = None
+        if row.channel == "ws" and row.notification_id is not None:
+            notification_id = await db.scalar(
+                select(Notification.id).where(
+                    Notification.id == row.notification_id,
+                    Notification.recipient_type == claim.recipient_type,
+                    Notification.recipient_id == claim.recipient_id,
+                    Notification.tenant_id == claim.tenant_id,
+                    Notification.template_code == claim.template_code,
+                    Notification.is_deleted.is_(False),
+                )
+            )
+            if notification_id is None:
+                raise ValueError("notification_inbox_unavailable")
+        now = await db.scalar(select(func.clock_timestamp()))
+        if row.lease_expires_at is None or row.lease_expires_at <= now:
+            raise ValueError("notification_lease_lost")
+        row.status = "submitting"
+        row.submission_started_at = now
+        row.lease_expires_at = now + timedelta(seconds=120)
         return notification_id
 
     async def finish(self, claim, status, error=None, *, retryable=False):

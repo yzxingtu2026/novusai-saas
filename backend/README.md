@@ -71,6 +71,10 @@ Swagger、ReDoc 和 OpenAPI 文档入口。
 `NotificationDeliveryClaimRepository(sessions, channels={channel})`。扫描、
 领取和租约状态变更均按该仓储的渠道范围执行。扩展工作进程在调用
 `mark_submitting` 前校验最新接收人、来源和租户范围，提交租约围栏后才外发。
+需要把最终授权核对和围栏放在同一事务的调用方，先按授权链路取得行锁，
+再调用 `mark_submitting_in_transaction(db, claim, email=...)`。调用方负责提交或回滚；
+只有事务成功提交后才能发起 HTTP、SMTP 等外发。该入口继续核对渠道、唯一租约、
+到期时间，并保留原生邮件收件人和 WebSocket 站内信检查。
 限流发生在外发前时，可调用 `defer(claim, delay_seconds=...)` 释放有效租约并
 按数据库时钟和正数秒数重新排期，同时退还本次领取占用的尝试次数。过期的外发提交仍按
 `uncertain` 处理。

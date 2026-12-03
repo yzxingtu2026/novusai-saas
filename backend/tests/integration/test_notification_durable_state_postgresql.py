@@ -7,6 +7,7 @@ configuration and external SMTP/broker/adapters are fictional only.
 import asyncio
 import json
 import smtplib
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -229,6 +230,51 @@ async def test_builtin_submission_fence_still_validates_its_recipient(channel):
             await claims.mark_submitting(claim)
         row = await delivery_row(fixture, delivery_id)
         assert (row.status, row.submission_started_at) == ("claimed", None)
+
+
+@pytest.mark.behavioral
+async def test_caller_transaction_controls_submission_fence_commit_and_rollback():
+    async with notification_database() as fixture:
+        delivery_id = await add_plugin_delivery(fixture)
+        claims = NotificationDeliveryClaimRepository(
+            fixture.sessions, channels={"fixture_message"}
+        )
+        claim = await claims.claim(delivery_id)
+        async with fixture.sessions() as db:
+            await db.begin()
+            assert await claims.mark_submitting_in_transaction(db, claim) is None
+            # The caller can roll back its final authorization check and fence together.
+            await db.rollback()
+        row = await delivery_row(fixture, delivery_id)
+        assert (row.status, row.submission_started_at) == ("claimed", None)
+
+        async with fixture.sessions() as db, db.begin():
+            assert await claims.mark_submitting_in_transaction(db, claim) is None
+            # A separate session cannot see a submission before this transaction commits.
+            row = await delivery_row(fixture, delivery_id)
+            assert row.status == "claimed"
+        row = await delivery_row(fixture, delivery_id)
+        assert (row.status, row.lease_token) == ("submitting", claim.token)
+        assert row.submission_started_at is not None
+
+
+@pytest.mark.behavioral
+async def test_transaction_fence_rejects_wrong_channel_and_lease():
+    async with notification_database() as fixture:
+        delivery_id = await add_plugin_delivery(fixture)
+        claims = NotificationDeliveryClaimRepository(
+            fixture.sessions, channels={"fixture_message"}
+        )
+        claim = await claims.claim(delivery_id)
+        async with fixture.sessions() as db, db.begin():
+            for wrong in (
+                replace(claim, channel="fixture_other"),
+                replace(claim, token="wrong-token"),
+            ):
+                with pytest.raises(ValueError, match="notification_lease_lost"):
+                    await claims.mark_submitting_in_transaction(db, wrong)
+        row = await delivery_row(fixture, delivery_id)
+        assert row.status == "claimed" and row.submission_started_at is None
 
 
 @pytest.mark.behavioral
