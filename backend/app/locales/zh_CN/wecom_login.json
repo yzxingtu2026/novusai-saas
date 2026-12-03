@@ -20,6 +20,7 @@
     "provider_secret_for_new_identity": "更换 CorpID 或 AgentID 时，请同时填写应用 Secret。",
     "provider_secret_required": "请填写企业微信应用 Secret。",
     "provider_config_conflict": "企业微信应用配置已变更，请刷新后重试。",
-    "provider_internal_member_only": "请使用本企业内部成员的企业微信账号。"
+    "provider_internal_member_only": "请使用本企业内部成员的企业微信账号。",
+    "provider_application_unavailable": "无法访问指定的企业微信应用，请核对 AgentID、应用 Secret 和应用启用状态。"
   }
 }

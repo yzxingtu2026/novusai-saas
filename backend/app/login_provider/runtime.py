@@ -6,22 +6,29 @@ import hashlib
 from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, literal_column, or_, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.domains import parse_http_origin
 from app.core.i18n import _
 from app.core.scope import ScopeChecker
 from app.login_provider.wecom_provider import WeComLoginProvider
 from app.middleware.tenant import get_tenant_context, is_platform_host
-from app.models import Tenant, TenantDomain
+from app.models import Permission, Tenant, TenantDomain
 from app.models.system.plugin import Plugin
 from app.models.system.resource_tenant_assignment import ResourceTenantAssignment
+from app.models.tenant.tenant_plan import TenantPlan, tenant_plan_permissions
 from app.plugins.runtime_gate import evaluate_plugin_runtime_gate
+from app.rbac.services.permission_service import PermissionService
 
 _WECOM_PLUGIN = "wecom-admin-login"
 _PROVIDER_CAPABILITIES = {"db:own_tables", "http:outbound"}
+_TENANT_CONFIG_CODES = {
+    "plugin.wecom-admin-login.wecom_login_config_tenant:view",
+    "plugin.wecom-admin-login.wecom_login_config_tenant:configure",
+}
 
 
 @dataclass(frozen=True)
@@ -114,7 +121,89 @@ async def _wecom_grant_stamp(
         if grant is None:
             return None
         stamp += tuple(grant)
+        entitlement = await _tenant_plan_entitlement(db, tenant_id, locked=locked)
+        if entitlement is None:
+            return None
+        stamp += entitlement
     return stamp
+
+
+async def _tenant_plan_entitlement(
+    db: AsyncSession, tenant_id: int, *, locked: bool
+) -> tuple[object, ...] | None:
+    """Apply the same direct-action and parent-menu grants as tenant RBAC."""
+    plan_query = (
+        select(
+            Tenant.plan_id,
+            Tenant.updated_at,
+            TenantPlan.updated_at,
+        )
+        .join(TenantPlan, TenantPlan.id == Tenant.plan_id)
+        .where(
+            Tenant.id == tenant_id,
+            Tenant.is_active.is_(True),
+            Tenant.is_deleted.is_(False),
+            TenantPlan.is_active.is_(True),
+            TenantPlan.is_deleted.is_(False),
+        )
+    )
+    if locked:
+        plan_query = plan_query.with_for_update(of=(Tenant, TenantPlan), read=True)
+    plan = (await db.execute(plan_query)).one_or_none()
+    if plan is None:
+        return None
+
+    # 中文: 使用实际授权关联的行代次区分删除后重授，并在兑换或投递时锁住授权。
+    # EN: Version the granting link so regrants are distinct, and lock it during exchange or submission.
+    granting_permission = aliased(Permission)
+    links_query = (
+        select(
+            Permission.id,
+            Permission.updated_at,
+            granting_permission.id,
+            granting_permission.updated_at,
+            literal_column("tenant_plan_permissions.xmin::text"),
+        )
+        .select_from(Permission)
+        .join(
+            granting_permission,
+            or_(
+                granting_permission.id == Permission.id,
+                and_(
+                    granting_permission.id == Permission.parent_id,
+                    granting_permission.type == "menu",
+                ),
+            ),
+        )
+        .join(
+            tenant_plan_permissions,
+            tenant_plan_permissions.c.permission_id == granting_permission.id,
+        )
+        .where(
+            tenant_plan_permissions.c.plan_id == plan.plan_id,
+            Permission.code.in_(_TENANT_CONFIG_CODES),
+            Permission.type == "operation",
+            Permission.is_enabled.is_(True),
+            Permission.is_deleted.is_(False),
+            Permission.scope.in_(("tenant", "both")),
+            granting_permission.is_enabled.is_(True),
+            granting_permission.is_deleted.is_(False),
+            granting_permission.scope.in_(("tenant", "both")),
+        )
+        .order_by(Permission.id, granting_permission.id)
+    )
+    if locked:
+        links_query = links_query.with_for_update(
+            of=(Permission, granting_permission, tenant_plan_permissions), read=True
+        )
+    links = (await db.execute(links_query)).all()
+    if not links:
+        return None
+
+    effective = await PermissionService(db)._get_tenant_plan_permissions(tenant_id)
+    if effective is None or effective[0].isdisjoint(_TENANT_CONFIG_CODES):
+        return None
+    return (*plan, tuple(tuple(link) for link in links))
 
 
 async def _verified_tenant_domain(
@@ -122,8 +211,8 @@ async def _verified_tenant_domain(
 ) -> tuple[object, ...] | None:
     if locked:
         # Keep the same lock order as the administrator login flow: grant,
-        # tenant, domain, then application. A domain lock alone does not stop
-        # another transaction from disabling its tenant.
+        # tenant and plan, permission links, domain, then application. A domain lock alone does
+        # not stop another transaction from disabling its tenant.
         tenant = (
             await db.execute(
                 select(Tenant.id, Tenant.session_revocation_epoch)

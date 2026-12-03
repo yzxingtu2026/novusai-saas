@@ -26,8 +26,11 @@ _AGENT_ID = re.compile(r"^[0-9]{1,20}$")
 _USER_ID = re.compile(r"^[^\s/]{1,128}$")
 _GET_TOKEN = "https://qyapi.weixin.qq.com/cgi-bin/gettoken"
 _GET_USER = "https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo"
+_GET_AGENT = "https://qyapi.weixin.qq.com/cgi-bin/agent/get"
 _QR_CONNECT = "https://login.work.weixin.qq.com/wwlogin/sso/login"
-_API_PATHS = frozenset({"/cgi-bin/gettoken", "/cgi-bin/auth/getuserinfo"})
+_API_PATHS = frozenset(
+    {"/cgi-bin/gettoken", "/cgi-bin/auth/getuserinfo", "/cgi-bin/agent/get"}
+)
 _TOKEN_REJECTED = frozenset({40014, 42001})
 _PROVIDER_ERRORS = {
     40029: "wecom_login.provider_bad_code",
@@ -221,7 +224,9 @@ class WeComLoginProvider:
         )
         if enabled and (credentials_changed or not old["enabled"]):
             # Probe prospective credentials without holding a row lock.
-            await cls.test_connection({"corp_id": corp_id, "secret_ciphertext": cipher})
+            await cls.test_connection(
+                {"corp_id": corp_id, "agent_id": agent_id, "secret_ciphertext": cipher}
+            )
 
         current = await cls.lock_config(db, side, tenant_id)
         before_revision = old["revision"] if old else None
@@ -337,10 +342,34 @@ class WeComLoginProvider:
 
     @classmethod
     async def test_connection(cls, config) -> bool:
+        agent_id = config.get("agent_id")
+        if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+            raise WeComProviderError("wecom_login.provider_bad_identity")
+        agent_number = int(agent_id)
+        if agent_number <= 0:
+            raise WeComProviderError("wecom_login.provider_bad_identity")
+
         async with httpx.AsyncClient(
             timeout=8, follow_redirects=False, trust_env=False
         ) as client:
-            await _fetch_token(client, config)
+            token, _ = await _fetch_token(client, config)
+            app = await _wecom_payload(
+                client, _GET_AGENT, {"access_token": token, "agentid": agent_id}
+            )
+        code = app["errcode"]
+        if code:
+            raise WeComProviderError(
+                _PROVIDER_ERRORS.get(
+                    code, "wecom_login.provider_application_unavailable"
+                )
+            )
+        actual_agent = app.get("agentid")
+        if (
+            type(actual_agent) not in (int, str)
+            or str(actual_agent) != str(agent_number)
+            or app.get("close", 0) != 0
+        ):
+            raise WeComProviderError("wecom_login.provider_application_unavailable")
         return True
 
     @staticmethod

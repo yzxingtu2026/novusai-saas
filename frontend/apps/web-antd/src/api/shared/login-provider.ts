@@ -3,6 +3,12 @@ import { TokenStorage } from '#/store/shared/token-storage';
 
 export type LoginSide = 'admin' | 'tenant';
 
+export class LoginProviderRequestError extends Error {
+  constructor(readonly status: number) {
+    super('Login provider request failed');
+  }
+}
+
 async function call<T>(
   path: string,
   method: 'DELETE' | 'GET' | 'POST' = 'GET',
@@ -21,13 +27,12 @@ async function call<T>(
     method,
     redirect: 'error',
   });
+  if (!response.ok) throw new LoginProviderRequestError(response.status);
   const envelope = (await response.json()) as {
     code: number;
     data: T;
   };
-  if (!response.ok || envelope.code !== 0) {
-    throw new Error('Login provider request failed');
-  }
+  if (envelope.code !== 0) throw new LoginProviderRequestError(response.status);
   return envelope.data;
 }
 

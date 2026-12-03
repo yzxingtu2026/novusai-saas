@@ -11,6 +11,7 @@ from app.core.i18n import _
 from app.core.rate_limit import check_login_rate_limit
 from app.core.response import success
 from app.core.security import verify_password
+from app.exceptions.base import AppException
 from app.login_provider.flows import (
     clear_exchange_cookie,
     consume_ticket,
@@ -18,6 +19,7 @@ from app.login_provider.flows import (
     start_flow,
 )
 from app.login_provider.runtime import require_login_provider
+from app.login_provider.wecom_provider import WeComProviderError
 from app.models import TenantDomain
 from app.plugins.api_dispatcher import _check_plugin_permission
 from app.rbac.decorators import auth_only
@@ -38,11 +40,29 @@ class PasswordCheck(BaseModel):
     password: str = Field(max_length=1024)
 
 
+_CONFIG_FAILURE_REASONS = {
+    "provider_bad_domain": "invalid_callback_domain",
+    "provider_bad_ip": "untrusted_ip",
+    "provider_bad_credentials": "invalid_credentials",
+    "provider_bad_identity": "invalid_application",
+    "provider_application_unavailable": "invalid_application",
+    "provider_secret_for_new_identity": "secret_required",
+    "provider_secret_required": "secret_required",
+    "provider_config_conflict": "config_conflict",
+    "provider_unavailable": "connection_failed",
+}
+
+
+def _config_rejection(message: str, reason: str) -> AppException:
+    return AppException(
+        message=message, code=4000, status_code=400, data={"reason": reason}
+    )
+
+
 async def _has_config_permission(
     db, side: str, admin, tenant_id: int | None, action: str
 ) -> bool:
-    is_privileged = admin.is_super if side == "admin" else admin.is_owner
-    if is_privileged:
+    if side == "admin" and admin.is_super:
         return True
     resource = "wecom_login_config" if side == "admin" else "wecom_login_config_tenant"
     return await _check_plugin_permission(
@@ -124,10 +144,14 @@ async def _save_config(db, request, side, admin, body: ConfigUpdate):
         return limited
     try:
         host = normalize_hostname(body.callback_host)
-    except ValueError as exc:
-        raise HTTPException(400, _("wecom_login.callback_invalid")) from exc
+    except ValueError:
+        raise _config_rejection(
+            _("wecom_login.callback_invalid"), "invalid_callback_domain"
+        ) from None
     if host not in await _domains(db, side, bundle.tenant_id):
-        raise HTTPException(400, _("wecom_login.callback_untrusted"))
+        raise _config_rejection(
+            _("wecom_login.callback_untrusted"), "invalid_callback_domain"
+        )
     try:
         result = await bundle.provider.save_config(
             db,
@@ -139,8 +163,13 @@ async def _save_config(db, request, side, admin, body: ConfigUpdate):
             callback_host=host,
             enabled=body.enabled,
         )
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
+    except WeComProviderError as exc:
+        reason = _CONFIG_FAILURE_REASONS.get(exc.reason)
+        if reason is not None:
+            raise _config_rejection(str(exc), reason) from None
+        raise _config_rejection(
+            _("wecom_login.provider_unavailable"), "connection_failed"
+        ) from None
     live = await require_login_provider(db, request, side)
     if live.grant_stamp != bundle.grant_stamp:
         raise HTTPException(409, _("wecom_login.flow_invalid"))
@@ -161,12 +190,9 @@ async def _test_config(db, request, side, admin):
     reason = None
     try:
         valid = bool(await bundle.provider.test_connection(row))
-    except ValueError as exc:
+    except WeComProviderError as exc:
         valid = False
-        reason = {
-            "provider_bad_domain": "invalid_callback_domain",
-            "provider_bad_ip": "untrusted_ip",
-        }.get(getattr(exc, "reason", None), "connection_failed")
+        reason = _CONFIG_FAILURE_REASONS.get(exc.reason, "connection_failed")
     return {
         "credentials_valid": valid,
         "callback_verified": False,

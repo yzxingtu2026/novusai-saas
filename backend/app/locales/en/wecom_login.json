@@ -20,6 +20,7 @@
     "provider_secret_for_new_identity": "Enter the application Secret when changing the CorpID or AgentID.",
     "provider_secret_required": "Enter the WeCom application Secret.",
     "provider_config_conflict": "The WeCom application configuration has changed. Reload and try again.",
-    "provider_internal_member_only": "Use a WeCom account belonging to an internal member of this enterprise."
+    "provider_internal_member_only": "Use a WeCom account belonging to an internal member of this enterprise.",
+    "provider_application_unavailable": "The specified WeCom app is unavailable. Check the AgentID, app secret, and whether the app is enabled."
   }
 }

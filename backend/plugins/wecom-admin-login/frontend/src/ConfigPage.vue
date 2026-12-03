@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { RouterLink, useRoute } from "vue-router";
 
 import { $t, getPluginHostEndpoint, requestClient } from "@novus/plugin-shared";
 import {
@@ -31,7 +31,7 @@ interface ConfigurationInfo {
 
 interface ConnectionTest {
   credentials_valid: boolean;
-  reason?: "connection_failed" | "invalid_callback_domain" | "untrusted_ip";
+  reason?: string | null;
 }
 
 const route = useRoute();
@@ -54,8 +54,48 @@ const requestOptions = {
 const info = ref<ConfigurationInfo>();
 const loading = ref(true);
 const busy = ref<"save" | "test">();
-const loadFailed = ref(false);
+const loadError = ref<string>();
+const feedback = ref<{ key: string; type: "error" | "success" }>();
 const form = ref(emptyForm());
+let active = true;
+
+function connectionMessage(reason: unknown, fallback: string) {
+  switch (reason) {
+    case "config_conflict":
+      return "configConflict";
+    case "invalid_application":
+      return "invalidApplication";
+    case "invalid_callback_domain":
+      return "invalidCallbackDomain";
+    case "invalid_credentials":
+      return "invalidCredentials";
+    case "secret_required":
+      return "secretForNewIdentity";
+    case "untrusted_ip":
+      return "untrustedIp";
+    default:
+      return fallback;
+  }
+}
+
+function requestFailure(cause: unknown, fallback: string) {
+  const response =
+    typeof cause === "object" && cause !== null && "response" in cause
+      ? (cause.response as
+          | { data?: { data?: { reason?: unknown } }; status?: number }
+          | undefined)
+      : undefined;
+  switch (response?.status) {
+    case 401:
+      return "signInRequired";
+    case 403:
+      return "permissionDenied";
+    case 429:
+      return "retryLater";
+    default:
+      return connectionMessage(response?.data?.data?.reason, fallback);
+  }
+}
 
 function hasConfigAccess(side: "admin" | "tenant") {
   const shared = (window as unknown as {
@@ -92,10 +132,10 @@ const identityChanged = computed(() => {
         form.value.agent_id.trim() !== saved.agent_id),
   );
 });
+const hasReplacementSecret = computed(() => Boolean(form.value.secret.trim()));
 const domainSelected = computed(() =>
   domains.value.includes(form.value.callback_host),
 );
-const hasReplacementSecret = computed(() => Boolean(form.value.secret.trim()));
 const canSave = computed(
   () =>
     domainSelected.value &&
@@ -130,10 +170,15 @@ const callbackUrl = computed(() => {
     return "";
   }
 });
+const showProfileLink = computed(
+  () =>
+    info.value?.config?.enabled === true &&
+    info.value.config.callback_host === window.location.hostname,
+);
 
 async function load(path: string) {
   if (!path) {
-    loadFailed.value = true;
+    loadError.value = "loadFailed";
     loading.value = false;
     return;
   }
@@ -142,7 +187,7 @@ async function load(path: string) {
       path + "/config",
       requestOptions,
     )) as ConfigurationInfo;
-    if (path !== base.value) return;
+    if (!active || path !== base.value) return;
     info.value = response;
     const saved = response.config;
     form.value = {
@@ -152,11 +197,12 @@ async function load(path: string) {
       enabled: saved?.enabled ?? false,
       secret: "",
     };
-    loadFailed.value = false;
-  } catch {
-    if (path === base.value) loadFailed.value = true;
+    loadError.value = undefined;
+  } catch (error) {
+    if (active && path === base.value)
+      loadError.value = requestFailure(error, "loadFailed");
   } finally {
-    if (path === base.value) loading.value = false;
+    if (active && path === base.value) loading.value = false;
   }
 }
 
@@ -168,10 +214,23 @@ onMounted(() => {
   void load(base.value);
 });
 
+onBeforeUnmount(() => {
+  active = false;
+  form.value.secret = "";
+});
+
+function retryLoad() {
+  if (!canView.value || loading.value) return;
+  feedback.value = undefined;
+  loading.value = true;
+  void load(base.value);
+}
+
 async function save() {
   const path = base.value;
   if (!path || !canConfigure.value || !canSave.value || busy.value) return;
   busy.value = "save";
+  feedback.value = undefined;
   const { agent_id, callback_host, corp_id, enabled, secret } = form.value;
   try {
     await requestClient.put(
@@ -185,14 +244,14 @@ async function save() {
       },
       requestOptions,
     );
-    if (path === base.value) {
+    if (active && path === base.value) {
       form.value.secret = "";
-      message.success($t("plugin.wecom-admin-login.config.saved"));
+      feedback.value = { key: "saved", type: "success" };
       await load(path);
     }
-  } catch {
-    if (path === base.value)
-      message.error($t("plugin.wecom-admin-login.config.saveFailed"));
+  } catch (error) {
+    if (active && path === base.value)
+      feedback.value = { key: requestFailure(error, "saveFailed"), type: "error" };
   } finally {
     busy.value = undefined;
   }
@@ -202,27 +261,20 @@ async function testConnection() {
   const path = base.value;
   if (!path || !canConfigure.value || dirty.value || busy.value) return;
   busy.value = "test";
+  feedback.value = undefined;
   try {
     const result = (await requestClient.post(
       path + "/test",
       undefined,
       requestOptions,
     )) as ConnectionTest;
-    if (path !== base.value) return;
-    if (result.credentials_valid) {
-      message.success($t("plugin.wecom-admin-login.config.credentialOk"));
-    } else {
-      const key =
-        result.reason === "invalid_callback_domain"
-          ? "invalidCallbackDomain"
-          : result.reason === "untrusted_ip"
-            ? "untrustedIp"
-            : "credentialFail";
-      message.error($t(`plugin.wecom-admin-login.config.${key}`));
-    }
-  } catch {
-    if (path === base.value)
-      message.error($t("plugin.wecom-admin-login.config.credentialFail"));
+    if (!active || path !== base.value) return;
+    feedback.value = result.credentials_valid
+      ? { key: "credentialOk", type: "success" }
+      : { key: connectionMessage(result.reason, "credentialFail"), type: "error" };
+  } catch (error) {
+    if (active && path === base.value)
+      feedback.value = { key: requestFailure(error, "credentialFail"), type: "error" };
   } finally {
     busy.value = undefined;
   }
@@ -282,10 +334,17 @@ async function copyCallbackDomain() {
         </ol>
       </section>
       <Alert
-        v-if="loadFailed"
+        v-if="loadError"
         type="error"
-        :message="$t('plugin.wecom-admin-login.config.loadFailed')"
-      />
+        show-icon
+        :message="$t(`plugin.wecom-admin-login.config.${loadError}`)"
+      >
+        <template v-if="loadError === 'loadFailed'" #action>
+          <Button size="small" @click="retryLoad">
+            {{ $t("plugin.wecom-admin-login.config.retry") }}
+          </Button>
+        </template>
+      </Alert>
       <Form
         v-else-if="canView"
         :disabled="!canConfigure || Boolean(busy)"
@@ -365,7 +424,27 @@ async function copyCallbackDomain() {
             {{ $t("plugin.wecom-admin-login.config.test") }}
           </Button>
         </div>
+        <Alert
+          v-if="feedback"
+          class="mt-4"
+          :type="feedback.type"
+          show-icon
+          :message="$t(`plugin.wecom-admin-login.config.${feedback.key}`)"
+        >
+          <template v-if="feedback.key === 'configConflict'" #action>
+            <Button size="small" @click="retryLoad">
+              {{ $t("plugin.wecom-admin-login.config.reloadConfiguration") }}
+            </Button>
+          </template>
+        </Alert>
       </Form>
+      <RouterLink
+        v-if="showProfileLink && endpoint && !loadError"
+        class="mt-4 inline-flex min-h-8 items-center text-primary underline"
+        :to="`/${endpoint}/profile?tab=password`"
+      >
+        {{ $t("plugin.wecom-admin-login.config.openPersonalSecurity") }}
+      </RouterLink>
     </Card>
   </div>
 </template>
