@@ -95,13 +95,14 @@ const identityChanged = computed(() => {
 const domainSelected = computed(() =>
   domains.value.includes(form.value.callback_host),
 );
+const hasReplacementSecret = computed(() => Boolean(form.value.secret.trim()));
 const canSave = computed(
   () =>
     domainSelected.value &&
     Boolean(form.value.corp_id.trim()) &&
     /^\d+$/.test(form.value.agent_id.trim()) &&
-    (!identityChanged.value || Boolean(form.value.secret)) &&
-    (info.value?.config?.secret_set || Boolean(form.value.secret)),
+    (!identityChanged.value || hasReplacementSecret.value) &&
+    (info.value?.config?.secret_set || hasReplacementSecret.value),
 );
 const dirty = computed(() => {
   const saved = info.value?.config;
@@ -112,7 +113,7 @@ const dirty = computed(() => {
     draft.agent_id.trim() !== saved.agent_id ||
     draft.callback_host !== saved.callback_host ||
     draft.enabled !== saved.enabled ||
-    Boolean(draft.secret)
+    hasReplacementSecret.value
   );
 });
 const callbackUrl = computed(() => {
@@ -180,7 +181,7 @@ async function save() {
         callback_host,
         corp_id: corp_id.trim(),
         enabled,
-        ...(secret ? { secret } : {}),
+        ...(hasReplacementSecret.value ? { secret } : {}),
       },
       requestOptions,
     );
