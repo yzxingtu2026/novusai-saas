@@ -95,6 +95,7 @@ const {
   isPluginSettingsGroup,
   pluginSettingsNavItem,
   pluginSettingsTabs,
+  selectPluginSettingsTab,
 } = useConfigPluginSettings('admin', activeGroup);
 
 function getQueryStringParam(key: string): string {
@@ -353,6 +354,10 @@ async function loadGroupDetail(request: ConfigGroupRequest) {
 async function onSelectGroup(code: string) {
   const owner = requestOwner.capturePage();
   if (!owner || code === activeGroup.value) return;
+  if (isPluginSettingsGroup.value) {
+    await syncRouteSelection(code);
+    return;
+  }
   const request = requestOwner.current();
   const form = formRef.value;
   // Check if form has modifications / 检查表单是否有修改
@@ -545,6 +550,7 @@ onBeforeUnmount(() => {
             v-else-if="isPluginSettingsGroup"
             :preferred-tab="getQueryStringParam(PLUGIN_SETTINGS_TAB_QUERY_KEY)"
             :tabs="pluginSettingsTabs"
+            @select="selectPluginSettingsTab"
           />
           <div
             v-else-if="canReadConfigGroups && activeGroup && formReady"

@@ -1,8 +1,20 @@
 <script setup lang="ts">
 import type { DomainProof } from "./domain-proof";
 
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { RouterLink, useRoute } from "vue-router";
+import {
+  computed,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  RouterLink,
+  useRoute,
+} from "vue-router";
 
 import { $t, getPluginHostEndpoint, requestClient } from "@novus/plugin-shared";
 import {
@@ -12,6 +24,7 @@ import {
   Form,
   Input,
   message,
+  Modal,
   Select,
   Switch,
 } from "ant-design-vue";
@@ -68,8 +81,11 @@ const proofUploading = ref(false);
 const requestBusy = computed(() => Boolean(busy.value) || proofUploading.value);
 const loadError = ref<string>();
 const feedback = ref<{ key: string; type: "error" | "success" }>();
-const form = ref(emptyForm());
+const form = ref(editableForm());
 let active = true;
+let pendingSave: Promise<void> | undefined;
+let discardDecision: Promise<boolean> | undefined;
+let cancelDiscard: (() => void) | undefined;
 
 function hasConfigAccess(side: "admin" | "tenant") {
   const shared = (
@@ -85,12 +101,13 @@ function hasConfigAccess(side: "admin" | "tenant") {
   return shared.hasAccessByCodes([`${prefix}:view`, `${prefix}:configure`]);
 }
 
-function emptyForm() {
+function editableForm(data?: ConfigurationInfo) {
+  const saved = data?.config;
   return {
-    agent_id: "",
-    callback_host: "",
-    corp_id: "",
-    enabled: false,
+    agent_id: saved?.agent_id ?? "",
+    callback_host: saved?.callback_host ?? data?.domains[0] ?? "",
+    corp_id: saved?.corp_id ?? "",
+    enabled: saved?.enabled ?? false,
     secret: "",
   };
 }
@@ -129,10 +146,9 @@ const canSave = computed(
     (info.value?.config?.secret_set || hasReplacementSecret.value),
 );
 const dirty = computed(() => {
-  const saved = info.value?.config;
+  const saved = editableForm(info.value);
   const draft = form.value;
   return (
-    !saved ||
     draft.corp_id.trim() !== saved.corp_id ||
     draft.agent_id.trim() !== saved.agent_id ||
     draft.callback_host !== saved.callback_host ||
@@ -140,6 +156,9 @@ const dirty = computed(() => {
     hasReplacementSecret.value
   );
 });
+const hasUnsavedEdits = computed(
+  () => canView.value && canConfigure.value && dirty.value,
+);
 const callbackUrl = computed(() => {
   const path = info.value?.callback_path;
   if (!domainSelected.value || !path || !endpoint.value) return "";
@@ -173,14 +192,7 @@ async function load(path: string) {
     )) as ConfigurationInfo;
     if (!active || path !== base.value) return;
     info.value = response;
-    const saved = response.config;
-    form.value = {
-      agent_id: saved?.agent_id ?? "",
-      callback_host: saved?.callback_host ?? response.domains[0] ?? "",
-      corp_id: saved?.corp_id ?? "",
-      enabled: saved?.enabled ?? false,
-      secret: "",
-    };
+    form.value = editableForm(response);
     loadError.value = undefined;
   } catch (error) {
     if (active && path === base.value)
@@ -200,7 +212,14 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   active = false;
+  cancelDiscard?.();
   form.value.secret = "";
+});
+
+onDeactivated(() => {
+  cancelDiscard?.();
+  form.value = editableForm(info.value);
+  feedback.value = undefined;
 });
 
 function retryLoad() {
@@ -210,10 +229,16 @@ function retryLoad() {
   void load(base.value);
 }
 
-async function save() {
+function save() {
   const path = base.value;
   if (!path || !canConfigure.value || !canSave.value || requestBusy.value)
     return;
+  pendingSave = saveConfig(path).finally(() => {
+    pendingSave = undefined;
+  });
+}
+
+async function saveConfig(path: string) {
   busy.value = "save";
   feedback.value = undefined;
   const { agent_id, callback_host, corp_id, enabled, secret } = form.value;
@@ -285,6 +310,56 @@ function applyDomainProof(proof: DomainProof) {
     proof,
   ];
 }
+
+function confirmDiscardDraft() {
+  if (!hasUnsavedEdits.value) return true;
+  if (discardDecision) return discardDecision;
+  discardDecision = new Promise<boolean>((resolve) => {
+    function finish(confirmed: boolean) {
+      discardDecision = undefined;
+      cancelDiscard = undefined;
+      resolve(confirmed);
+    }
+
+    const dialog = Modal.confirm({
+      title: $t("shared.config.page.unsaved_title"),
+      content: $t("shared.config.page.unsaved_content"),
+      okText: $t("shared.common.confirm"),
+      cancelText: $t("shared.common.cancel"),
+      autoFocusButton: "cancel",
+      onCancel: () => finish(false),
+      onOk: () => finish(true),
+    });
+    cancelDiscard = () => {
+      dialog.destroy();
+      finish(false);
+    };
+  });
+  return discardDecision;
+}
+
+async function confirmLeave() {
+  if (pendingSave) await pendingSave;
+  return confirmDiscardDraft();
+}
+
+onBeforeRouteLeave(confirmLeave);
+onBeforeRouteUpdate(
+  (to, from) =>
+    (to.query.group === from.query.group && to.query.tab === from.query.tab) ||
+    confirmLeave(),
+);
+
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+watch(hasUnsavedEdits, (unsaved, _previous, onCleanup) => {
+  if (!unsaved) return;
+  window.addEventListener("beforeunload", warnBeforeUnload);
+  onCleanup(() => window.removeEventListener("beforeunload", warnBeforeUnload));
+});
 
 async function copyCallbackDomain() {
   if (!domainSelected.value) return;
