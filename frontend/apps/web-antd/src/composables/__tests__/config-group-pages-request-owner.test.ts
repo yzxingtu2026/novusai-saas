@@ -9,6 +9,7 @@ import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
 import { Button, Modal, Spin } from 'ant-design-vue';
+import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ConfigForm from '#/components/business/config-form/index.vue';
@@ -170,7 +171,7 @@ async function createPage(
       }),
   });
   const wrapper = mount(Host, {
-    global: { plugins: [router], directives: { access: () => {} } },
+    global: { plugins: [router, createPinia()], directives: { access: () => {} } },
   });
   wrappers.push(wrapper);
   await flushPromises();
