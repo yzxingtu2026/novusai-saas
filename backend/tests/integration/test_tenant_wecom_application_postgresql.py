@@ -12,6 +12,7 @@ from sqlalchemy.schema import CreateTable
 
 from app.core.config import settings
 from app.core.security import encrypt_data
+from app.login_provider.domain_proof import list_domain_proofs, save_domain_proof
 from app.login_provider.runtime import resolve_tenant_wecom_application
 from app.login_provider.wecom_provider import WeComLoginProvider
 from app.models import Permission, Tenant, TenantDomain
@@ -53,12 +54,148 @@ def _plugin(**options):
 
 def _install_login_tables(connection):
     connection.execute(CreateTable(tenant_plan_permissions))
-    migration = (
+    versions = (
         Path(__file__).resolve().parents[2]
-        / "plugins/wecom-admin-login/backend/migrations/versions/001_initial.py"
+        / "plugins/wecom-admin-login/backend/migrations/versions"
     )
     with Operations.context(MigrationContext.configure(connection)):
-        run_path(str(migration))["upgrade"]()
+        run_path(str(versions / "001_initial.py"))["upgrade"]()
+        run_path(str(versions / "002_domain_proof.py"))["upgrade"]()
+
+
+async def test_domain_proof_migration_preserves_existing_config_and_binding():
+    async with (
+        notification_database(additional_models=_MODELS) as fixture,
+        fixture.sessions() as db,
+        db.begin(),
+    ):
+        connection = await db.connection()
+
+        def upgrade_existing(sync_connection):
+            versions = (
+                Path(__file__).resolve().parents[2]
+                / "plugins/wecom-admin-login/backend/migrations/versions"
+            )
+            with Operations.context(MigrationContext.configure(sync_connection)):
+                run_path(str(versions / "001_initial.py"))["upgrade"]()
+
+        await connection.run_sync(upgrade_existing)
+        await db.execute(
+            text(
+                "INSERT INTO px_wecom_admin_login_configs "
+                "(side, tenant_id, corp_id, agent_id, secret_ciphertext, "
+                "callback_host, revision) VALUES "
+                "('admin', NULL, 'wwexisting', '101', 'ciphertext', "
+                "'platform.example.test', 'old-revision')"
+            )
+        )
+        await db.execute(
+            text(
+                "INSERT INTO px_wecom_admin_login_bindings "
+                "(side, tenant_id, corp_id, userid, config_revision, admin_id) "
+                "VALUES ('admin', NULL, 'wwexisting', 'member', 'old-revision', 9)"
+            )
+        )
+
+        def upgrade_proof(sync_connection):
+            migration = (
+                Path(__file__).resolve().parents[2]
+                / "plugins/wecom-admin-login/backend/migrations/versions/002_domain_proof.py"
+            )
+            with Operations.context(MigrationContext.configure(sync_connection)):
+                run_path(str(migration))["upgrade"]()
+
+        await connection.run_sync(upgrade_proof)
+        config = (
+            await db.execute(
+                text("SELECT corp_id, revision FROM px_wecom_admin_login_configs")
+            )
+        ).one()
+        binding = (
+            await db.execute(
+                text(
+                    "SELECT userid, config_revision FROM px_wecom_admin_login_bindings"
+                )
+            )
+        ).one()
+        assert config == ("wwexisting", "old-revision")
+        assert binding == ("member", "old-revision")
+
+
+async def test_domain_proofs_are_replaced_and_scoped_by_side_and_tenant():
+    async with (
+        notification_database(additional_models=_MODELS) as fixture,
+        fixture.sessions() as db,
+        db.begin(),
+    ):
+        await (await db.connection()).run_sync(_install_login_tables)
+        await save_domain_proof(
+            db,
+            "admin",
+            None,
+            "platform.example.test",
+            "WW_verify_12345678.txt",
+            b"platform\r\n",
+        )
+        await save_domain_proof(
+            db,
+            "tenant",
+            1,
+            "tenant-one.example.test",
+            "WW_verify_12345678.txt",
+            b"tenant-one\r\n",
+        )
+        await save_domain_proof(
+            db,
+            "tenant",
+            2,
+            "tenant-two.example.test",
+            "WW_verify_12345678.txt",
+            b"tenant-two\r\n",
+        )
+        await save_domain_proof(
+            db,
+            "tenant",
+            1,
+            "tenant-one.example.test",
+            "WW_verify_87654321.txt",
+            b"replacement\r\n",
+        )
+
+        platform = await list_domain_proofs(
+            db, "admin", None, ["platform.example.test"]
+        )
+        tenant_one = await list_domain_proofs(
+            db, "tenant", 1, ["tenant-one.example.test", "tenant-two.example.test"]
+        )
+        tenant_two = await list_domain_proofs(
+            db, "tenant", 2, ["tenant-one.example.test", "tenant-two.example.test"]
+        )
+        content_result = await db.execute(
+            text(
+                "SELECT side, tenant_id, host, filename, content "
+                "FROM px_wecom_admin_login_domain_proofs"
+            )
+        )
+        contents = content_result.mappings().all()
+
+        assert [(item["host"], item["filename"]) for item in platform] == [
+            ("platform.example.test", "WW_verify_12345678.txt")
+        ]
+        assert [(item["host"], item["filename"]) for item in tenant_one] == [
+            ("tenant-one.example.test", "WW_verify_87654321.txt")
+        ]
+        assert [(item["host"], item["filename"]) for item in tenant_two] == [
+            ("tenant-two.example.test", "WW_verify_12345678.txt")
+        ]
+        assert {
+            (row["side"], row["tenant_id"], row["host"]): row["content"]
+            for row in contents
+        } == {
+            ("admin", None, "platform.example.test"): b"platform\r\n",
+            ("tenant", 1, "tenant-one.example.test"): b"replacement\r\n",
+            ("tenant", 2, "tenant-two.example.test"): b"tenant-two\r\n",
+        }
 
 
 def _plan_and_permissions():

@@ -12,6 +12,11 @@ from app.core.rate_limit import check_login_rate_limit
 from app.core.response import success
 from app.core.security import verify_password
 from app.exceptions.base import AppException
+from app.login_provider.domain_proof import (
+    list_domain_proofs,
+    save_domain_proof,
+    validate_proof_file,
+)
 from app.login_provider.flows import (
     clear_exchange_cookie,
     consume_ticket,
@@ -38,6 +43,12 @@ class ConfigUpdate(BaseModel):
 
 class PasswordCheck(BaseModel):
     password: str = Field(max_length=1024)
+
+
+class DomainProofUpload(BaseModel):
+    host: str = Field(min_length=1, max_length=253)
+    filename: str = Field(min_length=1, max_length=80)
+    content_base64: str = Field(min_length=1, max_length=684)
 
 
 _CONFIG_FAILURE_REASONS = {
@@ -130,8 +141,37 @@ async def _config_info(db, request, side, admin):
     return {
         "config": config,
         "domains": domains,
+        "domain_proofs": await list_domain_proofs(db, side, bundle.tenant_id, domains),
         "can_configure": can_configure,
         "callback_path": f"https://{row['callback_host'] if row else bundle.host}/api/public/login-provider/{side}/callback",
+    }
+
+
+async def _upload_domain_proof(db, request, side, admin, body: DomainProofUpload):
+    await regular_admin_claims(request, side, admin.id)
+    bundle = await require_login_provider(db, request, side)
+    await _require_config_permission(db, side, admin, bundle.tenant_id)
+    limited = await check_login_rate_limit(request)
+    if limited:
+        return limited
+    try:
+        host = normalize_hostname(body.host)
+    except ValueError:
+        raise HTTPException(400, _("wecom_login.callback_invalid")) from None
+    if host not in await _domains(db, side, bundle.tenant_id):
+        raise _config_rejection(
+            _("wecom_login.callback_untrusted"), "invalid_callback_domain"
+        )
+    content = validate_proof_file(body.filename, body.content_base64)
+    await save_domain_proof(db, side, bundle.tenant_id, host, body.filename, content)
+    live = await require_login_provider(db, request, side)
+    if live.grant_stamp != bundle.grant_stamp:
+        raise HTTPException(409, _("wecom_login.flow_invalid"))
+    await db.commit()
+    return {
+        "host": host,
+        "filename": body.filename,
+        "url": f"https://{host}/{body.filename}",
     }
 
 
@@ -238,6 +278,15 @@ async def save_admin_config(
     return result if isinstance(result, Response) else success(data=result)
 
 
+@admin_router.put("/domain-proof")
+@auth_only
+async def upload_admin_domain_proof(
+    request: Request, db: DbSession, admin: ActiveAdmin, body: DomainProofUpload
+):
+    result = await _upload_domain_proof(db, request, "admin", admin, body)
+    return result if isinstance(result, Response) else success(data=result)
+
+
 @admin_router.post("/test")
 @auth_only
 async def test_admin_config(request: Request, db: DbSession, admin: ActiveAdmin):
@@ -313,6 +362,18 @@ async def save_tenant_config(
     request: Request, db: DbSession, admin: ActiveTenantAdmin, body: ConfigUpdate
 ):
     result = await _save_config(db, request, "tenant", admin, body)
+    return result if isinstance(result, Response) else success(data=result)
+
+
+@tenant_router.put("/domain-proof")
+@auth_only
+async def upload_tenant_domain_proof(
+    request: Request,
+    db: DbSession,
+    admin: ActiveTenantAdmin,
+    body: DomainProofUpload,
+):
+    result = await _upload_domain_proof(db, request, "tenant", admin, body)
     return result if isinstance(result, Response) else success(data=result)
 
 

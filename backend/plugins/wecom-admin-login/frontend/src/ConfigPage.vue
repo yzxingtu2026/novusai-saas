@@ -27,6 +27,7 @@ interface ConfigurationInfo {
   can_configure: boolean;
   config: null | StoredConfiguration;
   domains: string[];
+  domain_proofs: { filename: string; host: string; url: string }[];
 }
 
 interface ConnectionTest {
@@ -55,7 +56,8 @@ const requestOptions = {
 };
 const info = ref<ConfigurationInfo>();
 const loading = ref(true);
-const busy = ref<"save" | "test">();
+const busy = ref<"save" | "test" | "proof">();
+const proofFile = ref<File>();
 const loadError = ref<string>();
 const feedback = ref<{ key: string; type: "error" | "success" }>();
 const form = ref(emptyForm());
@@ -291,6 +293,41 @@ async function copyCallbackDomain() {
     message.error($t("plugin.wecom-admin-login.config.copyFailed"));
   }
 }
+
+function selectProofFile(event: Event) {
+  proofFile.value = (event.target as HTMLInputElement).files?.[0];
+}
+
+async function uploadProof() {
+  const path = base.value;
+  const file = proofFile.value;
+  const host = form.value.callback_host;
+  if (!path || !file || !host || !canConfigure.value || busy.value) return;
+  busy.value = "proof";
+  feedback.value = undefined;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+    await requestClient.put(
+      path + "/domain-proof",
+      { host, filename: file.name, content_base64: btoa(binary) },
+      requestOptions,
+    );
+    proofFile.value = undefined;
+    if (active && path === base.value) {
+      feedback.value = { key: "proofUploaded", type: "success" };
+      await load(path);
+    }
+  } catch (error) {
+    if (active && path === base.value)
+      feedback.value = {
+        key: requestFailure(error, "proofUploadFailed"),
+        type: "error",
+      };
+  } finally {
+    busy.value = undefined;
+  }
+}
 </script>
 
 <template>
@@ -403,6 +440,36 @@ async function copyCallbackDomain() {
             <Button size="small" @click="copyCallbackDomain">
               {{ $t("plugin.wecom-admin-login.config.copyDomain") }}
             </Button>
+          </div>
+        </Form.Item>
+        <Form.Item :label="$t('plugin.wecom-admin-login.config.domainProof')">
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              class="max-w-full"
+              accept=".txt,text/plain"
+              type="file"
+              :disabled="!canConfigure || Boolean(busy) || domains.length === 0"
+              @change="selectProofFile"
+            />
+            <Button
+              v-if="canConfigure"
+              :disabled="!proofFile || !domainSelected || Boolean(busy)"
+              :loading="busy === 'proof'"
+              @click="uploadProof"
+            >
+              {{ $t("plugin.wecom-admin-login.config.uploadProof") }}
+            </Button>
+          </div>
+          <ul v-if="info.domain_proofs.length" class="mt-2 space-y-1">
+            <li v-for="proof in info.domain_proofs" :key="proof.host" class="break-all">
+              <span>{{ proof.host }} · {{ proof.filename }} </span>
+              <a :href="proof.url" rel="noopener noreferrer" target="_blank">
+                {{ $t("plugin.wecom-admin-login.config.openProof") }}
+              </a>
+            </li>
+          </ul>
+          <div v-else class="mt-1 text-secondary">
+            {{ $t("plugin.wecom-admin-login.config.noDomainProof") }}
           </div>
         </Form.Item>
         <Form.Item :label="$t('plugin.wecom-admin-login.config.enabled')" name="enabled">

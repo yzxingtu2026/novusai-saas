@@ -517,7 +517,15 @@ class AuditLogMiddleware:
                     content_type = headers.get("content-type", "")
                     if "application/json" in content_type:
                         body_data = json.loads(body)
-                        info["request_body"] = sanitize_body(body_data)
+                        if scope.get("path", "").endswith(
+                            "/login-provider/domain-proof"
+                        ) and isinstance(body_data, dict):
+                            info["request_body"] = {
+                                "host": body_data.get("host"),
+                                "filename": body_data.get("filename"),
+                            }
+                        else:
+                            info["request_body"] = sanitize_body(body_data)
                     else:
                         # 非 JSON 请求体，仅记录大小 / Non-JSON body, record size only
                         info["request_body"] = {
