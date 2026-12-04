@@ -25,6 +25,7 @@ const emit = defineEmits<{
 const requestOptions = configRequestOptions();
 const guideId = useId();
 const fileInput = ref<HTMLInputElement>();
+const uploadButton = ref<{ $el?: HTMLElement } | HTMLElement>();
 const pending = ref(false);
 const errorKey = ref<string>();
 const blocked = computed(() => props.disabled || pending.value);
@@ -44,12 +45,32 @@ onBeforeUnmount(() => {
   if (pending.value) setPending(false);
 });
 
+function openFilePicker() {
+  if (!active || !props.canConfigure || blocked.value) return;
+  fileInput.value?.click();
+}
+
 function chooseFile(event: Event) {
   const input = event.currentTarget;
   if (!(input instanceof HTMLInputElement)) return;
   const file = input.files?.item(0);
   input.value = "";
+  restoreButtonFocus();
   if (file) void upload(file);
+}
+
+function restoreButtonFocus() {
+  if (!active || !props.canConfigure || blocked.value) return;
+  const button = uploadButton.value;
+  const element = button instanceof HTMLElement ? button : button?.$el;
+  if (
+    element instanceof HTMLElement &&
+    element.isConnected &&
+    (document.activeElement === document.body ||
+      document.activeElement === fileInput.value)
+  ) {
+    element.focus();
+  }
 }
 
 async function upload(file: File) {
@@ -138,13 +159,16 @@ async function upload(file: File) {
           accept=".txt,text/plain"
           :disabled="blocked"
           @change="chooseFile"
+          @cancel="restoreButtonFocus"
         />
         <Button
+          ref="uploadButton"
           html-type="button"
           :aria-describedby="guideId"
-          :disabled="blocked"
+          :aria-disabled="blocked || undefined"
+          :disabled="disabled"
           :loading="pending"
-          @click="fileInput?.click()"
+          @click="openFilePicker"
         >
           <template v-if="!pending" #icon>
             <IconifyIcon aria-hidden="true" icon="lucide:upload" />
