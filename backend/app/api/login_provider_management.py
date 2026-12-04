@@ -12,13 +12,20 @@ from app.core.rate_limit import check_login_rate_limit
 from app.core.response import success
 from app.core.security import verify_password
 from app.exceptions.base import AppException
+from app.login_provider.domain_proof import list_domain_proofs, save_domain_proof
+from app.login_provider.domain_proof_validation import (
+    MAX_PROOF_BASE64_LENGTH,
+    MAX_PROOF_FILENAME_LENGTH,
+    InvalidDomainProof,
+    validate_proof_file,
+)
 from app.login_provider.flows import (
     clear_exchange_cookie,
     consume_ticket,
     regular_admin_claims,
     start_flow,
 )
-from app.login_provider.runtime import require_login_provider
+from app.login_provider.runtime import lock_wecom_config_domain, require_login_provider
 from app.login_provider.wecom_provider import WeComProviderError
 from app.models import TenantDomain
 from app.plugins.api_dispatcher import _check_plugin_permission
@@ -38,6 +45,12 @@ class ConfigUpdate(BaseModel):
 
 class PasswordCheck(BaseModel):
     password: str = Field(max_length=1024)
+
+
+class DomainProofUpload(BaseModel):
+    host: str = Field(min_length=1, max_length=253)
+    filename: str = Field(min_length=1, max_length=MAX_PROOF_FILENAME_LENGTH)
+    content_base64: str = Field(min_length=1, max_length=MAX_PROOF_BASE64_LENGTH)
 
 
 _CONFIG_FAILURE_REASONS = {
@@ -130,9 +143,43 @@ async def _config_info(db, request, side, admin):
     return {
         "config": config,
         "domains": domains,
+        "domain_proofs": await list_domain_proofs(db, side, bundle.tenant_id, domains),
         "can_configure": can_configure,
         "callback_path": f"https://{row['callback_host'] if row else bundle.host}/api/public/login-provider/{side}/callback",
     }
+
+
+async def _upload_domain_proof(db, request, side, admin, body: DomainProofUpload):
+    await regular_admin_claims(request, side, admin.id)
+    limited = await check_login_rate_limit(request)
+    if limited:
+        return limited
+    bundle = await require_login_provider(db, request, side, locked=True)
+    await _require_config_permission(db, side, admin, bundle.tenant_id)
+    try:
+        host = normalize_hostname(body.host)
+    except ValueError:
+        raise _config_rejection(
+            _("wecom_login.callback_invalid"), "invalid_callback_domain"
+        ) from None
+    if not await lock_wecom_config_domain(db, bundle.tenant_id, host):
+        raise _config_rejection(
+            _("wecom_login.callback_untrusted"), "invalid_callback_domain"
+        )
+    try:
+        content = validate_proof_file(body.filename, body.content_base64)
+    except InvalidDomainProof as exc:
+        message = (
+            "wecom_login.domain_proof_filename_invalid"
+            if exc.filename
+            else "wecom_login.domain_proof_content_invalid"
+        )
+        raise _config_rejection(_(message), "invalid_domain_proof") from None
+    proof = await save_domain_proof(
+        db, side, bundle.tenant_id, host, body.filename, content
+    )
+    await db.commit()
+    return proof
 
 
 async def _save_config(db, request, side, admin, body: ConfigUpdate):
@@ -238,6 +285,15 @@ async def save_admin_config(
     return result if isinstance(result, Response) else success(data=result)
 
 
+@admin_router.put("/domain-proof")
+@auth_only
+async def upload_admin_domain_proof(
+    request: Request, db: DbSession, admin: ActiveAdmin, body: DomainProofUpload
+):
+    result = await _upload_domain_proof(db, request, "admin", admin, body)
+    return result if isinstance(result, Response) else success(data=result)
+
+
 @admin_router.post("/test")
 @auth_only
 async def test_admin_config(request: Request, db: DbSession, admin: ActiveAdmin):
@@ -313,6 +369,18 @@ async def save_tenant_config(
     request: Request, db: DbSession, admin: ActiveTenantAdmin, body: ConfigUpdate
 ):
     result = await _save_config(db, request, "tenant", admin, body)
+    return result if isinstance(result, Response) else success(data=result)
+
+
+@tenant_router.put("/domain-proof")
+@auth_only
+async def upload_tenant_domain_proof(
+    request: Request,
+    db: DbSession,
+    admin: ActiveTenantAdmin,
+    body: DomainProofUpload,
+):
+    result = await _upload_domain_proof(db, request, "tenant", admin, body)
     return result if isinstance(result, Response) else success(data=result)
 
 

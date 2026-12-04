@@ -4,6 +4,7 @@ from fastapi import APIRouter, Request, Response
 
 from app.core.deps import DbSession
 from app.core.response import success
+from app.login_provider.domain_proof import serve_domain_proof
 from app.login_provider.flows import (
     clear_exchange_cookie,
     consume_ticket,
@@ -14,6 +15,13 @@ from app.login_provider.runtime import resolve_login_provider
 from app.rbac.decorators import public
 
 router = APIRouter(prefix="/login-provider", tags=["登录提供方"])
+
+
+@router.get("/domain-proof/{filename}")
+@router.head("/domain-proof/{filename}", include_in_schema=False)
+@public
+async def domain_proof(filename: str, request: Request, db: DbSession):
+    return await serve_domain_proof(db, request, filename)
 
 
 @router.get("/{side}")

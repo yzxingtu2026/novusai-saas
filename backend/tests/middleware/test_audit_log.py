@@ -204,3 +204,76 @@ async def test_audit_log_redacts_before_write_and_preserves_login_audit(
     assert captured["response_code"] == 0
     assert captured["response_message"] == "ok"
     assert bytes(delivered_body) == raw_body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_body, expected",
+    [
+        (
+            b'{"host":"tenant.example.test","filename":"WW_verify_12345678.txt",'
+            b'"content_base64":"c2VjcmV0LXRva2Vu"}',
+            {"host": "tenant.example.test", "filename": "WW_verify_12345678.txt"},
+        ),
+        (
+            b'{"host":{"value":"nested private data"},'
+            b'"filename":["nested private data"],"content_base64":"c2VjcmV0LXRva2Vu"}',
+            {},
+        ),
+        (
+            b'{"host":"https://tenant.example.test/private-data",'
+            b'"filename":"private data.txt","content_base64":"c2VjcmV0LXRva2Vu"}',
+            {},
+        ),
+        (b'["nested private data"]', {}),
+    ],
+)
+async def test_domain_proof_audit_keeps_identity_and_discards_file_contents(
+    monkeypatch: pytest.MonkeyPatch,
+    raw_body: bytes,
+    expected: dict[str, str],
+) -> None:
+    from app.services.system import operation_log_service
+
+    delivered_body = bytearray()
+    create_log = Mock()
+    monkeypatch.setattr(operation_log_service, "create_log_async", create_log)
+
+    async def fixture_app(scope: Scope, receive: Receive, send: Send) -> None:
+        _ = scope
+        while True:
+            message = await receive()
+            delivered_body.extend(message.get("body", b""))
+            if not message.get("more_body"):
+                break
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200 if expected else 422,
+                "headers": [],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    scope: Scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "PUT",
+        "path": "/tenant/login-provider/domain-proof",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 12345),
+    }
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": raw_body, "more_body": False}
+
+    async def send(_message: Message) -> None:
+        return None
+
+    await AuditLogMiddleware(fixture_app)(scope, receive, send)
+
+    captured = create_log.call_args.kwargs
+    assert captured["request_body"] == expected
+    assert "content_base64" not in str(captured["request_body"])
+    assert bytes(delivered_body) == raw_body

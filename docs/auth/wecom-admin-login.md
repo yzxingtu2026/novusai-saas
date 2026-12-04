@@ -4,12 +4,13 @@
 
 ## 安装与开通
 
-1. 从包含本插件的主线版本升级代码。通过现有插件管理安装 `wecom-admin-login`，让插件安装流程执行 `wecom_login_001` 迁移，审核并授予 `db:own_tables`、`http:outbound` 能力，然后启用插件。默认没有应用配置，所有登录入口关闭。
+1. 从包含本插件的主线版本升级代码。通过现有插件管理安装 `wecom-admin-login`，让插件安装流程执行插件迁移（新装执行 `wecom_login_001` 和 `wecom_login_002`，已有安装升级到 `wecom_login_002`），审核并授予 `db:own_tables`、`http:outbound` 能力，然后启用插件。默认没有应用配置，所有登录入口关闭。
 2. 在平台插件管理中确认插件作用域为 `admin_and_selected_tenants`。该插件不会因启用或服务启动而自动给套餐添加权限；请在目标企业使用的有效套餐中手动开放插件菜单或企业微信配置的查看/配置操作权限，再逐一为目标企业添加分配。父菜单可按现有 RBAC 规则授予子操作权限。扫码发现、发起、回调、兑换及受信服务的企业应用解析均要求有效套餐权限和明确的企业分配。撤销套餐权限或企业分配会立即阻止后续请求；撤销后重新授予也不会恢复旧的扫码状态或兑换凭据。
 3. 如需平台端登录，平台超级管理员在插件菜单“企业微信登录”配置独立自建应用：CorpID、AgentID、应用 Secret、回调域名和启用开关。回调域名只能从服务端可信平台域名中选择。
 4. 已获授权的企业可从本企业已验证的 HTTPS 域名打开「系统管理 → 系统配置 → 插件设置 → 企业微信登录」。原企业微信配置链接 `/#/tenant/plugins/wecom-admin-login` 继续支持已有的插件权限。企业所有者同样受套餐权限约束。查看配置需要查看或配置权限，保存和测试应用需要配置权限。请使用企业原账号登录。框架生成且已验证的企业子域名也可用。每份应用配置使用一个回调域名，网站使用标准 HTTPS 端口。
-5. 在企业微信自建应用中启用“企业微信授权登录”，将选定主机名填入网站的“授权回调域”，并将要扫码登录的员工纳入应用可见范围。应用实际回调为 `https://<选定域名>/api/public/login-provider/<admin|tenant>/callback`。反向代理应向后端传递实际 Host 与可信 HTTPS scheme。企业微信要求可信 IP 时，由企业管理员将部署的实际出口 IP 加到应用的“企业可信 IP”。 [网页登录文档](https://developer.work.weixin.qq.com/document/path/98151) · [企业微信错误码](https://developer.work.weixin.qq.com/document/path/90313)
-6. “测试应用凭据”使用已保存的配置检查 `gettoken` 和 `agent/get`，确认凭据能访问已启用的指定 AgentID。首次启用、换应用或更换 Secret 时也会进行同样检查。保存失败时，配置页会按返回的原因引导核对可信 IP、回调域、凭据或应用状态。完成一次真实扫码，才能确认浏览器能从企业微信回调到本站。
+5. 在配置页选中要验证的已验证域名，上传企业微信下载的 `WW_verify_*.txt` 原文件。文件名需匹配 `WW_verify_[0-9A-Za-z]{8,64}.txt`，大小不超过 512 字节。每个域名只保留当前文件。上传会保留表单中尚未保存的应用设置。打开发布地址检查文件，再回企业微信后台点击「校验」并保存。只读配置岗位可以查看发布地址。撤销企业域名验证、企业分配、套餐权限或插件授权后，该主机的文件不会再公开返回。 [企业微信授权登录](https://developer.work.weixin.qq.com/document/path/98152)
+6. 在企业微信自建应用中启用“企业微信授权登录”，将选定主机名填入网站的“授权回调域”，并将要扫码登录的员工纳入应用可见范围。应用实际回调为 `https://<选定域名>/api/public/login-provider/<admin|tenant>/callback`。反向代理应向后端传递实际 Host 与可信 HTTPS scheme。标准 Nginx 镜像会把匹配的根路径验证文件 GET/HEAD 请求传给同源后端，并保留 Host。企业微信要求可信 IP 时，由企业管理员将部署的实际出口 IP 加到应用的“企业可信 IP”。 [网页登录文档](https://developer.work.weixin.qq.com/document/path/98151) · [企业微信错误码](https://developer.work.weixin.qq.com/document/path/90313)
+7. “测试应用凭据”使用已保存的配置检查 `gettoken` 和 `agent/get`，确认凭据能访问已启用的指定 AgentID。首次启用、换应用或更换 Secret 时也会进行同样检查。保存失败时，配置页会按返回的原因引导核对可信 IP、回调域、凭据或应用状态。完成一次真实扫码，才能确认浏览器能从企业微信回调到本站。
 
 在企业微信管理后台准备以下配置。 [企业微信管理后台](https://work.weixin.qq.com/wework_admin/)
 
@@ -36,6 +37,8 @@
 ## 代理与日志
 
 企业微信把 `code` 与 `state` 作为查询参数发送到固定回调。标准镜像的 Nginx 对该路径关闭请求日志，后端保留删去查询串的回调记录。使用自建入口代理时，将 `/api/public/login-provider/admin/callback` 和 `/api/public/login-provider/tenant/callback` 配成相同规则，并让错误追踪及 APM 仅记录路径和结果状态。登录兑换响应应按现有会话响应的方式处理。
+
+标准前端镜像把网站根目录中的有效 `WW_verify_*.txt` 请求转发给同源后端。外部入口终止 TLS 时，将 HTTP 和 HTTPS 的文件请求都交给标准前端镜像，并保留实际 Host 和可信协议。其他 HTTP 地址可在兜底路由跳转 HTTPS。入口直接代理到后端时，根目录文件名应映射到 `/api/public/login-provider/domain-proof/<文件名>`。用实际域名验证 HTTP 和 HTTPS 的 GET、HEAD，核对原始字节、`text/plain` 与 `Cache-Control: no-store`。标准前端镜像把上传请求体限制为 4 KiB，操作日志只保留合法的域名和文件名。
 
 ## 下游同步
 

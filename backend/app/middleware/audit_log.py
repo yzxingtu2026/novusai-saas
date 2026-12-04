@@ -8,6 +8,7 @@ Intercepts all API requests and records operation logs to database.
 import json
 import re
 import time
+from contextlib import suppress
 from typing import Any
 
 from starlette.datastructures import Headers
@@ -15,6 +16,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.domains import normalize_hostname
 from app.core.logging import get_logger
 from app.core.rate_limit import resolve_client_ip
 from app.core.security import (
@@ -25,6 +27,7 @@ from app.core.security import (
     get_token_payload,
 )
 from app.enums.log import UserTypeEnum
+from app.login_provider.domain_proof_validation import valid_proof_filename
 
 # Path prefixes excluded from logging / 不记录日志的路径前缀
 EXCLUDED_PATHS = [
@@ -53,6 +56,7 @@ SENSITIVE_FIELDS = {
     "challenge_material",
     "challenge_response",
     "challenge_submission",
+    "content_base64",
     "cookie",
     "cookies",
     "credential",
@@ -126,6 +130,25 @@ SPECIAL_PATH_ACTIONS = {
     "/export": "export",
     "/import": "import",
 }
+
+_DOMAIN_PROOF_UPLOAD_PATHS = {
+    "/admin/login-provider/domain-proof",
+    "/tenant/login-provider/domain-proof",
+}
+
+
+def _domain_proof_audit_metadata(body: Any) -> dict[str, str]:
+    if not isinstance(body, dict):
+        return {}
+    metadata = {}
+    host = body.get("host")
+    if isinstance(host, str) and len(host) <= 253:
+        with suppress(ValueError):
+            metadata["host"] = normalize_hostname(host)
+    filename = body.get("filename")
+    if isinstance(filename, str) and valid_proof_filename(filename):
+        metadata["filename"] = filename
+    return metadata
 
 
 def should_log_request(path: str, method: str) -> bool:
@@ -517,7 +540,12 @@ class AuditLogMiddleware:
                     content_type = headers.get("content-type", "")
                     if "application/json" in content_type:
                         body_data = json.loads(body)
-                        info["request_body"] = sanitize_body(body_data)
+                        if info["path"].rstrip("/") in _DOMAIN_PROOF_UPLOAD_PATHS:
+                            info["request_body"] = _domain_proof_audit_metadata(
+                                body_data
+                            )
+                        else:
+                            info["request_body"] = sanitize_body(body_data)
                     else:
                         # 非 JSON 请求体，仅记录大小 / Non-JSON body, record size only
                         info["request_body"] = {

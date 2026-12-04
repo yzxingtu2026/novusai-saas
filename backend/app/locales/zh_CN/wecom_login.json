@@ -10,6 +10,8 @@
     "password_invalid": "当前账号密码校验失败",
     "callback_invalid": "回调域名无效",
     "callback_untrusted": "回调域名未经验证或不可信",
+    "domain_proof_filename_invalid": "校验文件名必须符合企业微信提供的 WW_verify 文件格式",
+    "domain_proof_content_invalid": "校验文件内容无效或超过 512 字节",
     "not_configured": "尚未配置企业微信应用",
     "provider_unavailable": "暂时无法验证企业微信身份，请重试。",
     "provider_bad_code": "企业微信授权码已失效，请重新发起扫码。",

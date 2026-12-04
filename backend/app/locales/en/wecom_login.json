@@ -10,6 +10,8 @@
     "password_invalid": "The current account password is incorrect",
     "callback_invalid": "The callback domain is invalid",
     "callback_untrusted": "The callback domain is unverified or untrusted",
+    "domain_proof_filename_invalid": "The filename must match the WW_verify format provided by WeCom",
+    "domain_proof_content_invalid": "The verification file content is invalid or exceeds 512 bytes",
     "not_configured": "A WeCom application has not been configured",
     "provider_unavailable": "WeCom identity verification is temporarily unavailable. Try again.",
     "provider_bad_code": "The WeCom authorization code has expired. Start a new sign-in.",

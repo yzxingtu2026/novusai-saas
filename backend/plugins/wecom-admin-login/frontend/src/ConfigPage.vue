@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { DomainProof } from "./domain-proof";
+
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 
@@ -14,6 +16,10 @@ import {
   Switch,
 } from "ant-design-vue";
 
+import { configRequestOptions, connectionMessage, requestFailure } from "./config-request";
+import { readPublishedDomainProof } from "./domain-proof";
+import DomainProofUpload from "./DomainProofUpload.vue";
+
 interface StoredConfiguration {
   agent_id: string;
   callback_host: string;
@@ -26,6 +32,7 @@ interface ConfigurationInfo {
   callback_path: string;
   can_configure: boolean;
   config: null | StoredConfiguration;
+  domain_proofs?: DomainProof[];
   domains: string[];
 }
 
@@ -47,57 +54,16 @@ const endpoint = computed(() => {
 const base = computed(() =>
   endpoint.value ? `/${endpoint.value}/login-provider` : "",
 );
-const requestOptions = {
-  baseURL: window.location.origin,
-  showCodeMessage: false,
-  showErrorMessage: false,
-  skipAuthRecovery: true,
-};
+const requestOptions = configRequestOptions();
 const info = ref<ConfigurationInfo>();
 const loading = ref(true);
 const busy = ref<"save" | "test">();
+const proofUploading = ref(false);
+const requestBusy = computed(() => Boolean(busy.value) || proofUploading.value);
 const loadError = ref<string>();
 const feedback = ref<{ key: string; type: "error" | "success" }>();
 const form = ref(emptyForm());
 let active = true;
-
-function connectionMessage(reason: unknown, fallback: string) {
-  switch (reason) {
-    case "config_conflict":
-      return "configConflict";
-    case "invalid_application":
-      return "invalidApplication";
-    case "invalid_callback_domain":
-      return "invalidCallbackDomain";
-    case "invalid_credentials":
-      return "invalidCredentials";
-    case "secret_required":
-      return "secretForNewIdentity";
-    case "untrusted_ip":
-      return "untrustedIp";
-    default:
-      return fallback;
-  }
-}
-
-function requestFailure(cause: unknown, fallback: string) {
-  const response =
-    typeof cause === "object" && cause !== null && "response" in cause
-      ? (cause.response as
-          | { data?: { data?: { reason?: unknown } }; status?: number }
-          | undefined)
-      : undefined;
-  switch (response?.status) {
-    case 401:
-      return "signInRequired";
-    case 403:
-      return "permissionDenied";
-    case 429:
-      return "retryLater";
-    default:
-      return connectionMessage(response?.data?.data?.reason, fallback);
-  }
-}
 
 function hasConfigAccess(side: "admin" | "tenant") {
   const shared = (window as unknown as {
@@ -138,6 +104,14 @@ const hasReplacementSecret = computed(() => Boolean(form.value.secret.trim()));
 const domainSelected = computed(() =>
   domains.value.includes(form.value.callback_host),
 );
+const domainProof = computed(() => {
+  const proofs = info.value?.domain_proofs;
+  if (!domainSelected.value || !Array.isArray(proofs)) return undefined;
+  return readPublishedDomainProof(
+    proofs.find((proof) => proof?.host === form.value.callback_host),
+    form.value.callback_host,
+  );
+});
 const canSave = computed(
   () =>
     domainSelected.value &&
@@ -222,7 +196,7 @@ onBeforeUnmount(() => {
 });
 
 function retryLoad() {
-  if (!canView.value || loading.value) return;
+  if (!canView.value || loading.value || requestBusy.value) return;
   feedback.value = undefined;
   loading.value = true;
   void load(base.value);
@@ -230,7 +204,7 @@ function retryLoad() {
 
 async function save() {
   const path = base.value;
-  if (!path || !canConfigure.value || !canSave.value || busy.value) return;
+  if (!path || !canConfigure.value || !canSave.value || requestBusy.value) return;
   busy.value = "save";
   feedback.value = undefined;
   const { agent_id, callback_host, corp_id, enabled, secret } = form.value;
@@ -261,7 +235,7 @@ async function save() {
 
 async function testConnection() {
   const path = base.value;
-  if (!path || !canConfigure.value || dirty.value || busy.value) return;
+  if (!path || !canConfigure.value || dirty.value || requestBusy.value) return;
   busy.value = "test";
   feedback.value = undefined;
   try {
@@ -280,6 +254,16 @@ async function testConnection() {
   } finally {
     busy.value = undefined;
   }
+}
+
+function applyDomainProof(proof: DomainProof) {
+  const config = info.value;
+  if (!active || !config || form.value.callback_host !== proof.host) return;
+  const proofs = Array.isArray(config.domain_proofs) ? config.domain_proofs : [];
+  config.domain_proofs = [
+    ...proofs.filter((existing) => existing?.host !== proof.host),
+    proof,
+  ];
 }
 
 async function copyCallbackDomain() {
@@ -349,7 +333,7 @@ async function copyCallbackDomain() {
       </Alert>
       <Form
         v-else-if="canView"
-        :disabled="!canConfigure || Boolean(busy)"
+        :disabled="!canConfigure || requestBusy"
         :model="form"
         layout="vertical"
       >
@@ -391,7 +375,7 @@ async function copyCallbackDomain() {
         >
           <Select
             v-model:value="form.callback_host"
-            :disabled="domains.length === 0 || !canConfigure || Boolean(busy)"
+            :disabled="domains.length === 0 || !canConfigure || requestBusy"
             :options="
               domains.map((domain) => ({ label: domain, value: domain }))
             "
@@ -405,6 +389,17 @@ async function copyCallbackDomain() {
             </Button>
           </div>
         </Form.Item>
+        <DomainProofUpload
+          v-if="endpoint && domainSelected && (canConfigure || domainProof)"
+          :key="`${endpoint}:${form.callback_host}`"
+          :can-configure="canConfigure"
+          :disabled="Boolean(busy)"
+          :host="form.callback_host"
+          :proof="domainProof"
+          :side="endpoint"
+          @published="applyDomainProof"
+          @uploading="proofUploading = $event"
+        />
         <Form.Item :label="$t('plugin.wecom-admin-login.config.enabled')" name="enabled">
           <Switch v-model:checked="form.enabled" />
         </Form.Item>
