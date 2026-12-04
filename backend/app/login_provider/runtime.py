@@ -283,6 +283,49 @@ async def resolve_login_provider(
     locked: bool = False,
 ) -> LoginProviderBundle | None:
     tenant_id, host = request_login_scope(request, side)
+    return await _resolve_scoped_provider(db, side, tenant_id, host, locked=locked)
+
+
+async def resolve_domain_proof_provider(
+    db: AsyncSession, request: Request
+) -> LoginProviderBundle | None:
+    """Resolve the host for a public verification-file read over HTTP or HTTPS."""
+    if request.method not in {"GET", "HEAD"}:
+        return None
+    authority = parse_http_origin(
+        f"{request.url.scheme}://{request.headers.get('host', '')}"
+    )
+    if (
+        authority is None
+        or ":" in authority.host
+        or authority.port not in {None, 443 if authority.scheme == "https" else 80}
+    ):
+        return None
+    if is_platform_host(authority.host):
+        return await _resolve_scoped_provider(
+            db, "admin", None, authority.host, locked=False
+        )
+    tenant = get_tenant_context(request)
+    if not tenant or not tenant.is_resolved or tenant.tenant_id is None:
+        return None
+    return await _resolve_scoped_provider(
+        db, "tenant", tenant.tenant_id, authority.host, locked=False
+    )
+
+
+async def lock_wecom_config_domain(
+    db: AsyncSession, tenant_id: int | None, host: str
+) -> bool:
+    if tenant_id is None:
+        return is_platform_host(host)
+    if is_platform_host(host):
+        return False
+    return await _verified_tenant_domain(db, tenant_id, host, locked=True) is not None
+
+
+async def _resolve_scoped_provider(
+    db: AsyncSession, side: str, tenant_id: int | None, host: str, *, locked: bool
+) -> LoginProviderBundle | None:
     stamp = await _wecom_grant_stamp(db, tenant_id, locked=locked)
     if stamp is None:
         return None

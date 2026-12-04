@@ -6,7 +6,11 @@ import base64
 import binascii
 import re
 
-_FILENAME = re.compile(r"^WW_verify_[0-9A-Za-z]{8,64}\.txt$")
+MAX_PROOF_BYTES = 512
+MAX_PROOF_BASE64_LENGTH = ((MAX_PROOF_BYTES + 2) // 3) * 4
+MAX_PROOF_FILENAME_LENGTH = 78
+_FILENAME = re.compile(r"WW_verify_[0-9A-Za-z]{8,64}\.txt")
+_PROOF_TEXT = re.compile(rb"[0-9A-Za-z_-]+(?:\r?\n)?")
 
 
 class InvalidDomainProof(ValueError):
@@ -25,6 +29,6 @@ def validate_proof_file(filename: str, content_base64: str) -> bytes:
         content = base64.b64decode(content_base64, validate=True)
     except (binascii.Error, ValueError):
         raise InvalidDomainProof() from None
-    if not content or len(content) > 512:
+    if len(content) > MAX_PROOF_BYTES or not _PROOF_TEXT.fullmatch(content):
         raise InvalidDomainProof()
     return content

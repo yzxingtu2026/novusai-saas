@@ -8,7 +8,6 @@ from fastapi import APIRouter
 
 from app.api.public.attachments import router as attachments_router
 from app.api.public.captcha import router as captcha_router
-from app.api.public.domain_proof import router as domain_proof_router
 from app.api.public.health import router as health_router
 from app.api.public.login_provider import router as login_provider_router
 from app.api.public.platform import router as platform_router
@@ -24,7 +23,6 @@ public_router.include_router(tenant_router)
 public_router.include_router(captcha_router)
 public_router.include_router(platform_router)
 public_router.include_router(attachments_router)
-public_router.include_router(domain_proof_router)
 
 
 __all__ = ["public_router"]

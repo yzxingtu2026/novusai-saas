@@ -53,6 +53,8 @@ def test_wecom_proof_upload_preserves_original_bytes() -> None:
         ("bad.txt", b"value"),
         ("WW_verify_12345678.txt", b""),
         ("WW_verify_12345678.txt", b"x" * 513),
+        ("WW_verify_12345678.txt", b"<html>placeholder</html>"),
+        ("WW_verify_12345678.txt", b"\x00"),
     ],
 )
 def test_wecom_proof_upload_rejects_invalid_input(

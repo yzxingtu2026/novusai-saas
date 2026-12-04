@@ -207,16 +207,34 @@ async def test_audit_log_redacts_before_write_and_preserves_login_audit(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_body, expected",
+    [
+        (
+            b'{"host":"tenant.example.test","filename":"WW_verify_12345678.txt",'
+            b'"content_base64":"c2VjcmV0LXRva2Vu"}',
+            {"host": "tenant.example.test", "filename": "WW_verify_12345678.txt"},
+        ),
+        (
+            b'{"host":{"value":"nested private data"},'
+            b'"filename":["nested private data"],"content_base64":"c2VjcmV0LXRva2Vu"}',
+            {},
+        ),
+        (
+            b'{"host":"https://tenant.example.test/private-data",'
+            b'"filename":"private data.txt","content_base64":"c2VjcmV0LXRva2Vu"}',
+            {},
+        ),
+        (b'["nested private data"]', {}),
+    ],
+)
 async def test_domain_proof_audit_keeps_identity_and_discards_file_contents(
     monkeypatch: pytest.MonkeyPatch,
+    raw_body: bytes,
+    expected: dict[str, str],
 ) -> None:
     from app.services.system import operation_log_service
 
-    raw_body = (
-        b'{"host":"tenant.example.test",'
-        b'"filename":"WW_verify_12345678.txt",'
-        b'"content_base64":"c2VjcmV0LXRva2Vu"}'
-    )
     delivered_body = bytearray()
     create_log = Mock()
     monkeypatch.setattr(operation_log_service, "create_log_async", create_log)
@@ -228,7 +246,13 @@ async def test_domain_proof_audit_keeps_identity_and_discards_file_contents(
             delivered_body.extend(message.get("body", b""))
             if not message.get("more_body"):
                 break
-        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200 if expected else 422,
+                "headers": [],
+            }
+        )
         await send({"type": "http.response.body", "body": b"{}"})
 
     scope: Scope = {
@@ -250,9 +274,6 @@ async def test_domain_proof_audit_keeps_identity_and_discards_file_contents(
     await AuditLogMiddleware(fixture_app)(scope, receive, send)
 
     captured = create_log.call_args.kwargs
-    assert captured["request_body"] == {
-        "host": "tenant.example.test",
-        "filename": "WW_verify_12345678.txt",
-    }
+    assert captured["request_body"] == expected
     assert "content_base64" not in str(captured["request_body"])
     assert bytes(delivered_body) == raw_body

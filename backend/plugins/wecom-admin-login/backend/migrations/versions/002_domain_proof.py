@@ -13,14 +13,13 @@ branch_labels = None
 depends_on = None
 
 
-def upgrade():
+def upgrade() -> None:
     op.create_table(
         "px_wecom_admin_login_domain_proofs",
-        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("host", sa.String(253), primary_key=True),
         sa.Column("side", sa.String(16), nullable=False),
         sa.Column("tenant_id", sa.Integer(), nullable=True),
-        sa.Column("host", sa.String(253), nullable=False),
-        sa.Column("filename", sa.String(80), nullable=False),
+        sa.Column("filename", sa.String(78), nullable=False),
         sa.Column("content", sa.LargeBinary(), nullable=False),
         sa.Column(
             "updated_at",
@@ -30,29 +29,15 @@ def upgrade():
         ),
         sa.CheckConstraint(
             "(side = 'admin' AND tenant_id IS NULL) OR "
-            "(side = 'tenant' AND tenant_id IS NOT NULL)",
+            "(side = 'tenant' AND tenant_id IS NOT NULL AND tenant_id > 0)",
             name="ck_px_wecom_admin_login_domain_proof_side",
         ),
         sa.CheckConstraint(
-            "octet_length(content) <= 512",
+            "octet_length(content) BETWEEN 1 AND 512",
             name="ck_px_wecom_admin_login_domain_proof_size",
         ),
     )
-    op.create_index(
-        "uq_px_wecom_admin_login_domain_proof_admin_host",
-        "px_wecom_admin_login_domain_proofs",
-        ["host"],
-        unique=True,
-        postgresql_where=sa.text("side = 'admin'"),
-    )
-    op.create_index(
-        "uq_px_wecom_admin_login_domain_proof_tenant_host",
-        "px_wecom_admin_login_domain_proofs",
-        ["tenant_id", "host"],
-        unique=True,
-        postgresql_where=sa.text("side = 'tenant'"),
-    )
 
 
-def downgrade():
+def downgrade() -> None:
     op.drop_table("px_wecom_admin_login_domain_proofs")
