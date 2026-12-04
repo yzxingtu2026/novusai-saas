@@ -258,31 +258,31 @@ class PluginReadModelService:
         )
         from app.login_provider.runtime import (
             WECOM_PLUGIN_NAME,
-            _wecom_grant_stamp,
+            has_tenant_wecom_runtime_grant,
         )
 
+        tenant_id = tenant_admin.tenant_id
         visible_names = (
-            await self._get_plugin_service().get_tenant_visible_plugin_names(
-                tenant_admin.tenant_id
-            )
+            await self._get_plugin_service().get_tenant_visible_plugin_names(tenant_id)
         )
+        if (
+            WECOM_PLUGIN_NAME in visible_names
+            and not await has_tenant_wecom_runtime_grant(self._db, tenant_id)
+        ):
+            visible_names.discard(WECOM_PLUGIN_NAME)
         permission_codes = await PermissionService(
             self._db
         ).get_tenant_admin_permissions(tenant_admin)
 
         registry = ExtensionRegistry.get_instance()
         grouped = registry.get_frontend_slots_grouped(scope="tenant")
-        if await _wecom_grant_stamp(
-            self._db, tenant_admin.tenant_id, locked=False
-        ) is None:
-            grouped = {
-                slot_key: [
-                    slot
-                    for slot in slots
-                    if slot.get("plugin_name") != WECOM_PLUGIN_NAME
-                ]
-                for slot_key, slots in grouped.items()
-            }
+        # The static legacy redirect handles this page. The manifest still owns its permissions.
+        grouped["pages"] = [
+            slot
+            for slot in grouped["pages"]
+            if (slot.get("plugin_name"), slot.get("name"))
+            != (WECOM_PLUGIN_NAME, "wecom-login-tenant-config")
+        ]
         filtered = {
             slot_key: [
                 slot for slot in slots if slot.get("plugin_name") in visible_names

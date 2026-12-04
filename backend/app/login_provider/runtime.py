@@ -130,6 +130,11 @@ async def _wecom_grant_stamp(
     return stamp
 
 
+async def has_tenant_wecom_runtime_grant(db: AsyncSession, tenant_id: int) -> bool:
+    """Check whether the tenant may use the provider before rendering its settings."""
+    return await _wecom_grant_stamp(db, tenant_id, locked=False) is not None
+
+
 async def _tenant_plan_entitlement(
     db: AsyncSession, tenant_id: int, *, locked: bool
 ) -> tuple[object, ...] | None:

@@ -139,6 +139,12 @@ async def test_tenant_plugin_slots_hide_pages_without_current_permission(
             "path": "/tenant/plugins/beta-plugin",
             "access_codes": ["menu:tenant.plugin_beta_plugin_beta-home"],
         },
+        {
+            "plugin_name": "wecom-admin-login",
+            "name": "wecom-login-tenant-config",
+            "path": "/tenant/plugins/wecom-admin-login",
+            "access_codes": ["plugin.wecom-admin-login.wecom_login_config_tenant:view"],
+        },
     ]
     grouped["settings_tabs"] = [
         {
@@ -172,12 +178,13 @@ async def test_tenant_plugin_slots_hide_pages_without_current_permission(
         AsyncMock(
             return_value={
                 "menu:tenant.plugin_alpha_plugin_alpha-home",
+                "plugin.wecom-admin-login.wecom_login_config_tenant:view",
             }
         ),
     )
     monkeypatch.setattr(
-        "app.login_provider.runtime._wecom_grant_stamp",
-        AsyncMock(return_value=(1,)),
+        "app.login_provider.runtime.has_tenant_wecom_runtime_grant",
+        AsyncMock(return_value=True),
     )
 
     endpoint = _find_route_endpoint(tenant_router, "/plugins/slots")
@@ -223,9 +230,7 @@ async def test_tenant_plugin_slots_hide_wecom_without_runtime_grant(
         def __init__(self, _db) -> None:
             pass
 
-        async def get_tenant_visible_plugin_names(
-            self, _tenant_id: int
-        ) -> set[str]:
+        async def get_tenant_visible_plugin_names(self, _tenant_id: int) -> set[str]:
             return {"wecom-admin-login", "alpha-plugin"}
 
     monkeypatch.setattr(
@@ -240,8 +245,8 @@ async def test_tenant_plugin_slots_hide_wecom_without_runtime_grant(
         AsyncMock(return_value=set()),
     )
     monkeypatch.setattr(
-        "app.login_provider.runtime._wecom_grant_stamp",
-        AsyncMock(return_value=None),
+        "app.login_provider.runtime.has_tenant_wecom_runtime_grant",
+        AsyncMock(return_value=False),
     )
 
     endpoint = _find_route_endpoint(tenant_router, "/plugins/slots")

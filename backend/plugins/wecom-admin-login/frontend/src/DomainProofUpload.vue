@@ -45,6 +45,11 @@ onBeforeUnmount(() => {
   if (pending.value) setPending(false);
 });
 
+function openFilePicker() {
+  if (!active || !props.canConfigure || blocked.value) return;
+  fileInput.value?.click();
+}
+
 function chooseFile(event: Event) {
   const input = event.currentTarget;
   if (!(input instanceof HTMLInputElement)) return;
@@ -55,10 +60,12 @@ function chooseFile(event: Event) {
 }
 
 function restoreButtonFocus() {
+  if (!active || !props.canConfigure || blocked.value) return;
   const button = uploadButton.value;
   const element = button instanceof HTMLElement ? button : button?.$el;
   if (
     element instanceof HTMLElement &&
+    element.isConnected &&
     (document.activeElement === document.body ||
       document.activeElement === fileInput.value)
   ) {
@@ -158,9 +165,10 @@ async function upload(file: File) {
           ref="uploadButton"
           html-type="button"
           :aria-describedby="guideId"
-          :disabled="blocked"
+          :aria-disabled="blocked || undefined"
+          :disabled="disabled"
           :loading="pending"
-          @click="fileInput?.click()"
+          @click="openFilePicker"
         >
           <template v-if="!pending" #icon>
             <IconifyIcon aria-hidden="true" icon="lucide:upload" />
