@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from fastapi import File, UploadFile
+from fastapi import File, Request, UploadFile
 
 from app.api.admin import plugin_install_preview as _install_preview_helpers
 from app.api.admin.plugin_admin_contracts import (
@@ -110,6 +110,7 @@ class AdminPluginController(GlobalController):
         @action_update("action.plugin.enable")
         async def enable_plugin(
             plugin_id: int,
+            request: Request,
             db: DbSession,
             admin: ActiveAdmin,
             body: PluginEnableBody | None = None,
@@ -125,6 +126,7 @@ class AdminPluginController(GlobalController):
         @action_update("action.plugin.disable")
         async def disable_plugin(
             plugin_id: int,
+            request: Request,
             db: DbSession,
             admin: ActiveAdmin,
             force: bool = False,
@@ -234,6 +236,7 @@ class AdminPluginController(GlobalController):
         async def update_capabilities(
             plugin_id: int,
             body: PluginCapabilitiesBody,
+            request: Request,
             db: DbSession = None,
             admin: ActiveAdmin = None,
         ):
@@ -290,6 +293,7 @@ class AdminPluginController(GlobalController):
         async def assign_tenants(
             plugin_id: int,
             body: PluginAssignTenantsBody,
+            request: Request,
             db: DbSession = None,
             admin: ActiveAdmin = None,
         ):
@@ -303,6 +307,7 @@ class AdminPluginController(GlobalController):
         async def unassign_tenant(
             plugin_id: int,
             tenant_id: int,
+            request: Request,
             db: DbSession = None,
             admin: ActiveAdmin = None,
         ):
