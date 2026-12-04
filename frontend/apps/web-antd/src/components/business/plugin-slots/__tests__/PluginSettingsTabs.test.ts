@@ -94,6 +94,51 @@ describe('pluginSettingsTabs', () => {
     );
   });
 
+  it('waits for the selected tab to be accepted before removing the WeCom form', async () => {
+    const wecomKey = 'wecom-admin-login-settings';
+    const generalKey = 'demo-plugin-general';
+    const wrapper = mount(PluginSettingsTabs, {
+      props: {
+        preferredTab: wecomKey,
+        tabs: [
+          {
+            component: markRaw(SecurityTab),
+            name: 'settings',
+            pluginName: 'wecom-admin-login',
+          },
+          {
+            component: markRaw(GeneralTab),
+            name: 'general',
+            pluginName: 'demo-plugin',
+          },
+        ],
+      },
+      global: {
+        stubs: { 'a-tab-pane': TabPaneStub, 'a-tabs': TabsStub },
+      },
+    });
+
+    wrapper.getComponent(TabsStub).vm.$emit('update:activeKey', generalKey);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('select')).toEqual([[generalKey]]);
+    expect(wrapper.get('.tabs-stub').attributes('data-active-key')).toBe(
+      wecomKey,
+    );
+    expect(wrapper.find('[data-testid="security-tab"]').exists()).toBe(true);
+
+    await wrapper.setProps({ preferredTab: generalKey });
+    expect(wrapper.get('.tabs-stub').attributes('data-active-key')).toBe(
+      generalKey,
+    );
+    expect(wrapper.find('[data-testid="security-tab"]').exists()).toBe(false);
+
+    await wrapper.setProps({ preferredTab: undefined });
+    expect(wrapper.get('.tabs-stub').attributes('data-active-key')).toBe(
+      wecomKey,
+    );
+    expect(wrapper.find('[data-testid="security-tab"]').exists()).toBe(true);
+  });
+
   it('renders nothing when no plugin settings tabs are registered', () => {
     const wrapper = mount(PluginSettingsTabs, {
       props: { tabs: [] },

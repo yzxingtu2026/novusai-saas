@@ -3,9 +3,11 @@ import type { Ref } from 'vue';
 import type { WecomLoginSettingsSide } from '#/features/wecom-admin-login/settings-navigation';
 
 import { computed } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import {
   PLUGIN_SETTINGS_GROUP,
+  PLUGIN_SETTINGS_TAB_QUERY_KEY,
   WECOM_ADMIN_LOGIN_PLUGIN,
   WECOM_LOGIN_SETTINGS,
 } from '#/features/wecom-admin-login/settings-navigation';
@@ -18,6 +20,8 @@ export function useConfigPluginSettings(
   activeGroup: Ref<string>,
 ) {
   const settings = WECOM_LOGIN_SETTINGS[side];
+  const route = useRoute();
+  const router = useRouter();
   const slots = usePluginSlotsStore();
   const { hasAccessByCodes } = useAccess();
   const canReadConfigGroups = computed(() =>
@@ -49,11 +53,20 @@ export function useConfigPluginSettings(
     displayName: t('shared.config.page.plugin_settings'),
     icon: 'lucide:puzzle',
   }));
+  function selectPluginSettingsTab(key: string) {
+    return router.replace({
+      hash: route.hash,
+      path: route.path,
+      query: { ...route.query, [PLUGIN_SETTINGS_TAB_QUERY_KEY]: key },
+    });
+  }
+
   return {
     canReadConfigGroups,
     hasPluginSettings,
     isPluginSettingsGroup,
     pluginSettingsNavItem,
     pluginSettingsTabs,
+    selectPluginSettingsTab,
   };
 }
