@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest';
 
 import {
+  consumeWeComLoginTarget,
   readLoginProviderReturn,
   resolveWeComAuthorization,
+  saveWeComLoginTarget,
 } from '#/utils/login-provider-navigation';
 
 it('recognizes only scoped root returns and removes their three markers', () => {
@@ -21,6 +23,31 @@ it('cleans malformed or ambiguous returns without authorizing exchange', () => {
       'https://fixture.example/?wecom_scope=admin&wecom_scope=tenant&wecom_flow=login&wecom_result=ok',
     ),
   ).toEqual({ cleanUrl: 'https://fixture.example/', returned: null });
+});
+
+it('stores a same-side redirect for one short-lived callback consumption', () => {
+  sessionStorage.clear();
+  saveWeComLoginTarget('tenant', '/tenant/projects?view=mine#recent', 1000);
+  expect(consumeWeComLoginTarget('tenant', 2000)).toBe(
+    '/tenant/projects?view=mine#recent',
+  );
+  expect(consumeWeComLoginTarget('tenant', 2001)).toBeUndefined();
+});
+
+it.each([
+  '//outside.example/path',
+  'https://outside.example/path',
+  '/admin/system/configs',
+])('does not retain an unsafe login target: %s', (target) => {
+  sessionStorage.clear();
+  saveWeComLoginTarget('tenant', target, 1000);
+  expect(consumeWeComLoginTarget('tenant', 2000)).toBeUndefined();
+});
+
+it('drops an expired login target', () => {
+  sessionStorage.clear();
+  saveWeComLoginTarget('admin', '/admin/system/configs?tab=security', 1000);
+  expect(consumeWeComLoginTarget('admin', 301_001)).toBeUndefined();
 });
 
 it('recognizes the configured failure state without a login credential', () => {

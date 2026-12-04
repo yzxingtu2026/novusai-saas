@@ -256,6 +256,10 @@ class PluginReadModelService:
         from app.api.shared._plugin_slot_filter import (
             filter_grouped_plugin_slots_by_permission_codes,
         )
+        from app.login_provider.runtime import (
+            WECOM_PLUGIN_NAME,
+            _wecom_grant_stamp,
+        )
 
         visible_names = (
             await self._get_plugin_service().get_tenant_visible_plugin_names(
@@ -268,6 +272,17 @@ class PluginReadModelService:
 
         registry = ExtensionRegistry.get_instance()
         grouped = registry.get_frontend_slots_grouped(scope="tenant")
+        if await _wecom_grant_stamp(
+            self._db, tenant_admin.tenant_id, locked=False
+        ) is None:
+            grouped = {
+                slot_key: [
+                    slot
+                    for slot in slots
+                    if slot.get("plugin_name") != WECOM_PLUGIN_NAME
+                ]
+                for slot_key, slots in grouped.items()
+            }
         filtered = {
             slot_key: [
                 slot for slot in slots if slot.get("plugin_name") in visible_names

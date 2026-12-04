@@ -140,6 +140,13 @@ async def test_tenant_plugin_slots_hide_pages_without_current_permission(
             "access_codes": ["menu:tenant.plugin_beta_plugin_beta-home"],
         },
     ]
+    grouped["settings_tabs"] = [
+        {
+            "plugin_name": "wecom-admin-login",
+            "name": "wecom-login-tenant-config",
+        },
+        {"plugin_name": "alpha-plugin", "name": "alpha-settings"},
+    ]
 
     class _PluginService:
         def __init__(self, _db) -> None:
@@ -150,7 +157,7 @@ async def test_tenant_plugin_slots_hide_pages_without_current_permission(
             tenant_id: int,
         ) -> set[str]:
             assert tenant_id == 42
-            return {"alpha-plugin", "beta-plugin"}
+            return {"alpha-plugin", "beta-plugin", "wecom-admin-login"}
 
     monkeypatch.setattr(
         "app.services.system.plugin_service.PluginService",
@@ -168,6 +175,10 @@ async def test_tenant_plugin_slots_hide_pages_without_current_permission(
             }
         ),
     )
+    monkeypatch.setattr(
+        "app.login_provider.runtime._wecom_grant_stamp",
+        AsyncMock(return_value=(1,)),
+    )
 
     endpoint = _find_route_endpoint(tenant_router, "/plugins/slots")
     result = await endpoint(
@@ -183,6 +194,64 @@ async def test_tenant_plugin_slots_hide_pages_without_current_permission(
             "path": "/tenant/plugins/alpha-plugin",
             "access_codes": ["menu:tenant.plugin_alpha_plugin_alpha-home"],
         }
+    ]
+    assert result["data"]["settings_tabs"] == [
+        {
+            "plugin_name": "wecom-admin-login",
+            "name": "wecom-login-tenant-config",
+        },
+        {"plugin_name": "alpha-plugin", "name": "alpha-settings"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_tenant_plugin_slots_hide_wecom_without_runtime_grant(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.api.tenant.plugins import router as tenant_router
+
+    grouped = _empty_slot_groups()
+    grouped["settings_tabs"] = [
+        {
+            "plugin_name": "wecom-admin-login",
+            "name": "wecom-login-tenant-config",
+        },
+        {"plugin_name": "alpha-plugin", "name": "alpha-settings"},
+    ]
+
+    class _PluginService:
+        def __init__(self, _db) -> None:
+            pass
+
+        async def get_tenant_visible_plugin_names(
+            self, _tenant_id: int
+        ) -> set[str]:
+            return {"wecom-admin-login", "alpha-plugin"}
+
+    monkeypatch.setattr(
+        "app.services.system.plugin_service.PluginService", _PluginService
+    )
+    monkeypatch.setattr(
+        "app.plugins.registry.ExtensionRegistry.get_instance",
+        lambda: _Registry(grouped),
+    )
+    monkeypatch.setattr(
+        "app.rbac.services.permission_service.PermissionService.get_tenant_admin_permissions",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        "app.login_provider.runtime._wecom_grant_stamp",
+        AsyncMock(return_value=None),
+    )
+
+    endpoint = _find_route_endpoint(tenant_router, "/plugins/slots")
+    result = await endpoint(
+        db=AsyncMock(),
+        tenant_admin=SimpleNamespace(tenant_id=42, role_id=7, is_owner=False),
+    )
+
+    assert result["data"]["settings_tabs"] == [
+        {"plugin_name": "alpha-plugin", "name": "alpha-settings"}
     ]
 
 

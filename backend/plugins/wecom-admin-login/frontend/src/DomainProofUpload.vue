@@ -25,6 +25,7 @@ const emit = defineEmits<{
 const requestOptions = configRequestOptions();
 const guideId = useId();
 const fileInput = ref<HTMLInputElement>();
+const uploadButton = ref<{ $el?: HTMLElement } | HTMLElement>();
 const pending = ref(false);
 const errorKey = ref<string>();
 const blocked = computed(() => props.disabled || pending.value);
@@ -49,7 +50,20 @@ function chooseFile(event: Event) {
   if (!(input instanceof HTMLInputElement)) return;
   const file = input.files?.item(0);
   input.value = "";
+  restoreButtonFocus();
   if (file) void upload(file);
+}
+
+function restoreButtonFocus() {
+  const button = uploadButton.value;
+  const element = button instanceof HTMLElement ? button : button?.$el;
+  if (
+    element instanceof HTMLElement &&
+    (document.activeElement === document.body ||
+      document.activeElement === fileInput.value)
+  ) {
+    element.focus();
+  }
 }
 
 async function upload(file: File) {
@@ -138,8 +152,10 @@ async function upload(file: File) {
           accept=".txt,text/plain"
           :disabled="blocked"
           @change="chooseFile"
+          @cancel="restoreButtonFocus"
         />
         <Button
+          ref="uploadButton"
           html-type="button"
           :aria-describedby="guideId"
           :disabled="blocked"
