@@ -2,16 +2,21 @@
 import type { LoginSide } from '#/api/shared/login-provider';
 
 import { onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { Button, message } from 'ant-design-vue';
 
 import { loginProviderApi } from '#/api/shared/login-provider';
 import { $t } from '#/locales';
-import { resolveWeComAuthorization } from '#/utils/login-provider-navigation';
+import {
+  resolveWeComAuthorization,
+  saveWeComLoginTarget,
+} from '#/utils/login-provider-navigation';
 
 const props = defineProps<{ disabled?: boolean; side: LoginSide }>();
 const available = ref(false);
 const busy = ref(false);
+const route = useRoute();
 
 onMounted(async () => {
   try {
@@ -25,6 +30,7 @@ onMounted(async () => {
 async function start() {
   if (!available.value || busy.value || props.disabled) return;
   busy.value = true;
+  saveWeComLoginTarget(props.side, route.query.redirect);
   try {
     const result = await loginProviderApi.startLogin(props.side);
     const target = resolveWeComAuthorization(result.authorize_url);

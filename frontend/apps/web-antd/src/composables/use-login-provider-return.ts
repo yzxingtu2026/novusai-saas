@@ -8,6 +8,7 @@ import { loginProviderApi } from '#/api/shared/login-provider';
 import { LOGIN_PATHS } from '#/constants/endpoints';
 import { $t } from '#/locales';
 import { useMultiAuthStore, usePublicConfigStore } from '#/store';
+import { consumeWeComLoginTarget } from '#/utils/login-provider-navigation';
 
 export async function finishLoginProviderReturn(
   router: Router,
@@ -37,7 +38,11 @@ export async function finishLoginProviderReturn(
     }
 
     if (auth.isAuthenticated(side)) return;
-    await router.replace(LOGIN_PATHS[side]);
+    const target = consumeWeComLoginTarget(side);
+    await router.replace({
+      path: LOGIN_PATHS[side],
+      query: target ? { redirect: target } : undefined,
+    });
     if (result === 'error') {
       message.error($t('shared.wecomLogin.authorizationIncomplete'));
       return;
