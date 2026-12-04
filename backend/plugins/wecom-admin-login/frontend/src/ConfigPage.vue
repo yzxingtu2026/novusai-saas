@@ -2,7 +2,12 @@
 import type { DomainProof } from "./domain-proof";
 
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { RouterLink, useRoute } from "vue-router";
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  RouterLink,
+  useRoute,
+} from "vue-router";
 
 import { $t, getPluginHostEndpoint, requestClient } from "@novus/plugin-shared";
 import {
@@ -12,6 +17,7 @@ import {
   Form,
   Input,
   message,
+  Modal,
   Select,
   Switch,
 } from "ant-design-vue";
@@ -132,11 +138,11 @@ const dirty = computed(() => {
   const saved = info.value?.config;
   const draft = form.value;
   return (
-    !saved ||
-    draft.corp_id.trim() !== saved.corp_id ||
-    draft.agent_id.trim() !== saved.agent_id ||
-    draft.callback_host !== saved.callback_host ||
-    draft.enabled !== saved.enabled ||
+    draft.corp_id.trim() !== (saved?.corp_id ?? "") ||
+    draft.agent_id.trim() !== (saved?.agent_id ?? "") ||
+    draft.callback_host !==
+      (saved?.callback_host ?? info.value?.domains[0] ?? "") ||
+    draft.enabled !== (saved?.enabled ?? false) ||
     hasReplacementSecret.value
   );
 });
@@ -285,6 +291,35 @@ function applyDomainProof(proof: DomainProof) {
     proof,
   ];
 }
+
+function confirmDiscardDraft() {
+  if (!canConfigure.value || !dirty.value) return true;
+  return new Promise<boolean>((resolve) => {
+    Modal.confirm({
+      title: $t("shared.config.page.unsaved_title"),
+      content: $t("shared.config.page.unsaved_content"),
+      onCancel: () => resolve(false),
+      onOk: () => resolve(true),
+    });
+  });
+}
+
+onBeforeRouteLeave(() => confirmDiscardDraft());
+onBeforeRouteUpdate(() => confirmDiscardDraft());
+
+function beforeUnloadHandler(event: BeforeUnloadEvent) {
+  if (!canConfigure.value || !dirty.value) return;
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+onMounted(() => {
+  window.addEventListener("beforeunload", beforeUnloadHandler);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", beforeUnloadHandler);
+});
 
 async function copyCallbackDomain() {
   if (!domainSelected.value) return;
