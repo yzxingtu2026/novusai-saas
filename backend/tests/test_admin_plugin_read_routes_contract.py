@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from app.api.admin.plugins import AdminPluginController
@@ -46,7 +46,8 @@ def _build_test_app(mock_db) -> FastAPI:
     async def override_db():
         yield mock_db
 
-    async def override_admin():
+    async def override_admin(request: Request):
+        request.state.user_permissions = {"plugin:list", "plugin:detail"}
         return SimpleNamespace(id=1, is_active=True)
 
     app.dependency_overrides[get_db] = override_db

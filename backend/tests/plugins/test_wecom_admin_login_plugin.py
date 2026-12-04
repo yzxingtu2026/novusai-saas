@@ -12,6 +12,7 @@ from app.plugins.lifecycle import PluginLifecycle
 from app.plugins.loader import PluginLoader
 from app.plugins.manifest import SettingsTabSchema
 from app.plugins.registry import ExtensionRegistry
+from app.rbac.registry import permission_registry
 
 
 @pytest.fixture
@@ -36,23 +37,37 @@ def test_manifest_uses_manual_tenant_entitlement(extension_registry) -> None:
     )
 
 
-def test_settings_tabs_and_legacy_routes_share_wecom_actions(
+def test_settings_tabs_and_hidden_legacy_routes_share_wecom_actions(
     extension_registry,
 ) -> None:
     """Behavioral: register actual manifest, then project settings by access code."""
     manifest = PluginLoader().load_manifest("wecom-admin-login")
-    register_all_extensions(extension_registry, manifest, manifest.name)
+    register_all_extensions(
+        extension_registry,
+        manifest,
+        manifest.name,
+        menu_overrides={
+            "wecom-login-admin-config": {"parent": "system_mgmt"},
+            "wecom-login-tenant-config": {"parent": "system_mgmt"},
+        },
+    )
     grouped = extension_registry.get_frontend_slots_grouped(scope="tenant")
     admin = extension_registry.get_frontend_slots_grouped(scope="admin")
     assert [tab["component"] for tab in admin["settings_tabs"]] == [
         "WeComAdminConfigPage"
     ]
-    assert admin["pages"][0]["component"] == "WeComLegacyConfigRedirect"
-    assert admin["pages"][0]["path"] == "/admin/plugins/wecom-admin-login"
-    assert grouped["pages"][0]["component"] == "WeComLegacyConfigRedirect"
-    assert grouped["pages"][0]["path"] == "/tenant/plugins/wecom-admin-login"
-    assert all(page.menu is None for page in manifest.extensions.frontend.pages)
-    assert extension_registry.get_plugin_menus(manifest.name) == []
+    for side, menus, resource, component in (
+        ("admin", admin, "platform_config", "WeComAdminConfigPage"),
+        ("tenant", grouped, "tenant_config", "WeComTenantConfigPage"),
+    ):
+        menu_code = f"menu:{side}.plugin_wecom_admin_login_wecom-login-{side}-config"
+        permission = permission_registry.get(menu_code)
+        assert permission.parent_code == f"menu:{side}.{resource}"
+        assert permission.hidden is True
+        assert permission.path == f"/{side}/plugins/wecom-admin-login"
+        assert menus["pages"][0]["component"] == component
+        assert menus["pages"][0]["path"] == permission.path
+        assert menu_code in menus["pages"][0]["access_codes"]
 
     config = "plugin.wecom-admin-login.wecom_login_config_tenant"
     for action in ("view", "configure"):
@@ -66,7 +81,7 @@ def test_settings_tabs_and_legacy_routes_share_wecom_actions(
             "/tenant/plugins/wecom-admin-login"
         ]
         assert [page["component"] for page in visible["pages"]] == [
-            "WeComLegacyConfigRedirect"
+            "WeComTenantConfigPage"
         ]
 
     visible = filter_grouped_plugin_slots_by_permission_codes(
@@ -79,7 +94,9 @@ def test_settings_tabs_and_legacy_routes_share_wecom_actions(
         {"menu:tenant.plugin_wecom_admin_login_wecom-login-tenant-config"},
     )
     assert visible["settings_tabs"] == []
-    assert visible["pages"] == []
+    assert [page["path"] for page in visible["pages"]] == [
+        "/tenant/plugins/wecom-admin-login"
+    ]
 
     for action in ("view", "configure"):
         visible = filter_grouped_plugin_slots_by_permission_codes(
@@ -89,14 +106,16 @@ def test_settings_tabs_and_legacy_routes_share_wecom_actions(
             "WeComAdminConfigPage"
         ]
         assert [page["component"] for page in visible["pages"]] == [
-            "WeComLegacyConfigRedirect"
+            "WeComAdminConfigPage"
         ]
     visible = filter_grouped_plugin_slots_by_permission_codes(
         admin,
         {"menu:admin.plugin_wecom_admin_login_wecom-login-admin-config"},
     )
     assert visible["settings_tabs"] == []
-    assert visible["pages"] == []
+    assert [page["path"] for page in visible["pages"]] == [
+        "/admin/plugins/wecom-admin-login"
+    ]
 
 
 def test_existing_settings_tab_snapshot_keeps_its_serialized_shape() -> None:

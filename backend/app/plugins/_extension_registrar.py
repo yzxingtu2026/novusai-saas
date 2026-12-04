@@ -435,6 +435,9 @@ def register_navigation_extensions(
         if page.menu is None:
             continue
         override = overrides.get(page.name, {})
+        # The hidden WeCom entries retain permission IDs under the config menu.
+        if plugin_name == "wecom-admin-login" and page.menu.hidden:
+            override = {}
         effective_parent = override.get("parent", page.menu.parent)
         if effective_parent in plugin_menu_parent_aliases:
             effective_parent = plugin_menu_parent_aliases[effective_parent]

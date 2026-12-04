@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from app.core.i18n import _
+from app.core.scope import ScopeChecker
 from app.enums.plugin import PluginStatusEnum
 from app.enums.rbac import PermissionScope
 from app.exceptions import BusinessException, NotFoundException
@@ -193,10 +194,21 @@ class PluginReadModelService:
         from app.api.shared._plugin_slot_filter import (
             filter_grouped_plugin_slots_by_permission_codes,
         )
+        from app.login_provider.runtime import (
+            WECOM_PLUGIN_NAME,
+            WECOM_PROVIDER_CAPABILITIES,
+        )
         from app.plugins.runtime_gate import evaluate_plugin_runtime_gate
 
         registry = ExtensionRegistry.get_instance()
         grouped = registry.get_frontend_slots_grouped(scope="admin")
+        # The static legacy redirect handles this page. The manifest still owns its permissions.
+        grouped["pages"] = [
+            slot
+            for slot in grouped["pages"]
+            if (slot.get("plugin_name"), slot.get("name"))
+            != (WECOM_PLUGIN_NAME, "wecom-login-admin-config")
+        ]
         permission_codes = await PermissionService(self._db).get_admin_permissions(
             admin
         )
@@ -216,8 +228,14 @@ class PluginReadModelService:
                 require_enabled=True,
                 enforce_scope=False,
             )
-            if gate.allowed:
-                allowed_names.add(plugin_name)
+            if not gate.allowed:
+                continue
+            if plugin_name == WECOM_PLUGIN_NAME and (
+                not ScopeChecker.is_visible_to_admin(gate.plugin_scope or "")
+                or not WECOM_PROVIDER_CAPABILITIES.issubset(gate.granted_capabilities)
+            ):
+                continue
+            allowed_names.add(plugin_name)
 
         filtered = {
             slot_key: [

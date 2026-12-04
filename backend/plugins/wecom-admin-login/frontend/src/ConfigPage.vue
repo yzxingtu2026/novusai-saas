@@ -49,7 +49,9 @@ const route = useRoute();
 const endpoint = computed(() => {
   const side = getPluginHostEndpoint(route.path);
   const path = route.path.replace(/\/+$/u, "");
-  if (side && path === `/${side}/system-mgmt/configs`) return side;
+  if (side === "admin" && path === "/admin/system/configs") return side;
+  if (side === "tenant" && path === "/tenant/system-mgmt/configs") return side;
+  // Preserve the slot used by an older host during a rolling release.
   return (side === "admin" || side === "tenant") &&
     path === `/${side}/plugins/wecom-admin-login`
     ? side

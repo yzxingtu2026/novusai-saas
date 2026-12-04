@@ -4,8 +4,14 @@
  */
 import type { RouteRecordRaw } from 'vue-router';
 
+import {
+  WECOM_LOGIN_SETTINGS,
+  wecomLoginSettingsLocation,
+} from '#/features/wecom-admin-login/settings-navigation';
+
 const AuthPageLayout = () => import('#/layouts/tenant-auth.vue');
 const BasicLayout = () => import('#/layouts/basic.vue');
+const settings = WECOM_LOGIN_SETTINGS.tenant;
 
 /** Tenant authentication routes / 企业管理端认证路由 */
 const authRoutes: RouteRecordRaw = {
@@ -90,6 +96,31 @@ const mainRoutes: RouteRecordRaw = {
       meta: {
         hideInMenu: true,
         title: 'page.auth.profile',
+      },
+    },
+    {
+      name: 'TenantSystemConfigList',
+      path: settings.path,
+      component: () => import('#/views/tenant/system/configs/list.vue'),
+      meta: {
+        accessCodes: [
+          settings.menuAccessCode,
+          settings.configAccessCode,
+          ...settings.accessCodes,
+        ],
+        fullPathKey: false,
+        icon: 'lucide:sliders-horizontal',
+        title: 'shared.config.page.title',
+      },
+    },
+    {
+      name: 'TenantWecomLoginSettingsLegacy',
+      path: settings.legacyPath,
+      redirect: () => wecomLoginSettingsLocation('tenant'),
+      meta: {
+        hideInMenu: true,
+        hideInTab: true,
+        title: 'shared.config.page.plugin_settings',
       },
     },
     // 全局偏好设置由后端动态菜单注册，无需静态路由

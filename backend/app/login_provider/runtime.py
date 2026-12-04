@@ -23,8 +23,8 @@ from app.models.tenant.tenant_plan import TenantPlan, tenant_plan_permissions
 from app.plugins.runtime_gate import evaluate_plugin_runtime_gate
 from app.rbac.services.permission_service import PermissionService
 
-_WECOM_PLUGIN = "wecom-admin-login"
-_PROVIDER_CAPABILITIES = {"db:own_tables", "http:outbound"}
+WECOM_PLUGIN_NAME = "wecom-admin-login"
+WECOM_PROVIDER_CAPABILITIES = frozenset({"db:own_tables", "http:outbound"})
 _TENANT_CONFIG_CODES = {
     "plugin.wecom-admin-login.wecom_login_config_tenant:view",
     "plugin.wecom-admin-login.wecom_login_config_tenant:configure",
@@ -80,7 +80,7 @@ async def _wecom_grant_stamp(
     db: AsyncSession, tenant_id: int | None, *, locked: bool
 ) -> tuple[object, ...] | None:
     plugin_query = select(Plugin.id, Plugin.updated_at, Plugin.enabled_at).where(
-        Plugin.name == _WECOM_PLUGIN, Plugin.is_deleted.is_(False)
+        Plugin.name == WECOM_PLUGIN_NAME, Plugin.is_deleted.is_(False)
     )
     if locked:
         plugin_query = plugin_query.with_for_update(of=Plugin, read=True)
@@ -88,11 +88,13 @@ async def _wecom_grant_stamp(
     if plugin is None:
         return None
 
-    gate = await evaluate_plugin_runtime_gate(db, _WECOM_PLUGIN, tenant_id=tenant_id)
+    gate = await evaluate_plugin_runtime_gate(
+        db, WECOM_PLUGIN_NAME, tenant_id=tenant_id
+    )
     if (
         not gate.allowed
         or gate.plugin_id != plugin.id
-        or not _PROVIDER_CAPABILITIES.issubset(gate.granted_capabilities)
+        or not WECOM_PROVIDER_CAPABILITIES.issubset(gate.granted_capabilities)
     ):
         return None
     if tenant_id is None and not ScopeChecker.is_visible_to_admin(
@@ -266,7 +268,7 @@ def _wecom_bundle(
     # 中文: 认证提供方在宿主中静态注册，插件清单不能指定可签发管理员会话的代码。
     # EN: Only the host registers this provider; a plugin manifest cannot select code for session issuance.
     return LoginProviderBundle(
-        _WECOM_PLUGIN,
+        WECOM_PLUGIN_NAME,
         WeComLoginProvider(),
         side,
         tenant_id,

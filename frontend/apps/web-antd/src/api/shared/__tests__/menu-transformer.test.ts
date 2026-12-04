@@ -139,27 +139,56 @@ describe('menu-transformer', () => {
     ]);
   });
 
-  it('gives tenant System Configuration a stable tab key across group selections', () => {
-    setExistingComponents({
-      '../views/tenant/system/configs/list.vue': {},
-    });
-
-    const [menu] = transformMenuData(
-      [
-        {
-          code: 'menu:tenant.tenant_config',
-          component: 'system/configs/List',
-          id: 1,
-          name: 'System Configs',
-          path: '/system-mgmt/configs',
-        },
-      ],
+  it.each([
+    ['admin', 'platform_config', '/system/configs', 'wecom_login_config'],
+    [
       'tenant',
-    );
+      'tenant_config',
+      '/system-mgmt/configs',
+      'wecom_login_config_tenant',
+    ],
+  ] as const)(
+    'routes %s configuration and hides the old WeCom sidebar entry',
+    (side, config, path, action) => {
+      setExistingComponents({
+        [`../views/${side}/system/configs/list.vue`]: {},
+      });
 
-    expect(menu).toMatchObject({
-      meta: { fullPathKey: false },
-      path: '/tenant/system-mgmt/configs',
-    });
-  });
+      const [menu, legacyMenu] = transformMenuData(
+        [
+          {
+            code: `menu:${side}.${config}`,
+            component: 'system/configs/List',
+            id: 1,
+            name: 'System Configs',
+            path,
+          },
+          {
+            code: `menu:${side}.plugin_wecom_admin_login_wecom-login-${side}-config`,
+            id: 2,
+            name: 'Legacy WeCom',
+            path: `/${side}/plugins/wecom-admin-login`,
+          },
+        ],
+        side,
+      );
+
+      expect(menu).toMatchObject({
+        meta: {
+          accessCodes: [
+            `${config}:groups`,
+            `menu:${side}.${config}`,
+            `plugin.wecom-admin-login.${action}:view`,
+            `plugin.wecom-admin-login.${action}:configure`,
+          ],
+          fullPathKey: false,
+        },
+        path: `/${side}${path}`,
+      });
+      expect(legacyMenu).toMatchObject({
+        meta: { hideInMenu: true },
+        path: `/${side}/plugins/wecom-admin-login`,
+      });
+    },
+  );
 });

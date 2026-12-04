@@ -7,6 +7,11 @@ import type { RouteRecordStringComponent } from '@vben/types';
 
 import type { ApiEndpoint } from './types';
 
+import {
+  isLegacyWecomLoginSettingsPath,
+  WECOM_LOGIN_SETTINGS,
+} from '#/features/wecom-admin-login/settings-navigation';
+
 /**
  * Current backend MenuResponse contract / 当前后端 MenuResponse 契约
  */
@@ -204,8 +209,20 @@ function transformMenuItem(
 
   // Transform route path (add endpoint prefix) / 转换路由路径
   const routePath = transformRoutePath(item.path, endpoint);
-  // Config groups change the query within the same tenant page.
-  if (routePath === '/tenant/system-mgmt/configs') meta.fullPathKey = false;
+  if (isLegacyWecomLoginSettingsPath(routePath)) meta.hideInMenu = true;
+  if (endpoint === 'admin' || endpoint === 'tenant') {
+    const settings = WECOM_LOGIN_SETTINGS[endpoint];
+    if (routePath === settings.path) {
+      meta.fullPathKey = false;
+      meta.accessCodes = [
+        ...new Set([
+          settings.configAccessCode,
+          ...accessCodes,
+          ...settings.accessCodes,
+        ]),
+      ];
+    }
+  }
 
   // Build route item / 构建路由项
   const transformedComponent = transformComponentPath(item.component, endpoint);
