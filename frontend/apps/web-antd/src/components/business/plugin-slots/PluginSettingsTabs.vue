@@ -1,17 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 
 import { usePluginSlotsStore } from '#/stores/plugin-slots';
 
-const props = withDefaults(defineProps<{ excludeNames?: string[] }>(), {
-  excludeNames: () => [],
-});
+const props = defineProps<{ preferredTab?: string }>();
 const slotsStore = usePluginSlotsStore();
-const visibleTabs = computed(() =>
-  slotsStore.settingsTabs.filter(
-    (tab) => !props.excludeNames.includes(tab.name),
-  ),
-);
 const activeTab = ref<string>('');
 
 function tabKey(tab: { name: string; pluginName: string }): string {
@@ -19,15 +12,21 @@ function tabKey(tab: { name: string; pluginName: string }): string {
 }
 
 watch(
-  visibleTabs,
-  (tabs) => {
+  () => [slotsStore.settingsTabs, props.preferredTab] as const,
+  ([tabs, preferredTab], previous) => {
     if (tabs.length === 0) {
       activeTab.value = '';
       return;
     }
-    const existing = tabs.some((tab) => tabKey(tab) === activeTab.value);
+    const keys = tabs.map((tab) => tabKey(tab));
+    const preferred = preferredTab && keys.includes(preferredTab);
+    if (preferred && previous?.[1] !== preferredTab) {
+      activeTab.value = preferredTab;
+      return;
+    }
+    const existing = keys.includes(activeTab.value);
     if (!existing) {
-      activeTab.value = tabKey(tabs[0]!);
+      activeTab.value = preferred ? preferredTab : keys[0]!;
     }
   },
   { deep: true, immediate: true },
@@ -35,10 +34,10 @@ watch(
 </script>
 
 <template>
-  <template v-if="visibleTabs.length > 0">
+  <template v-if="slotsStore.settingsTabs.length > 0">
     <a-tabs v-model:active-key="activeTab" class="plugin-settings-tabs">
       <a-tab-pane
-        v-for="tab in visibleTabs"
+        v-for="tab in slotsStore.settingsTabs"
         :key="tabKey(tab)"
         :tab="tab.title ?? tab.name"
       >

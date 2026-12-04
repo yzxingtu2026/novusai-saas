@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import type { LoginSide } from '#/api/shared/login-provider';
 
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
 import { useRoute } from 'vue-router';
 
-import { Alert, Button, Form, Input, message, Modal } from 'ant-design-vue';
+import {
+  Alert,
+  Button,
+  Form,
+  Input,
+  message,
+  Popconfirm,
+} from 'ant-design-vue';
 
 import {
   loginProviderApi,
@@ -17,15 +24,14 @@ const props = defineProps<{ side: LoginSide }>();
 const route = useRoute();
 const available = ref(false);
 const busy = ref(false);
-const confirming = ref(false);
 const bound = ref(false);
 const checking = ref(false);
 const guidance = ref<
   'bindingUnavailable' | 'loadSecurityFailed' | 'signInRequired'
 >();
-const formContainer = ref<HTMLElement>();
 const password = ref('');
-let confirmation: ReturnType<typeof Modal.confirm> | undefined;
+const passwordMissing = ref(false);
+const securitySection = useTemplateRef<HTMLElement>('securitySection');
 let active = true;
 
 function loginErrorStatus(error: unknown) {
@@ -68,40 +74,31 @@ onMounted(loadBinding);
 
 onUnmounted(() => {
   active = false;
-  confirmation?.destroy();
-  clearPassword();
+  password.value = '';
 });
 
-function passwordInput(): HTMLInputElement | null {
-  return formContainer.value?.querySelector('input[type="password"]') ?? null;
-}
-
-function clearPassword() {
-  const input = passwordInput();
-  if (input) input.value = '';
-  password.value = '';
-}
-
-function takePassword(): null | string {
-  const input = passwordInput();
+function takeCurrentPassword() {
+  const input = securitySection.value?.querySelector<HTMLInputElement>(
+    'input[name="current_password"]',
+  );
   if (!input?.value) {
-    message.error($t('shared.wecomLogin.passwordRequired'));
+    passwordMissing.value = true;
     input?.focus();
-    return null;
+    return;
   }
-  const value = input.value;
-  clearPassword();
-  return value;
+
+  const currentPassword = input.value;
+  // Password managers may fill the native input without updating Vue state.
+  input.value = '';
+  password.value = '';
+  passwordMissing.value = false;
+  return currentPassword;
 }
 
-function onSubmit() {
-  if (busy.value || !available.value || bound.value) return;
-  const currentPassword = takePassword();
-  if (currentPassword !== null) void bind(currentPassword);
-}
-
-async function bind(currentPassword: string) {
+async function bind() {
   if (!available.value || bound.value || busy.value) return;
+  const currentPassword = takeCurrentPassword();
+  if (!currentPassword) return;
   busy.value = true;
   try {
     const result = await loginProviderApi.startBinding(
@@ -129,30 +126,10 @@ async function bind(currentPassword: string) {
   }
 }
 
-function confirmUnbind() {
-  if (!bound.value || busy.value || confirming.value) return;
-  const currentPassword = takePassword();
-  if (currentPassword === null) return;
-  confirming.value = true;
-  confirmation = Modal.confirm({
-    title: $t('shared.wecomLogin.removeConfirm'),
-    onCancel: () => {
-      confirming.value = false;
-      confirmation = undefined;
-    },
-    onOk: async () => {
-      try {
-        await unbind(currentPassword);
-      } finally {
-        confirming.value = false;
-        confirmation = undefined;
-      }
-    },
-  });
-}
-
-async function unbind(currentPassword: string) {
+async function unbind() {
   if (!bound.value || busy.value) return;
+  const currentPassword = takeCurrentPassword();
+  if (!currentPassword) return;
   busy.value = true;
   try {
     const result = await loginProviderApi.unbind(props.side, currentPassword);
@@ -182,6 +159,7 @@ async function unbind(currentPassword: string) {
 <template>
   <section
     v-if="available || bound || guidance"
+    ref="securitySection"
     class="mt-8 max-w-xl border-t pt-6"
   >
     <h3 class="mb-3 text-base font-semibold">
@@ -204,35 +182,37 @@ async function unbind(currentPassword: string) {
         bound ? $t('shared.wecomLogin.bound') : $t('shared.wecomLogin.unbound')
       }}
     </p>
-    <div v-if="available || bound" ref="formContainer">
-      <Form layout="vertical" @submit.capture.prevent="onSubmit">
-        <Form.Item
-          :label="$t('shared.wecomLogin.password')"
-          html-for="wecom-current-password"
+    <Form v-if="available || bound" layout="vertical" @submit="bind">
+      <Form.Item
+        :label="$t('shared.wecomLogin.password')"
+        html-for="wecom-current-password"
+        :help="
+          passwordMissing ? $t('shared.wecomLogin.passwordRequired') : undefined
+        "
+        :validate-status="passwordMissing ? 'error' : undefined"
+      >
+        <Input.Password
+          id="wecom-current-password"
+          v-model:value="password"
           name="current_password"
-        >
-          <Input.Password
-            id="wecom-current-password"
-            v-model:value="password"
-            autocomplete="current-password"
-            :disabled="busy"
-          />
-        </Form.Item>
-        <template v-if="bound">
-          <Button
-            :loading="busy"
-            :disabled="confirming"
-            danger
-            html-type="button"
-            @click="confirmUnbind"
-          >
-            {{ $t('shared.wecomLogin.remove') }}
-          </Button>
-        </template>
-        <Button v-else :loading="busy" html-type="submit">
-          {{ $t('shared.wecomLogin.bind') }}
+          autocomplete="current-password"
+          :disabled="busy"
+          :aria-invalid="passwordMissing"
+          @input="passwordMissing = false"
+        />
+      </Form.Item>
+      <Popconfirm
+        v-if="bound"
+        :title="$t('shared.wecomLogin.removeConfirm')"
+        @confirm="unbind"
+      >
+        <Button :loading="busy" danger html-type="button">
+          {{ $t('shared.wecomLogin.remove') }}
         </Button>
-      </Form>
-    </div>
+      </Popconfirm>
+      <Button v-else :loading="busy" type="primary" html-type="submit">
+        {{ $t('shared.wecomLogin.bind') }}
+      </Button>
+    </Form>
   </section>
 </template>

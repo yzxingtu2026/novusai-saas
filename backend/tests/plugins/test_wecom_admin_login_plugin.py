@@ -10,7 +10,9 @@ from app.api.shared._plugin_slot_filter import (
 from app.plugins._extension_registrar import register_all_extensions
 from app.plugins.lifecycle import PluginLifecycle
 from app.plugins.loader import PluginLoader
+from app.plugins.manifest import SettingsTabSchema
 from app.plugins.registry import ExtensionRegistry
+from app.rbac.registry import permission_registry
 
 
 @pytest.fixture
@@ -35,21 +37,46 @@ def test_manifest_uses_manual_tenant_entitlement(extension_registry) -> None:
     )
 
 
-def test_tenant_settings_tab_requires_wecom_action(extension_registry) -> None:
+def test_tenant_settings_tab_uses_wecom_actions_and_keeps_legacy_navigation(
+    extension_registry,
+) -> None:
+    """Behavioral: register actual manifest, then project settings by access code."""
     manifest = PluginLoader().load_manifest("wecom-admin-login")
     register_all_extensions(extension_registry, manifest, manifest.name)
     grouped = extension_registry.get_frontend_slots_grouped(scope="tenant")
-    view = "plugin.wecom-admin-login.wecom_login_config_tenant:view"
-    configure = "plugin.wecom-admin-login.wecom_login_config_tenant:configure"
+    admin = extension_registry.get_frontend_slots_grouped(scope="admin")
+    assert admin["settings_tabs"] == []
 
-    assert not filter_grouped_plugin_slots_by_permission_codes(grouped, set())[
-        "settings_tabs"
-    ]
-    for code in (view, configure):
-        visible = filter_grouped_plugin_slots_by_permission_codes(grouped, {code})
-        assert [tab["name"] for tab in visible["settings_tabs"]] == [
-            "wecom-login-tenant-config"
+    menu_code = "menu:tenant.plugin_wecom_admin_login_wecom-login-tenant-config"
+    permission = permission_registry.get(menu_code)
+    assert permission is not None
+    assert permission.parent_code == "menu:tenant.system_mgmt"
+    assert permission.path == "/tenant/plugins/wecom-admin-login"
+
+    config = "plugin.wecom-admin-login.wecom_login_config_tenant"
+    for action in ("view", "configure"):
+        visible = filter_grouped_plugin_slots_by_permission_codes(
+            grouped, {f"{config}:{action}"}
+        )
+        assert [tab["component"] for tab in visible["settings_tabs"]] == [
+            "WeComTenantConfigPage"
         ]
+        assert [page["path"] for page in visible["pages"]] == [permission.path]
+
+    visible = filter_grouped_plugin_slots_by_permission_codes(
+        grouped, {menu_code, "tenant_config:groups"}
+    )
+    assert visible["settings_tabs"] == []
+
+
+def test_existing_settings_tab_snapshot_keeps_its_serialized_shape() -> None:
+    snapshot = {
+        "name": "existing-settings-tab",
+        "component": "ExistingTab",
+        "title": {"en": "Existing"},
+        "scope": "tenant",
+    }
+    assert SettingsTabSchema.model_validate(snapshot).model_dump() == snapshot
 
 
 @pytest.mark.asyncio

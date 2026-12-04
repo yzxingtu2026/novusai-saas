@@ -138,4 +138,28 @@ describe('menu-transformer', () => {
       'agent_chat:conversations',
     ]);
   });
+
+  it('gives tenant System Configuration a stable tab key across group selections', () => {
+    setExistingComponents({
+      '../views/tenant/system/configs/list.vue': {},
+    });
+
+    const [menu] = transformMenuData(
+      [
+        {
+          code: 'menu:tenant.tenant_config',
+          component: 'system/configs/List',
+          id: 1,
+          name: 'System Configs',
+          path: '/system-mgmt/configs',
+        },
+      ],
+      'tenant',
+    );
+
+    expect(menu).toMatchObject({
+      meta: { fullPathKey: false },
+      path: '/tenant/system-mgmt/configs',
+    });
+  });
 });

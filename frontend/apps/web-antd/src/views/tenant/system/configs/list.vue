@@ -38,18 +38,11 @@ defineOptions({ name: 'TenantConfigList' });
 
 const CONFIG_GROUP_QUERY_KEY = 'group';
 const CONFIG_ITEM_QUERY_KEY = 'config';
-const WECOM_GROUP = 'plugin:wecom-admin-login';
+const PLUGIN_SETTINGS_GROUP = 'plugin-settings';
+const PLUGIN_SETTINGS_TAB_QUERY_KEY = 'tab';
 const route = useRoute();
 const router = useRouter();
-const pluginSlots = usePluginSlotsStore();
-const wecomTab = computed(() =>
-  pluginSlots.settingsTabs.find(
-    (tab) =>
-      tab.pluginName === 'wecom-admin-login' &&
-      tab.name === 'wecom-login-tenant-config' &&
-      Boolean(tab.component),
-  ),
-);
+const slotsStore = usePluginSlotsStore();
 
 const groups = ref<ConfigGroupListItemMeta[]>([]);
 const activeGroup = ref<string>('');
@@ -64,16 +57,15 @@ const requestOwner = useConfigGroupRequestOwner({
   },
 });
 const { loading, saving, ready: formReady } = requestOwner;
+const hasPluginSettings = computed(() => slotsStore.settingsTabs.length > 0);
+const isPluginSettingsGroup = computed(
+  () => activeGroup.value === PLUGIN_SETTINGS_GROUP,
+);
 
 // Currently selected group data / 当前选中的分组数据
 const activeGroupData = computed(() =>
   groups.value.find((g) => g.code === activeGroup.value),
 );
-const activeGroupTitle = computed(() => {
-  if (activeGroup.value === WECOM_GROUP) return wecomTab.value?.title ?? '';
-  const group = activeGroupData.value;
-  return group ? getGroupName(group) : '';
-});
 
 function getQueryStringParam(key: string): string {
   const value = route.query[key];
@@ -92,7 +84,10 @@ function getRequestedConfigKey(): string {
 function getResolvedRequestedGroupCode(): string | undefined {
   const requestedGroupCode = getRequestedGroupCode();
   if (!requestedGroupCode) return undefined;
-  return groupNavItems.value.some((group) => group.code === requestedGroupCode)
+  if (requestedGroupCode === PLUGIN_SETTINGS_GROUP) {
+    return hasPluginSettings.value ? PLUGIN_SETTINGS_GROUP : undefined;
+  }
+  return groups.value.some((group) => group.code === requestedGroupCode)
     ? requestedGroupCode
     : undefined;
 }
@@ -109,6 +104,9 @@ async function syncRouteSelection(groupCode: string, configKey?: string) {
     ...route.query,
     [CONFIG_GROUP_QUERY_KEY]: groupCode,
   };
+  if (groupCode !== PLUGIN_SETTINGS_GROUP) {
+    Reflect.deleteProperty(query, PLUGIN_SETTINGS_TAB_QUERY_KEY);
+  }
   if (configKey) {
     query[CONFIG_ITEM_QUERY_KEY] = configKey;
   } else {
@@ -199,20 +197,25 @@ const sortedGroups = computed(() =>
   groups.value.toSorted((a, b) => (a.sort_order || 0) - (b.sort_order || 0)),
 );
 
+const defaultGroupCode = computed(
+  () =>
+    sortedGroups.value[0]?.code ||
+    (hasPluginSettings.value ? PLUGIN_SETTINGS_GROUP : ''),
+);
+
 const groupNavItems = computed(() => {
   const items = sortedGroups.value.map((group) => ({
-    ...group,
+    code: group.code,
     displayDesc: getGroupDesc(group),
     displayName: getGroupName(group),
+    icon: group.icon,
   }));
-  if (wecomTab.value) {
+  if (hasPluginSettings.value) {
     items.push({
-      code: WECOM_GROUP,
+      code: PLUGIN_SETTINGS_GROUP,
       displayDesc: '',
-      displayName: wecomTab.value.title ?? 'WeCom Login',
-      icon: 'lucide:scan-face',
-      sort_order: 999,
-      config_count: 0,
+      displayName: t('shared.config.page.plugin_settings'),
+      icon: 'lucide:puzzle',
     });
   }
   return items;
@@ -222,20 +225,17 @@ async function activateGroup(
   code: string,
   options?: { configKey?: string; syncRoute?: boolean },
 ) {
-  const request = requestOwner.select(
-    code,
-    code !== 'tenant_storage' && code !== WECOM_GROUP,
-  );
+  if (code === PLUGIN_SETTINGS_GROUP && !hasPluginSettings.value) return;
+  const fetchGroup =
+    !!code && ![PLUGIN_SETTINGS_GROUP, 'tenant_storage'].includes(code);
+  const request = requestOwner.select(code, fetchGroup);
   if (!request) return;
   activeGroup.value = code;
   configs.value = [];
   if (options?.syncRoute !== false) {
     await syncRouteSelection(code, options?.configKey);
   }
-  if (!requestOwner.isCurrent(request)) return;
-  if (code === 'tenant_storage' || code === WECOM_GROUP) {
-    return;
-  }
+  if (!requestOwner.isCurrent(request) || !fetchGroup) return;
   await loadGroupDetail(request);
 }
 
@@ -247,21 +247,28 @@ async function loadGroups() {
     const result = await getTenantConfigGroupsApi();
     if (!requestOwner.isPageCurrent(owner)) return;
     groups.value = result;
-    if (groupNavItems.value.length > 0) {
-      // Pick first group by sort_order / 按 sort_order 取第一个组
-      const sorted = groupNavItems.value.toSorted(
-        (a, b) => (a.sort_order || 0) - (b.sort_order || 0),
-      );
-      const firstGroup = sorted[0];
-      if (!firstGroup) return;
-      const requestedGroupCode = getResolvedRequestedGroupCode();
-      const initialGroupCode = requestedGroupCode || firstGroup.code;
+    const requestedGroupCode = getResolvedRequestedGroupCode();
+    const initialGroupCode = requestedGroupCode || defaultGroupCode.value;
+    if (initialGroupCode && initialGroupCode !== activeGroup.value) {
       await activateGroup(initialGroupCode, {
         configKey:
           requestedGroupCode === initialGroupCode
             ? getRequestedConfigKey() || undefined
             : undefined,
+        // Keep a plugin deep link while the host resolves its slots.
+        syncRoute:
+          getRequestedGroupCode() !== PLUGIN_SETTINGS_GROUP ||
+          !!requestedGroupCode,
       });
+    }
+  } catch {
+    // The regular config request handles its own error. Plugin tabs load their own data.
+    if (
+      requestOwner.isPageCurrent(owner) &&
+      getResolvedRequestedGroupCode() === PLUGIN_SETTINGS_GROUP &&
+      !isPluginSettingsGroup.value
+    ) {
+      await activateGroup(PLUGIN_SETTINGS_GROUP, { syncRoute: false });
     }
   } finally {
     if (requestOwner.isPageCurrent(owner)) groupLoading.value = false;
@@ -285,9 +292,9 @@ async function loadGroupDetail(request: ConfigGroupRequest) {
 }
 
 async function onSelectGroup(code: string) {
+  const owner = requestOwner.capturePage();
+  if (!owner || code === activeGroup.value) return;
   const request = requestOwner.current();
-  if (!request) return;
-  if (code === activeGroup.value) return;
   const form = formRef.value;
   // Check if form has modifications / 检查表单是否有修改
   if (form?.isDirty?.()) {
@@ -297,7 +304,12 @@ async function onSelectGroup(code: string) {
       okText: t('shared.common.confirm'),
       cancelText: t('shared.common.cancel'),
       onOk: async () => {
-        if (!requestOwner.isCurrent(request) || formRef.value !== form) return;
+        if (
+          !requestOwner.isPageCurrent(owner) ||
+          !requestOwner.isCurrent(request) ||
+          formRef.value !== form
+        )
+          return;
         await activateGroup(code);
       },
     });
@@ -337,14 +349,6 @@ onMounted(() => {
   loadGroups();
   window.addEventListener('beforeunload', beforeUnloadHandler);
 });
-watch(wecomTab, () => {
-  if (getRequestedGroupCode() === WECOM_GROUP && wecomTab.value) {
-    void applyRouteSelection();
-  } else if (!wecomTab.value && activeGroup.value === WECOM_GROUP) {
-    const firstGroup = sortedGroups.value[0];
-    if (firstGroup) void activateGroup(firstGroup.code);
-  }
-});
 let isInitialMount = true;
 onActivated(() => {
   if (isInitialMount) {
@@ -363,6 +367,10 @@ onActivated(() => {
     });
     return;
   }
+  if (isPluginSettingsGroup.value && !hasPluginSettings.value) {
+    void activateGroup(defaultGroupCode.value);
+    return;
+  }
   if (activeGroup.value) {
     void activateGroup(activeGroup.value, { syncRoute: false });
   }
@@ -376,6 +384,18 @@ watch(
     void applyRouteSelection();
   },
 );
+watch(hasPluginSettings, (available) => {
+  if (!requestOwner.capturePage()) return;
+  if (!available && isPluginSettingsGroup.value) {
+    void activateGroup(defaultGroupCode.value);
+  } else if (
+    available &&
+    !isPluginSettingsGroup.value &&
+    getRequestedGroupCode() === PLUGIN_SETTINGS_GROUP
+  ) {
+    void onSelectGroup(PLUGIN_SETTINGS_GROUP);
+  }
+});
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnloadHandler);
 });
@@ -401,14 +421,18 @@ onBeforeUnmount(() => {
         }"
       >
         <template #title>
-          <span>{{ activeGroupTitle }}</span>
+          <span>{{
+            isPluginSettingsGroup
+              ? t('shared.config.page.plugin_settings')
+              : activeGroupData
+                ? getGroupName(activeGroupData)
+                : ''
+          }}</span>
         </template>
         <template #extra>
           <!-- Storage group save button managed inside storage component, hidden here / 存储配置组保存按钮在存储组件内部管理 -->
           <Button
-            v-if="
-              activeGroup !== 'tenant_storage' && activeGroup !== WECOM_GROUP
-            "
+            v-if="activeGroup !== 'tenant_storage' && !isPluginSettingsGroup"
             type="primary"
             v-access:code="['tenant_config:update']"
             :loading="saving"
@@ -425,15 +449,12 @@ onBeforeUnmount(() => {
         <Spin :spinning="loading">
           <!-- tenant_storage group uses dedicated storage config component / 专用存储配置组件 -->
           <TenantStoragePanel v-if="activeGroup === 'tenant_storage'" />
-          <component
-            :is="wecomTab.component"
-            v-else-if="activeGroup === WECOM_GROUP && wecomTab?.component"
+          <PluginSettingsTabs
+            v-else-if="isPluginSettingsGroup"
+            :preferred-tab="getQueryStringParam(PLUGIN_SETTINGS_TAB_QUERY_KEY)"
           />
           <div v-else-if="activeGroup && formReady" class="max-w-[800px]">
             <ConfigForm ref="formRef" :configs="configs" />
-            <PluginSettingsTabs
-              :exclude-names="['wecom-login-tenant-config']"
-            />
           </div>
           <Empty
             v-else-if="!activeGroup"

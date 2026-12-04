@@ -2,6 +2,7 @@
   "page": {
     "runtime_readonly": "Effective deployment value. Change the deployment configuration and restart the service to update it.",
     "title": "System Configs",
+    "plugin_settings": "Plugin Settings",
     "unsaved_title": "Unsaved Changes",
     "unsaved_content": "You have unsaved changes. Are you sure to leave?",
     "password_placeholder": "Enter new password to change",

@@ -67,6 +67,7 @@ describe('pluginSettingsTabs', () => {
     ];
 
     const wrapper = mount(PluginSettingsTabs, {
+      props: { preferredTab: 'demo-plugin-security' },
       global: {
         stubs: {
           'a-tab-pane': TabPaneStub,
@@ -75,6 +76,9 @@ describe('pluginSettingsTabs', () => {
       },
     });
 
+    expect(wrapper.get('.tabs-stub').attributes('data-active-key')).toBe(
+      'demo-plugin-security',
+    );
     expect(wrapper.text()).toContain('General');
     expect(wrapper.text()).toContain('Security');
     expect(wrapper.get('[data-testid="general-tab"]').text()).toBe(
