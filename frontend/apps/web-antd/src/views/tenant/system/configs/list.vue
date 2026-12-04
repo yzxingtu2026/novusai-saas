@@ -28,8 +28,12 @@ import { ConfigForm } from '#/components';
 import ConfigGroupSidebar from '#/components/business/config-group-sidebar/index.vue';
 import PluginSettingsTabs from '#/components/business/plugin-slots/PluginSettingsTabs.vue';
 import { useConfigGroupRequestOwner } from '#/composables/use-config-group-request-owner';
+import { useConfigPluginSettings } from '#/composables/use-config-plugin-settings';
+import {
+  PLUGIN_SETTINGS_GROUP,
+  PLUGIN_SETTINGS_TAB_QUERY_KEY,
+} from '#/features/wecom-admin-login/settings-navigation';
 import { $t as t } from '#/locales';
-import { usePluginSlotsStore } from '#/stores/plugin-slots';
 
 // Storage config dedicated page (lazy-loaded) / 存储配置专用页面
 import TenantStoragePanel from '../storage/index.vue';
@@ -38,11 +42,8 @@ defineOptions({ name: 'TenantConfigList' });
 
 const CONFIG_GROUP_QUERY_KEY = 'group';
 const CONFIG_ITEM_QUERY_KEY = 'config';
-const PLUGIN_SETTINGS_GROUP = 'plugin-settings';
-const PLUGIN_SETTINGS_TAB_QUERY_KEY = 'tab';
 const route = useRoute();
 const router = useRouter();
-const slotsStore = usePluginSlotsStore();
 
 const groups = ref<ConfigGroupListItemMeta[]>([]);
 const activeGroup = ref<string>('');
@@ -57,10 +58,13 @@ const requestOwner = useConfigGroupRequestOwner({
   },
 });
 const { loading, saving, ready: formReady } = requestOwner;
-const hasPluginSettings = computed(() => slotsStore.settingsTabs.length > 0);
-const isPluginSettingsGroup = computed(
-  () => activeGroup.value === PLUGIN_SETTINGS_GROUP,
-);
+const {
+  canReadConfigGroups,
+  hasPluginSettings,
+  isPluginSettingsGroup,
+  pluginSettingsNavItem,
+  pluginSettingsTabs,
+} = useConfigPluginSettings('tenant', activeGroup);
 
 // Currently selected group data / 当前选中的分组数据
 const activeGroupData = computed(() =>
@@ -87,7 +91,8 @@ function getResolvedRequestedGroupCode(): string | undefined {
   if (requestedGroupCode === PLUGIN_SETTINGS_GROUP) {
     return hasPluginSettings.value ? PLUGIN_SETTINGS_GROUP : undefined;
   }
-  return groups.value.some((group) => group.code === requestedGroupCode)
+  return canReadConfigGroups.value &&
+    groups.value.some((group) => group.code === requestedGroupCode)
     ? requestedGroupCode
     : undefined;
 }
@@ -199,24 +204,21 @@ const sortedGroups = computed(() =>
 
 const defaultGroupCode = computed(
   () =>
-    sortedGroups.value[0]?.code ||
+    (canReadConfigGroups.value && sortedGroups.value[0]?.code) ||
     (hasPluginSettings.value ? PLUGIN_SETTINGS_GROUP : ''),
 );
 
 const groupNavItems = computed(() => {
-  const items = sortedGroups.value.map((group) => ({
-    code: group.code,
-    displayDesc: getGroupDesc(group),
-    displayName: getGroupName(group),
-    icon: group.icon,
-  }));
+  const items = canReadConfigGroups.value
+    ? sortedGroups.value.map((group) => ({
+        code: group.code,
+        displayDesc: getGroupDesc(group),
+        displayName: getGroupName(group),
+        icon: group.icon,
+      }))
+    : [];
   if (hasPluginSettings.value) {
-    items.push({
-      code: PLUGIN_SETTINGS_GROUP,
-      displayDesc: '',
-      displayName: t('shared.config.page.plugin_settings'),
-      icon: 'lucide:puzzle',
-    });
+    items.push(pluginSettingsNavItem.value);
   }
   return items;
 });
@@ -226,6 +228,8 @@ async function activateGroup(
   options?: { configKey?: string; syncRoute?: boolean },
 ) {
   if (code === PLUGIN_SETTINGS_GROUP && !hasPluginSettings.value) return;
+  if (code && code !== PLUGIN_SETTINGS_GROUP && !canReadConfigGroups.value)
+    return;
   const fetchGroup =
     !!code && ![PLUGIN_SETTINGS_GROUP, 'tenant_storage'].includes(code);
   const request = requestOwner.select(code, fetchGroup);
@@ -242,10 +246,17 @@ async function activateGroup(
 async function loadGroups() {
   const owner = requestOwner.capturePage();
   if (!owner) return;
+  if (!canReadConfigGroups.value) {
+    await activateGroup(defaultGroupCode.value, {
+      syncRoute: !!defaultGroupCode.value,
+    });
+    return;
+  }
   groupLoading.value = true;
   try {
     const result = await getTenantConfigGroupsApi();
-    if (!requestOwner.isPageCurrent(owner)) return;
+    if (!requestOwner.isPageCurrent(owner) || !canReadConfigGroups.value)
+      return;
     groups.value = result;
     const requestedGroupCode = getResolvedRequestedGroupCode();
     const initialGroupCode = requestedGroupCode || defaultGroupCode.value;
@@ -276,11 +287,11 @@ async function loadGroups() {
 }
 
 async function loadGroupDetail(request: ConfigGroupRequest) {
-  if (!requestOwner.startLoad(request)) return;
+  if (!canReadConfigGroups.value || !requestOwner.startLoad(request)) return;
   configs.value = [];
   try {
     const detail = await getTenantConfigGroupDetailApi(request.group);
-    if (!requestOwner.isCurrent(request)) return;
+    if (!canReadConfigGroups.value || !requestOwner.isCurrent(request)) return;
     configs.value = (detail.configs || []).toSorted(
       (a, b) => (a.sort_order || 0) - (b.sort_order || 0),
     );
@@ -319,13 +330,19 @@ async function onSelectGroup(code: string) {
 }
 
 async function onSave() {
+  if (!canReadConfigGroups.value) return;
   const form = formRef.value;
   if (!form) return;
   const owner = requestOwner.beginSave();
   if (!owner) return;
   try {
     await form.validate();
-    if (!requestOwner.ownsSave(owner) || formRef.value !== form) return;
+    if (
+      !canReadConfigGroups.value ||
+      !requestOwner.ownsSave(owner) ||
+      formRef.value !== form
+    )
+      return;
     const payload = form.prepareSubmitData();
     await updateTenantConfigGroupApi(owner.request.group, payload, {
       showSuccessMessage: true,
@@ -391,10 +408,19 @@ watch(hasPluginSettings, (available) => {
   } else if (
     available &&
     !isPluginSettingsGroup.value &&
-    getRequestedGroupCode() === PLUGIN_SETTINGS_GROUP
+    (!canReadConfigGroups.value ||
+      getRequestedGroupCode() === PLUGIN_SETTINGS_GROUP)
   ) {
     void onSelectGroup(PLUGIN_SETTINGS_GROUP);
   }
+});
+watch(canReadConfigGroups, (allowed) => {
+  if (!requestOwner.capturePage()) return;
+  if (!allowed) {
+    groups.value = [];
+    groupLoading.value = false;
+  }
+  void loadGroups();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnloadHandler);
@@ -432,7 +458,11 @@ onBeforeUnmount(() => {
         <template #extra>
           <!-- Storage group save button managed inside storage component, hidden here / 存储配置组保存按钮在存储组件内部管理 -->
           <Button
-            v-if="activeGroup !== 'tenant_storage' && !isPluginSettingsGroup"
+            v-if="
+              canReadConfigGroups &&
+              activeGroup !== 'tenant_storage' &&
+              !isPluginSettingsGroup
+            "
             type="primary"
             v-access:code="['tenant_config:update']"
             :loading="saving"
@@ -448,12 +478,18 @@ onBeforeUnmount(() => {
 
         <Spin :spinning="loading">
           <!-- tenant_storage group uses dedicated storage config component / 专用存储配置组件 -->
-          <TenantStoragePanel v-if="activeGroup === 'tenant_storage'" />
+          <TenantStoragePanel
+            v-if="canReadConfigGroups && activeGroup === 'tenant_storage'"
+          />
           <PluginSettingsTabs
             v-else-if="isPluginSettingsGroup"
             :preferred-tab="getQueryStringParam(PLUGIN_SETTINGS_TAB_QUERY_KEY)"
+            :tabs="pluginSettingsTabs"
           />
-          <div v-else-if="activeGroup && formReady" class="max-w-[800px]">
+          <div
+            v-else-if="canReadConfigGroups && activeGroup && formReady"
+            class="max-w-[800px]"
+          >
             <ConfigForm ref="formRef" :configs="configs" />
           </div>
           <Empty

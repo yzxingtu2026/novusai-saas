@@ -4,8 +4,14 @@
  */
 import type { RouteRecordRaw } from 'vue-router';
 
+import {
+  WECOM_LOGIN_SETTINGS,
+  wecomLoginSettingsLocation,
+} from '#/features/wecom-admin-login/settings-navigation';
+
 const AuthPageLayout = () => import('#/layouts/admin-auth.vue');
 const BasicLayout = () => import('#/layouts/basic.vue');
+const settings = WECOM_LOGIN_SETTINGS.admin;
 
 /** Admin authentication routes / 平台管理端认证路由 */
 const authRoutes: RouteRecordRaw = {
@@ -94,6 +100,31 @@ const mainRoutes: RouteRecordRaw = {
         hideInMenu: true,
         title: 'admin.plugin.marketplace.title',
         activePath: '/admin/plugins',
+      },
+    },
+    {
+      name: 'AdminSystemConfigList',
+      path: settings.path,
+      component: () => import('#/views/admin/system/configs/list.vue'),
+      meta: {
+        accessCodes: [
+          settings.menuAccessCode,
+          settings.configAccessCode,
+          ...settings.accessCodes,
+        ],
+        fullPathKey: false,
+        icon: 'lucide:settings',
+        title: 'shared.config.page.title',
+      },
+    },
+    {
+      name: 'AdminWecomLoginSettingsLegacy',
+      path: settings.legacyPath,
+      redirect: () => wecomLoginSettingsLocation('admin'),
+      meta: {
+        hideInMenu: true,
+        hideInTab: true,
+        title: 'shared.config.page.plugin_settings',
       },
     },
     // 插件详情改为抽屉形式，不再需要独立路由

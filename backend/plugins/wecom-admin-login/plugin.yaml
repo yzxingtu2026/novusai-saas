@@ -39,6 +39,15 @@ extensions:
       actions: [view, configure]
   frontend:
     settings_tabs:
+      - name: wecom-login-admin-config
+        component: WeComAdminConfigPage
+        scope: admin
+        title:
+          zh-CN: "企业微信登录"
+          en: "WeCom Login"
+        access_codes:
+          - "plugin.wecom-admin-login.wecom_login_config:view"
+          - "plugin.wecom-admin-login.wecom_login_config:configure"
       - name: wecom-login-tenant-config
         component: WeComTenantConfigPage
         scope: tenant
@@ -48,18 +57,25 @@ extensions:
         access_codes:
           - "plugin.wecom-admin-login.wecom_login_config_tenant:view"
           - "plugin.wecom-admin-login.wecom_login_config_tenant:configure"
+    # Preserve the existing RBAC nodes and their action/plan/role relationships.
+    # The host redirects these legacy paths to the settings tabs.
     pages:
       - name: wecom-login-admin-config
         path: /admin/plugins/wecom-admin-login
         component: WeComAdminConfigPage
         scope: admin
+        access_codes:
+          - "plugin.wecom-admin-login.wecom_login_config:view"
+          - "plugin.wecom-admin-login.wecom_login_config:configure"
         icon: "lucide:scan-face"
         title:
           zh-CN: "企业微信登录"
           en: "WeCom Login"
         menu:
           icon: "lucide:scan-face"
+          parent: platform_config
           sort_order: 81
+          hidden: true
           title:
             zh-CN: "企业微信登录"
             en: "WeCom Login"
@@ -76,8 +92,9 @@ extensions:
           en: "WeCom Login"
         menu:
           icon: "lucide:scan-face"
-          parent: system_mgmt
+          parent: tenant_config
           sort_order: 81
+          hidden: true
           title:
             zh-CN: "企业微信登录"
             en: "WeCom Login"

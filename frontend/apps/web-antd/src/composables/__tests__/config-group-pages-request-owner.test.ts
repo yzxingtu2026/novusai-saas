@@ -8,6 +8,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
+import { useAccessStore } from '@vben/stores';
+
 import { Button, Modal, Spin } from 'ant-design-vue';
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -170,8 +172,14 @@ async function createPage(
         default: () => (visible.value ? h(surface.page as Component) : null),
       }),
   });
+  const pinia = createPinia();
+  useAccessStore(pinia).setAccessCodes([
+    surface.name === 'admin'
+      ? 'platform_config:groups'
+      : 'tenant_config:groups',
+  ]);
   const wrapper = mount(Host, {
-    global: { plugins: [router, createPinia()], directives: { access: () => {} } },
+    global: { plugins: [router, pinia], directives: { access: () => {} } },
   });
   wrappers.push(wrapper);
   await flushPromises();

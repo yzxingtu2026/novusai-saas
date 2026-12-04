@@ -35,6 +35,11 @@ from app.models.common.notification_delivery import NotificationDelivery
 from app.models.system.plugin import Plugin
 from app.models.system.resource_tenant_assignment import ResourceTenantAssignment
 from app.models.tenant.tenant_plan import TenantPlan, tenant_plan_permissions
+from app.plugins._extension_registrar import register_all_extensions
+from app.plugins.loader import PluginLoader
+from app.plugins.registry import ExtensionRegistry
+from app.rbac.services.permission_service import PermissionService
+from app.rbac.sync import PermissionSyncService
 from app.repositories.common.notification_delivery_repository import (
     NotificationDeliveryClaimRepository,
 )
@@ -255,6 +260,61 @@ async def _grant_plan_permission(db, permission_id=41):
         ),
         {"id": permission_id},
     )
+
+
+async def test_relocating_wecom_settings_preserves_legacy_menu_plan_authority():
+    async with (
+        notification_database(additional_models=_MODELS) as fixture,
+        fixture.sessions() as db,
+        db.begin(),
+    ):
+        await (await db.connection()).run_sync(_install_login_tables)
+        db.add_all(
+            [
+                *_plan_and_permissions(),
+                Tenant(id=1, name="Fixture tenant", code="fixture-one", plan_id=1),
+                Permission(
+                    id=44,
+                    code="menu:tenant.tenant_config",
+                    name="Settings",
+                    type="menu",
+                    scope="tenant",
+                    resource="menu",
+                    action="tenant_config",
+                ),
+            ]
+        )
+        await db.flush()
+        await _grant_plan_permission(db)
+        permission_service = PermissionService(db)
+        before = await permission_service._get_tenant_plan_permissions(1)
+        assert before[1] == {41, 42, 43}
+
+        manifest = PluginLoader().load_manifest("wecom-admin-login")
+        registry = ExtensionRegistry.get_instance()
+        try:
+            register_all_extensions(
+                registry,
+                manifest,
+                manifest.name,
+                menu_overrides={"wecom-login-tenant-config": {"parent": "system_mgmt"}},
+            )
+            await PermissionSyncService(db).sync_plugin_permissions(manifest.name)
+            menu, view, configure = [
+                await db.get(Permission, permission_id)
+                for permission_id in (41, 42, 43)
+            ]
+            assert (menu.id, menu.hidden, menu.is_enabled, menu.parent_id) == (
+                41,
+                True,
+                True,
+                44,
+            )
+            assert (view.parent_id, configure.parent_id) == (41, 41)
+            after = await permission_service._get_tenant_plan_permissions(1)
+            assert after == before
+        finally:
+            registry.unregister_all(manifest.name)
 
 
 async def test_denied_tenant_grants_return_without_plugin_tables():

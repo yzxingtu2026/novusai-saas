@@ -18,6 +18,7 @@ import type { Router, RouteRecordRaw } from 'vue-router';
 import { onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 
+import { isLegacyWecomLoginSettingsPath } from '#/features/wecom-admin-login/settings-navigation';
 import { usePluginExtensionsStore } from '#/stores/plugin-extensions';
 import { usePluginSlotsStore } from '#/stores/plugin-slots';
 import { unloadPlugin } from '#/utils/plugin-loader';
@@ -27,7 +28,10 @@ type EndpointSide = 'admin' | 'tenant';
 const PLUGIN_ROUTE_PREFIXES = ['/admin/plugins/', '/tenant/plugins/'] as const;
 
 function isValidPluginRoutePath(path: string): boolean {
-  return PLUGIN_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix));
+  return (
+    PLUGIN_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
+    !isLegacyWecomLoginSettingsPath(path)
+  );
 }
 
 /**

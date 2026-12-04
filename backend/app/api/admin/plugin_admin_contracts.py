@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from fastapi import Request
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import ConfigDict, Field
 
@@ -11,7 +12,7 @@ from app.core.deps import ActiveAdmin, DbSession, QueryParams
 from app.core.i18n import _
 from app.core.response import paginated, success
 from app.exceptions import NotFoundException
-from app.rbac.decorators import action_read
+from app.rbac.decorators import action_read, auth_only
 from app.services.system.plugin_read_model_service import PluginReadModelService
 from app.services.system.plugin_runtime_audit_service import PluginRuntimeAuditService
 
@@ -131,7 +132,7 @@ def register_plugin_admin_read_routes(controller: GlobalController) -> None:
     """Register read-only admin plugin routes that delegate into services."""
 
     @controller.router.get("/slots")
-    @action_read("action.plugin.list")
+    @auth_only
     async def get_plugin_slots(db: DbSession, admin: ActiveAdmin):
         return success(
             data=await PluginReadModelService(db).build_admin_visible_slots(admin)
@@ -173,7 +174,9 @@ def register_plugin_admin_read_routes(controller: GlobalController) -> None:
 
     @controller.router.get("")
     @action_read("action.plugin.list")
-    async def list_plugins(db: DbSession, admin: ActiveAdmin, query: QueryParams):
+    async def list_plugins(
+        request: Request, db: DbSession, admin: ActiveAdmin, query: QueryParams
+    ):
         _ = admin
         result_items, total = await PluginReadModelService(db).build_admin_plugin_list(
             query

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type { DomainProof } from "./domain-proof";
 
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, useId } from "vue";
 
-import { $t, requestClient } from "@novus/plugin-shared";
-import { Alert, Button, Form } from "ant-design-vue";
+import { $t, IconifyIcon, requestClient } from "@novus/plugin-shared";
+import { Alert, Button, Form, Tag } from "ant-design-vue";
 
 import { configRequestOptions, requestFailure } from "./config-request";
 import { isOwnershipProofFile, readPublishedDomainProof } from "./domain-proof";
@@ -23,10 +23,15 @@ const emit = defineEmits<{
 }>();
 
 const requestOptions = configRequestOptions();
-const proofInput = ref<HTMLInputElement>();
+const guideId = useId();
+const fileInput = ref<HTMLInputElement>();
 const pending = ref(false);
 const errorKey = ref<string>();
 const blocked = computed(() => props.disabled || pending.value);
+const actionLabel = computed(() => {
+  if (pending.value) return "domainProofUploading";
+  return props.proof ? "replaceDomainProof" : "uploadDomainProof";
+});
 let active = true;
 
 function setPending(value: boolean) {
@@ -81,8 +86,7 @@ async function upload(file: File) {
   } catch (cause) {
     if (isCurrent()) {
       const key = requestFailure(cause, "proofUploadFailed");
-      errorKey.value =
-        key === "invalidCallbackDomain" ? "invalidProofDomain" : key;
+      errorKey.value = key === "invalidCallbackDomain" ? "invalidProofDomain" : key;
     }
   } finally {
     if (active) setPending(false);
@@ -92,57 +96,138 @@ async function upload(file: File) {
 
 <template>
   <Form.Item :label="$t('plugin.wecom-admin-login.config.domainProof')">
-    <template v-if="canConfigure">
-      <p class="mb-2 text-sm text-muted-foreground">
-        {{ $t("plugin.wecom-admin-login.config.domainProofHelp") }}
-      </p>
-      <input
-        ref="proofInput"
-        hidden
-        type="file"
-        accept=".txt,text/plain"
-        :disabled="blocked"
-        @change="chooseFile"
-      />
-      <Button
-        html-type="button"
-        :disabled="blocked"
-        :loading="pending"
-        @click="proofInput?.click()"
-      >
-        {{
-          $t(
-            proof
-              ? "plugin.wecom-admin-login.config.replaceDomainProof"
-              : "plugin.wecom-admin-login.config.uploadDomainProof",
-          )
-        }}
-      </Button>
-    </template>
+    <div class="wecom-domain-proof" :aria-busy="pending">
+      <div class="wecom-domain-proof__body">
+        <div class="wecom-domain-proof__icon" aria-hidden="true">
+          <IconifyIcon icon="lucide:file-text" />
+        </div>
+        <div class="wecom-domain-proof__details">
+          <div class="wecom-domain-proof__title">
+            <template v-if="proof">
+              <a
+                class="wecom-domain-proof__filename"
+                :href="proof.url"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {{ proof.filename }}
+              </a>
+              <Tag color="success">
+                {{ $t("plugin.wecom-admin-login.config.domainProofStatusPublished") }}
+              </Tag>
+            </template>
+            <span v-else>
+              {{ $t("plugin.wecom-admin-login.config.domainProofStatusEmpty") }}
+            </span>
+          </div>
+          <p :id="guideId" class="wecom-domain-proof__guide">
+            {{
+              $t(proof
+                ? "plugin.wecom-admin-login.config.domainProofPublished"
+                : "plugin.wecom-admin-login.config.domainProofHelp")
+            }}
+          </p>
+        </div>
+      </div>
+      <template v-if="canConfigure">
+        <input
+          ref="fileInput"
+          class="wecom-domain-proof__input"
+          type="file"
+          hidden
+          accept=".txt,text/plain"
+          :disabled="blocked"
+          @change="chooseFile"
+        />
+        <Button
+          html-type="button"
+          :aria-describedby="guideId"
+          :disabled="blocked"
+          :loading="pending"
+          @click="fileInput?.click()"
+        >
+          <template v-if="!pending" #icon>
+            <IconifyIcon aria-hidden="true" icon="lucide:upload" />
+          </template>
+          {{ $t(`plugin.wecom-admin-login.config.${actionLabel}`) }}
+        </Button>
+      </template>
+    </div>
     <Alert
       v-if="errorKey"
-      class="mt-2"
+      class="wecom-domain-proof__error"
       type="error"
       show-icon
       :message="$t(`plugin.wecom-admin-login.config.${errorKey}`)"
     />
-    <Alert
-      v-if="proof"
-      class="mt-2"
-      type="info"
-      show-icon
-      :message="$t('plugin.wecom-admin-login.config.domainProofPublished')"
-    >
-      <template #description>
-        <a
-          class="break-all text-primary underline"
-          :href="proof.url"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {{ proof.url }}
-        </a>
-      </template>
-    </Alert>
   </Form.Item>
 </template>
+
+<style>
+.wecom-domain-proof {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.875rem;
+  border: 1px solid hsl(var(--border, 215 25% 90%));
+  border-radius: 0.5rem;
+  background: hsl(var(--muted, 210 40% 96%) / 45%);
+}
+
+.wecom-domain-proof__body {
+  display: flex;
+  flex: 1 1 16rem;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.wecom-domain-proof__icon {
+  display: grid;
+  flex: 0 0 2.25rem;
+  width: 2.25rem;
+  height: 2.25rem;
+  place-items: center;
+  border-radius: 0.5rem;
+  background: hsl(var(--primary, 221 83% 53%) / 10%);
+  color: hsl(var(--primary, 221 83% 53%));
+  font-size: 1.125rem;
+}
+
+.wecom-domain-proof__details {
+  min-width: 0;
+}
+
+.wecom-domain-proof__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  font-weight: 600;
+}
+
+.wecom-domain-proof__filename {
+  color: hsl(var(--primary, 221 83% 53%));
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.wecom-domain-proof__guide {
+  margin: 0.25rem 0 0;
+  color: hsl(var(--muted-foreground, 215 16% 40%));
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.wecom-domain-proof .wecom-domain-proof__input[hidden] {
+  display: none;
+}
+
+.wecom-domain-proof__error {
+  margin-top: 0.5rem;
+}
+</style>

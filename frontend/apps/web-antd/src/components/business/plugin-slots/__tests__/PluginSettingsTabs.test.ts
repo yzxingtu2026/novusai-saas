@@ -1,12 +1,9 @@
 // @vitest-environment happy-dom
 
 import { mount } from '@vue/test-utils';
-import { defineComponent, markRaw, nextTick } from 'vue';
+import { defineComponent, markRaw } from 'vue';
 
-import { createPinia, setActivePinia } from 'pinia';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { usePluginSlotsStore } from '#/stores/plugin-slots';
+import { describe, expect, it } from 'vitest';
 
 import PluginSettingsTabs from '../PluginSettingsTabs.vue';
 
@@ -45,13 +42,8 @@ const TabPaneStub = defineComponent({
 });
 
 describe('pluginSettingsTabs', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia());
-  });
-
-  it('renders plugin settings tabs and reacts to slot refresh', async () => {
-    const store = usePluginSlotsStore();
-    store.settingsTabs = [
+  it('selects the preferred tab when it arrives and reacts to slot refresh', async () => {
+    const tabs = [
       {
         component: markRaw(GeneralTab),
         name: 'general',
@@ -67,7 +59,7 @@ describe('pluginSettingsTabs', () => {
     ];
 
     const wrapper = mount(PluginSettingsTabs, {
-      props: { preferredTab: 'demo-plugin-security' },
+      props: { preferredTab: 'demo-plugin-security', tabs: tabs.slice(0, 1) },
       global: {
         stubs: {
           'a-tab-pane': TabPaneStub,
@@ -76,6 +68,10 @@ describe('pluginSettingsTabs', () => {
       },
     });
 
+    expect(wrapper.get('.tabs-stub').attributes('data-active-key')).toBe(
+      'demo-plugin-general',
+    );
+    await wrapper.setProps({ tabs });
     expect(wrapper.get('.tabs-stub').attributes('data-active-key')).toBe(
       'demo-plugin-security',
     );
@@ -88,15 +84,7 @@ describe('pluginSettingsTabs', () => {
       'Security Settings',
     );
 
-    store.settingsTabs = [
-      {
-        component: markRaw(SecurityTab),
-        name: 'security',
-        pluginName: 'demo-plugin',
-        title: 'Security',
-      },
-    ];
-    await nextTick();
+    await wrapper.setProps({ tabs: tabs.slice(1) });
 
     expect(wrapper.text()).not.toContain('General');
     expect(wrapper.text()).toContain('Security');
@@ -108,6 +96,7 @@ describe('pluginSettingsTabs', () => {
 
   it('renders nothing when no plugin settings tabs are registered', () => {
     const wrapper = mount(PluginSettingsTabs, {
+      props: { tabs: [] },
       global: {
         stubs: {
           'a-tab-pane': TabPaneStub,
