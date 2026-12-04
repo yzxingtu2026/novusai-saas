@@ -26,26 +26,30 @@ async function open(
     status,
     json: async () => ({ code: 0, data: { bound: false } }),
   }));
-  vi.stubGlobal('fetch', (path: string) =>
-    path === '/tenant/login-provider/binding'
-      ? binding()
-      : Promise.resolve({
-          ok: true,
-          status: 200,
-          json: async () => ({ code: 0, data: { available } }),
-        }),
-  );
+  const startBinding = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (path === '/tenant/login-provider/binding/start') {
+      return startBinding(init);
+    }
+    if (path === '/tenant/login-provider/binding') return binding();
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ code: 0, data: { available } }),
+    };
+  });
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ component: EMPTY_VIEW, path: '/tenant/profile' }],
   });
   await router.push(path);
   const wrapper = mount(WeComSecurity, {
+    attachTo: document.body,
     global: { plugins: [router] },
     props: { side: 'tenant' },
   });
   await flushPromises();
-  return { binding, wrapper };
+  return { binding, startBinding, wrapper };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -97,4 +101,53 @@ it('lets an administrator retry a temporary binding status failure', async () =>
     'password',
   );
   wrapper.unmount();
+});
+
+it.each(['typed', 'autofilled'])(
+  'submits the %s native password when the binding button is clicked',
+  async (mode) => {
+    const { startBinding, wrapper } = await open(
+      '/tenant/profile?tab=password',
+      {
+        available: true,
+        status: 200,
+      },
+    );
+    const input = wrapper.get<HTMLInputElement>('input#wecom-current-password');
+    const password = ' fixture password ';
+    try {
+      if (mode === 'typed') await input.setValue(password);
+      else input.element.value = password;
+      wrapper.get<HTMLButtonElement>('button[type="submit"]').element.click();
+      await flushPromises();
+
+      expect(startBinding).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          body: JSON.stringify({ password }),
+          method: 'POST',
+        }),
+      );
+      expect(input.element.value).toBe('');
+    } finally {
+      wrapper.unmount();
+    }
+  },
+);
+
+it('focuses the empty password field and explains the requirement without submitting', async () => {
+  const { startBinding, wrapper } = await open('/tenant/profile?tab=password', {
+    available: true,
+    status: 200,
+  });
+  try {
+    const input = wrapper.get('input#wecom-current-password');
+    wrapper.get<HTMLButtonElement>('button[type="submit"]').element.click();
+    await flushPromises();
+
+    expect(document.activeElement).toBe(input.element);
+    expect(wrapper.text()).toContain('shared.wecomLogin.passwordRequired');
+    expect(startBinding).not.toHaveBeenCalled();
+  } finally {
+    wrapper.unmount();
+  }
 });

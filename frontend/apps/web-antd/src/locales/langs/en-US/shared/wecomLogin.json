@@ -11,6 +11,7 @@
   "bound": "WeCom member bound",
   "unbound": "No WeCom member bound",
   "password": "Enter your current password for security verification",
+  "passwordRequired": "Enter your current account password.",
   "bind": "Bind WeCom",
   "bindFailed": "Binding could not start. Check your current password and the WeCom settings.",
   "remove": "Unbind",

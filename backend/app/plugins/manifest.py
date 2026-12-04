@@ -8,7 +8,15 @@ Parse and validate plugin.yaml files, converting YAML content into type-safe Pyt
 from pathlib import PurePosixPath
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from app.enums.agent import get_all_skill_types
 from app.enums.common import ResourceScopeEnum
@@ -563,6 +571,25 @@ class SettingsTabSchema(BaseModel):
     component: str
     title: I18nText = Field(default_factory=dict)
     scope: str = "tenant"
+    access_codes: list[str] = Field(default_factory=list)
+
+    @field_validator("access_codes")
+    @classmethod
+    def _normalize_settings_tab_access_codes(cls, codes: list[str]) -> list[str]:
+        normalized = [code.strip() for code in codes]
+        if not all(normalized):
+            raise ValueError(
+                "frontend.settings_tabs[*].access_codes cannot contain blank codes"
+            )
+        return list(dict.fromkeys(normalized))
+
+    @model_serializer(mode="wrap")
+    def _serialize_settings_tab(self, handler: SerializerFunctionWrapHandler) -> dict:
+        data = handler(self)
+        # Keep installed snapshots for tabs that predate this optional field valid.
+        if not self.access_codes:
+            data.pop("access_codes", None)
+        return data
 
     @field_validator("scope", mode="before")
     @classmethod

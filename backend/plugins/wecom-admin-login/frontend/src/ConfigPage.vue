@@ -37,8 +37,10 @@ interface ConnectionTest {
 const route = useRoute();
 const endpoint = computed(() => {
   const side = getPluginHostEndpoint(route.path);
+  const path = route.path.replace(/\/+$/u, "");
+  if (side === "tenant" && path === "/tenant/system-mgmt/configs") return side;
   return (side === "admin" || side === "tenant") &&
-    route.path.replace(/\/+$/u, "") === `/${side}/plugins/wecom-admin-login`
+    path === `/${side}/plugins/wecom-admin-login`
     ? side
     : null;
 });

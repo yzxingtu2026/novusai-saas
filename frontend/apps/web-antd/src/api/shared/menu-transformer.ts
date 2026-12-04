@@ -170,14 +170,14 @@ function transformMenuItem(
   if (item.icon) meta.icon = item.icon;
   if (item.sort_order !== undefined) meta.order = item.sort_order;
   if (item.hidden) meta.hideInMenu = item.hidden;
-  const accessCodes = Array.from(
-    new Set(
+  const accessCodes = [
+    ...new Set(
       [item.code, ...(Array.isArray(item.permissions) ? item.permissions : [])]
         .filter((code): code is string => typeof code === 'string')
         .map((code) => code.trim())
         .filter(Boolean),
     ),
-  );
+  ];
   if (accessCodes.length > 0) meta.accessCodes = accessCodes;
 
   if (item.meta?.ai) {
@@ -204,6 +204,8 @@ function transformMenuItem(
 
   // Transform route path (add endpoint prefix) / 转换路由路径
   const routePath = transformRoutePath(item.path, endpoint);
+  // Config groups change the query within the same tenant page.
+  if (routePath === '/tenant/system-mgmt/configs') meta.fullPathKey = false;
 
   // Build route item / 构建路由项
   const transformedComponent = transformComponentPath(item.component, endpoint);

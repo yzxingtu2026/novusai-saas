@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { LoginSide } from '#/api/shared/login-provider';
 
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
 import { useRoute } from 'vue-router';
 
 import {
@@ -30,6 +30,8 @@ const guidance = ref<
   'bindingUnavailable' | 'loadSecurityFailed' | 'signInRequired'
 >();
 const password = ref('');
+const passwordMissing = ref(false);
+const securitySection = useTemplateRef<HTMLElement>('securitySection');
 let active = true;
 
 function loginErrorStatus(error: unknown) {
@@ -75,10 +77,28 @@ onUnmounted(() => {
   password.value = '';
 });
 
-async function bind() {
-  if (!available.value || bound.value || busy.value || !password.value) return;
-  const currentPassword = password.value;
+function takeCurrentPassword() {
+  const input = securitySection.value?.querySelector<HTMLInputElement>(
+    'input[name="current_password"]',
+  );
+  if (!input?.value) {
+    passwordMissing.value = true;
+    input?.focus();
+    return;
+  }
+
+  const currentPassword = input.value;
+  // Password managers may fill the native input without updating Vue state.
+  input.value = '';
   password.value = '';
+  passwordMissing.value = false;
+  return currentPassword;
+}
+
+async function bind() {
+  if (!available.value || bound.value || busy.value) return;
+  const currentPassword = takeCurrentPassword();
+  if (!currentPassword) return;
   busy.value = true;
   try {
     const result = await loginProviderApi.startBinding(
@@ -107,9 +127,9 @@ async function bind() {
 }
 
 async function unbind() {
-  if (!bound.value || busy.value || !password.value) return;
-  const currentPassword = password.value;
-  password.value = '';
+  if (!bound.value || busy.value) return;
+  const currentPassword = takeCurrentPassword();
+  if (!currentPassword) return;
   busy.value = true;
   try {
     const result = await loginProviderApi.unbind(props.side, currentPassword);
@@ -139,6 +159,7 @@ async function unbind() {
 <template>
   <section
     v-if="available || bound || guidance"
+    ref="securitySection"
     class="mt-8 max-w-xl border-t pt-6"
   >
     <h3 class="mb-3 text-base font-semibold">
@@ -161,17 +182,23 @@ async function unbind() {
         bound ? $t('shared.wecomLogin.bound') : $t('shared.wecomLogin.unbound')
       }}
     </p>
-    <Form v-if="available || bound" layout="vertical" @finish="bind">
+    <Form v-if="available || bound" layout="vertical" @submit="bind">
       <Form.Item
         :label="$t('shared.wecomLogin.password')"
         html-for="wecom-current-password"
-        name="current_password"
+        :help="
+          passwordMissing ? $t('shared.wecomLogin.passwordRequired') : undefined
+        "
+        :validate-status="passwordMissing ? 'error' : undefined"
       >
         <Input.Password
           id="wecom-current-password"
           v-model:value="password"
+          name="current_password"
           autocomplete="current-password"
           :disabled="busy"
+          :aria-invalid="passwordMissing"
+          @input="passwordMissing = false"
         />
       </Form.Item>
       <Popconfirm
@@ -179,11 +206,11 @@ async function unbind() {
         :title="$t('shared.wecomLogin.removeConfirm')"
         @confirm="unbind"
       >
-        <Button :disabled="!password" :loading="busy" danger html-type="button">
+        <Button :loading="busy" danger html-type="button">
           {{ $t('shared.wecomLogin.remove') }}
         </Button>
       </Popconfirm>
-      <Button v-else :disabled="!password" :loading="busy" html-type="submit">
+      <Button v-else :loading="busy" type="primary" html-type="submit">
         {{ $t('shared.wecomLogin.bind') }}
       </Button>
     </Form>

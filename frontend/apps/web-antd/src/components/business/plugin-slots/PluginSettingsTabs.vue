@@ -3,6 +3,7 @@ import { ref, watch } from 'vue';
 
 import { usePluginSlotsStore } from '#/stores/plugin-slots';
 
+const props = defineProps<{ preferredTab?: string }>();
 const slotsStore = usePluginSlotsStore();
 const activeTab = ref<string>('');
 
@@ -11,15 +12,21 @@ function tabKey(tab: { name: string; pluginName: string }): string {
 }
 
 watch(
-  () => slotsStore.settingsTabs,
-  (tabs) => {
+  () => [slotsStore.settingsTabs, props.preferredTab] as const,
+  ([tabs, preferredTab], previous) => {
     if (tabs.length === 0) {
       activeTab.value = '';
       return;
     }
-    const existing = tabs.some((tab) => tabKey(tab) === activeTab.value);
+    const keys = tabs.map((tab) => tabKey(tab));
+    const preferred = preferredTab && keys.includes(preferredTab);
+    if (preferred && previous?.[1] !== preferredTab) {
+      activeTab.value = preferredTab;
+      return;
+    }
+    const existing = keys.includes(activeTab.value);
     if (!existing) {
-      activeTab.value = tabKey(tabs[0]!);
+      activeTab.value = preferred ? preferredTab : keys[0]!;
     }
   },
   { deep: true, immediate: true },

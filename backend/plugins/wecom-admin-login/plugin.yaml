@@ -38,6 +38,16 @@ extensions:
       scope: tenant
       actions: [view, configure]
   frontend:
+    settings_tabs:
+      - name: wecom-login-tenant-config
+        component: WeComTenantConfigPage
+        scope: tenant
+        title:
+          zh-CN: "企业微信登录"
+          en: "WeCom Login"
+        access_codes:
+          - "plugin.wecom-admin-login.wecom_login_config_tenant:view"
+          - "plugin.wecom-admin-login.wecom_login_config_tenant:configure"
     pages:
       - name: wecom-login-admin-config
         path: /admin/plugins/wecom-admin-login
@@ -57,12 +67,16 @@ extensions:
         path: /tenant/plugins/wecom-admin-login
         component: WeComTenantConfigPage
         scope: tenant
+        access_codes:
+          - "plugin.wecom-admin-login.wecom_login_config_tenant:view"
+          - "plugin.wecom-admin-login.wecom_login_config_tenant:configure"
         icon: "lucide:scan-face"
         title:
           zh-CN: "企业微信登录"
           en: "WeCom Login"
         menu:
           icon: "lucide:scan-face"
+          parent: system_mgmt
           sort_order: 81
           title:
             zh-CN: "企业微信登录"
