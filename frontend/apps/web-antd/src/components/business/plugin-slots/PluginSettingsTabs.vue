@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import { usePluginSlotsStore } from '#/stores/plugin-slots';
 
+const props = withDefaults(defineProps<{ excludeNames?: string[] }>(), {
+  excludeNames: () => [],
+});
 const slotsStore = usePluginSlotsStore();
+const visibleTabs = computed(() =>
+  slotsStore.settingsTabs.filter(
+    (tab) => !props.excludeNames.includes(tab.name),
+  ),
+);
 const activeTab = ref<string>('');
 
 function tabKey(tab: { name: string; pluginName: string }): string {
@@ -11,7 +19,7 @@ function tabKey(tab: { name: string; pluginName: string }): string {
 }
 
 watch(
-  () => slotsStore.settingsTabs,
+  visibleTabs,
   (tabs) => {
     if (tabs.length === 0) {
       activeTab.value = '';
@@ -27,10 +35,10 @@ watch(
 </script>
 
 <template>
-  <template v-if="slotsStore.settingsTabs.length > 0">
+  <template v-if="visibleTabs.length > 0">
     <a-tabs v-model:active-key="activeTab" class="plugin-settings-tabs">
       <a-tab-pane
-        v-for="tab in slotsStore.settingsTabs"
+        v-for="tab in visibleTabs"
         :key="tabKey(tab)"
         :tab="tab.title ?? tab.name"
       >

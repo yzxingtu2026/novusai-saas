@@ -563,6 +563,7 @@ class SettingsTabSchema(BaseModel):
     component: str
     title: I18nText = Field(default_factory=dict)
     scope: str = "tenant"
+    access_codes: list[str] = Field(default_factory=list)
 
     @field_validator("scope", mode="before")
     @classmethod

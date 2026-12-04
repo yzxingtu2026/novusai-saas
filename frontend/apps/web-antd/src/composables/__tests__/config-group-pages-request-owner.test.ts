@@ -5,14 +5,16 @@
 import type { Component, SetupContext } from 'vue';
 
 import { flushPromises, mount } from '@vue/test-utils';
-import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue';
+import { defineComponent, h, KeepAlive, markRaw, nextTick, ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
 import { Button, Modal, Spin } from 'ant-design-vue';
+import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ConfigForm from '#/components/business/config-form/index.vue';
 import ConfigGroupSidebar from '#/components/business/config-group-sidebar/index.vue';
+import { usePluginSlotsStore } from '#/stores/plugin-slots';
 import AdminConfigPage from '#/views/admin/system/configs/list.vue';
 import TenantConfigPage from '#/views/tenant/system/configs/list.vue';
 
@@ -169,15 +171,52 @@ async function createPage(
         default: () => (visible.value ? h(surface.page as Component) : null),
       }),
   });
+  const pinia = createPinia();
   const wrapper = mount(Host, {
-    global: { plugins: [router], directives: { access: () => {} } },
+    global: { plugins: [router, pinia], directives: { access: () => {} } },
   });
   wrappers.push(wrapper);
   await flushPromises();
-  return { wrapper, router, visible, requests, writes, groups };
+  return { wrapper, router, visible, requests, writes, groups, pinia };
 }
 
 type Page = Awaited<ReturnType<typeof createPage>>;
+it('opens the tenant WeCom setting inside System Config without a generic detail request', async () => {
+  const tenantSurface = surfaces[0];
+  if (!tenantSurface) throw new Error('Missing tenant surface');
+  const page = await createPage(tenantSurface);
+  const slots = usePluginSlotsStore(page.pinia);
+  slots.settingsTabs = [
+    {
+      component: markRaw({
+        render: () =>
+          h('div', { 'data-testid': 'wecom-settings' }, 'WeCom settings'),
+      }),
+      name: 'wecom-login-tenant-config',
+      pluginName: 'wecom-admin-login',
+      title: '企业微信登录',
+    },
+  ];
+  await nextTick();
+  const sidebar = page.wrapper.getComponent(ConfigGroupSidebar);
+  expect(sidebar.props('groups')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        code: 'plugin:wecom-admin-login',
+        displayName: '企业微信登录',
+      }),
+    ]),
+  );
+  await selectGroup(page, 'plugin:wecom-admin-login');
+  expect(page.wrapper.get('[data-testid="wecom-settings"]').text()).toBe(
+    'WeCom settings',
+  );
+  expect(transport.tenant.detail).toHaveBeenCalledTimes(1);
+  expect(transport.tenant.detail).not.toHaveBeenCalledWith(
+    'plugin:wecom-admin-login',
+  );
+});
+
 function saveButton(page: Page) {
   const button = page.wrapper
     .findAllComponents(Button)

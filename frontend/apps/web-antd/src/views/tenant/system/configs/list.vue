@@ -29,6 +29,7 @@ import ConfigGroupSidebar from '#/components/business/config-group-sidebar/index
 import PluginSettingsTabs from '#/components/business/plugin-slots/PluginSettingsTabs.vue';
 import { useConfigGroupRequestOwner } from '#/composables/use-config-group-request-owner';
 import { $t as t } from '#/locales';
+import { usePluginSlotsStore } from '#/stores/plugin-slots';
 
 // Storage config dedicated page (lazy-loaded) / 存储配置专用页面
 import TenantStoragePanel from '../storage/index.vue';
@@ -37,8 +38,18 @@ defineOptions({ name: 'TenantConfigList' });
 
 const CONFIG_GROUP_QUERY_KEY = 'group';
 const CONFIG_ITEM_QUERY_KEY = 'config';
+const WECOM_GROUP = 'plugin:wecom-admin-login';
 const route = useRoute();
 const router = useRouter();
+const pluginSlots = usePluginSlotsStore();
+const wecomTab = computed(() =>
+  pluginSlots.settingsTabs.find(
+    (tab) =>
+      tab.pluginName === 'wecom-admin-login' &&
+      tab.name === 'wecom-login-tenant-config' &&
+      Boolean(tab.component),
+  ),
+);
 
 const groups = ref<ConfigGroupListItemMeta[]>([]);
 const activeGroup = ref<string>('');
@@ -58,6 +69,11 @@ const { loading, saving, ready: formReady } = requestOwner;
 const activeGroupData = computed(() =>
   groups.value.find((g) => g.code === activeGroup.value),
 );
+const activeGroupTitle = computed(() => {
+  if (activeGroup.value === WECOM_GROUP) return wecomTab.value?.title ?? '';
+  const group = activeGroupData.value;
+  return group ? getGroupName(group) : '';
+});
 
 function getQueryStringParam(key: string): string {
   const value = route.query[key];
@@ -76,7 +92,7 @@ function getRequestedConfigKey(): string {
 function getResolvedRequestedGroupCode(): string | undefined {
   const requestedGroupCode = getRequestedGroupCode();
   if (!requestedGroupCode) return undefined;
-  return groups.value.some((group) => group.code === requestedGroupCode)
+  return groupNavItems.value.some((group) => group.code === requestedGroupCode)
     ? requestedGroupCode
     : undefined;
 }
@@ -183,19 +199,33 @@ const sortedGroups = computed(() =>
   groups.value.toSorted((a, b) => (a.sort_order || 0) - (b.sort_order || 0)),
 );
 
-const groupNavItems = computed(() =>
-  sortedGroups.value.map((group) => ({
+const groupNavItems = computed(() => {
+  const items = sortedGroups.value.map((group) => ({
     ...group,
     displayDesc: getGroupDesc(group),
     displayName: getGroupName(group),
-  })),
-);
+  }));
+  if (wecomTab.value) {
+    items.push({
+      code: WECOM_GROUP,
+      displayDesc: '',
+      displayName: wecomTab.value.title ?? 'WeCom Login',
+      icon: 'lucide:scan-face',
+      sort_order: 999,
+      config_count: 0,
+    });
+  }
+  return items;
+});
 
 async function activateGroup(
   code: string,
   options?: { configKey?: string; syncRoute?: boolean },
 ) {
-  const request = requestOwner.select(code, code !== 'tenant_storage');
+  const request = requestOwner.select(
+    code,
+    code !== 'tenant_storage' && code !== WECOM_GROUP,
+  );
   if (!request) return;
   activeGroup.value = code;
   configs.value = [];
@@ -203,7 +233,7 @@ async function activateGroup(
     await syncRouteSelection(code, options?.configKey);
   }
   if (!requestOwner.isCurrent(request)) return;
-  if (code === 'tenant_storage') {
+  if (code === 'tenant_storage' || code === WECOM_GROUP) {
     return;
   }
   await loadGroupDetail(request);
@@ -217,9 +247,9 @@ async function loadGroups() {
     const result = await getTenantConfigGroupsApi();
     if (!requestOwner.isPageCurrent(owner)) return;
     groups.value = result;
-    if (groups.value.length > 0) {
+    if (groupNavItems.value.length > 0) {
       // Pick first group by sort_order / 按 sort_order 取第一个组
-      const sorted = groups.value.toSorted(
+      const sorted = groupNavItems.value.toSorted(
         (a, b) => (a.sort_order || 0) - (b.sort_order || 0),
       );
       const firstGroup = sorted[0];
@@ -307,6 +337,14 @@ onMounted(() => {
   loadGroups();
   window.addEventListener('beforeunload', beforeUnloadHandler);
 });
+watch(wecomTab, () => {
+  if (getRequestedGroupCode() === WECOM_GROUP && wecomTab.value) {
+    void applyRouteSelection();
+  } else if (!wecomTab.value && activeGroup.value === WECOM_GROUP) {
+    const firstGroup = sortedGroups.value[0];
+    if (firstGroup) void activateGroup(firstGroup.code);
+  }
+});
 let isInitialMount = true;
 onActivated(() => {
   if (isInitialMount) {
@@ -363,14 +401,14 @@ onBeforeUnmount(() => {
         }"
       >
         <template #title>
-          <span>{{
-            activeGroupData ? getGroupName(activeGroupData) : ''
-          }}</span>
+          <span>{{ activeGroupTitle }}</span>
         </template>
         <template #extra>
           <!-- Storage group save button managed inside storage component, hidden here / 存储配置组保存按钮在存储组件内部管理 -->
           <Button
-            v-if="activeGroup !== 'tenant_storage'"
+            v-if="
+              activeGroup !== 'tenant_storage' && activeGroup !== WECOM_GROUP
+            "
             type="primary"
             v-access:code="['tenant_config:update']"
             :loading="saving"
@@ -387,9 +425,15 @@ onBeforeUnmount(() => {
         <Spin :spinning="loading">
           <!-- tenant_storage group uses dedicated storage config component / 专用存储配置组件 -->
           <TenantStoragePanel v-if="activeGroup === 'tenant_storage'" />
+          <component
+            :is="wecomTab.component"
+            v-else-if="activeGroup === WECOM_GROUP && wecomTab?.component"
+          />
           <div v-else-if="activeGroup && formReady" class="max-w-[800px]">
             <ConfigForm ref="formRef" :configs="configs" />
-            <PluginSettingsTabs />
+            <PluginSettingsTabs
+              :exclude-names="['wecom-login-tenant-config']"
+            />
           </div>
           <Empty
             v-else-if="!activeGroup"

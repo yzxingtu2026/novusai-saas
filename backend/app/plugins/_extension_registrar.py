@@ -379,6 +379,7 @@ def register_all_extensions(
             component=tab.component,
             title=tab.title,
             scope=tab.scope,
+            access_codes=tab.access_codes,
             **slot_common,
         )
 

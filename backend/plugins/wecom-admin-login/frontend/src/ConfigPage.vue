@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 
-import { $t, getPluginHostEndpoint, requestClient } from "@novus/plugin-shared";
+import { $t, requestClient } from "@novus/plugin-shared";
 import {
   Alert,
   Button,
@@ -36,11 +36,13 @@ interface ConnectionTest {
 
 const route = useRoute();
 const endpoint = computed(() => {
-  const side = getPluginHostEndpoint(route.path);
-  return (side === "admin" || side === "tenant") &&
-    route.path.replace(/\/+$/u, "") === `/${side}/plugins/wecom-admin-login`
-    ? side
-    : null;
+  const path = route.path.replace(/\/+$/u, "");
+  if (path === "/admin/plugins/wecom-admin-login") return "admin";
+  if (
+    path === "/tenant/plugins/wecom-admin-login" ||
+    path === "/tenant/system-mgmt/configs"
+  ) return "tenant";
+  return null;
 });
 const base = computed(() =>
   endpoint.value ? `/${endpoint.value}/login-provider` : "",
