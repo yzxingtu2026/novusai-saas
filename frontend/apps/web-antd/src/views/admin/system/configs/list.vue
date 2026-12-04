@@ -35,6 +35,7 @@ import ConfigGroupSidebar from '#/components/business/config-group-sidebar/index
 import PluginSettingsTabs from '#/components/business/plugin-slots/PluginSettingsTabs.vue';
 import { useConfigGroupRequestOwner } from '#/composables/use-config-group-request-owner';
 import { $t as t } from '#/locales';
+import { usePluginSlotsStore } from '#/stores/plugin-slots';
 
 // Platform storage config dedicated panel / 平台存储配置专用面板
 import PlatformStoragePanel from './modules/PlatformStoragePanel.vue';
@@ -44,8 +45,11 @@ defineOptions({ name: 'SystemConfigList' });
 const CONFIG_GROUP_QUERY_KEY = 'group';
 const CONFIG_ITEM_QUERY_KEY = 'config';
 const PLATFORM_SSL_GROUP_CODE = 'platform_ssl';
+const PLUGIN_SETTINGS_GROUP = 'plugin-settings';
+const PLUGIN_SETTINGS_TAB_QUERY_KEY = 'tab';
 const route = useRoute();
 const router = useRouter();
+const slotsStore = usePluginSlotsStore();
 
 const generatingKey = ref(false);
 async function onGenerateFernetKey(setValue: (v: string) => void) {
@@ -84,6 +88,10 @@ const requestOwner = useConfigGroupRequestOwner({
   },
 });
 const { loading, saving, ready: formReady } = requestOwner;
+const hasPluginSettings = computed(() => slotsStore.settingsTabs.length > 0);
+const isPluginSettingsGroup = computed(
+  () => activeGroup.value === PLUGIN_SETTINGS_GROUP,
+);
 
 function getQueryStringParam(key: string): string {
   const value = route.query[key];
@@ -99,9 +107,18 @@ function getRequestedConfigKey(): string {
   return getQueryStringParam(CONFIG_ITEM_QUERY_KEY);
 }
 
+function getRequestedPluginSettingsTab(): string {
+  const value = route.query[PLUGIN_SETTINGS_TAB_QUERY_KEY];
+  if (Array.isArray(value)) return value[0] ? String(value[0]) : '';
+  return value ? String(value) : '';
+}
+
 function getResolvedRequestedGroupCode(): string | undefined {
   const requestedGroupCode = getRequestedGroupCode();
   if (!requestedGroupCode) return undefined;
+  if (requestedGroupCode === PLUGIN_SETTINGS_GROUP) {
+    return hasPluginSettings.value ? PLUGIN_SETTINGS_GROUP : undefined;
+  }
   return groups.value.some((group) => group.code === requestedGroupCode)
     ? requestedGroupCode
     : undefined;
@@ -119,6 +136,9 @@ async function syncRouteSelection(groupCode: string, configKey?: string) {
     ...route.query,
     [CONFIG_GROUP_QUERY_KEY]: groupCode,
   };
+  if (groupCode !== PLUGIN_SETTINGS_GROUP) {
+    Reflect.deleteProperty(query, PLUGIN_SETTINGS_TAB_QUERY_KEY);
+  }
   if (configKey) {
     query[CONFIG_ITEM_QUERY_KEY] = configKey;
   } else {
@@ -221,19 +241,35 @@ const sortedGroups = computed(() =>
   groups.value.toSorted((a, b) => (a.sort_order || 0) - (b.sort_order || 0)),
 );
 
-const groupNavItems = computed(() =>
-  sortedGroups.value.map((group) => ({
+const groupNavItems = computed(() => [
+  ...sortedGroups.value.map((group) => ({
     ...group,
     displayDesc: getGroupDesc(group),
     displayName: getGroupName(group),
   })),
-);
+  ...(hasPluginSettings.value
+    ? [
+        {
+          code: PLUGIN_SETTINGS_GROUP,
+          config_count: 0,
+          displayDesc: '',
+          displayName: t('shared.config.page.plugin_settings'),
+          icon: 'lucide:puzzle',
+          sort_order: Number.MAX_SAFE_INTEGER,
+        },
+      ]
+    : []),
+]);
 
 async function activateGroup(
   code: string,
   options?: { configKey?: string; syncRoute?: boolean },
 ) {
-  const request = requestOwner.select(code, code !== 'platform_storage');
+  if (code === PLUGIN_SETTINGS_GROUP && !hasPluginSettings.value) return;
+  const request = requestOwner.select(
+    code,
+    !['platform_storage', PLUGIN_SETTINGS_GROUP].includes(code),
+  );
   if (!request) return;
   activeGroup.value = code;
   configs.value = [];
@@ -242,7 +278,7 @@ async function activateGroup(
     await syncRouteSelection(code, options?.configKey);
   }
   if (!requestOwner.isCurrent(request)) return;
-  if (code === 'platform_storage') {
+  if (['platform_storage', PLUGIN_SETTINGS_GROUP].includes(code)) {
     return;
   }
   await loadGroupDetail(request);
@@ -256,15 +292,15 @@ async function loadGroups() {
     const result = await getAdminConfigGroupsApi();
     if (!requestOwner.isPageCurrent(owner)) return;
     groups.value = result;
-    if (groups.value.length > 0) {
+    if (groups.value.length > 0 || hasPluginSettings.value) {
       // Pick first group by sort_order / 按 sort_order 取第一个组
       const sorted = groups.value.toSorted(
         (a, b) => (a.sort_order || 0) - (b.sort_order || 0),
       );
       const firstGroup = sorted[0];
-      if (!firstGroup) return;
       const requestedGroupCode = getResolvedRequestedGroupCode();
-      const initialGroupCode = requestedGroupCode || firstGroup.code;
+      const initialGroupCode =
+        requestedGroupCode || firstGroup?.code || PLUGIN_SETTINGS_GROUP;
       await activateGroup(initialGroupCode, {
         configKey:
           requestedGroupCode === initialGroupCode
@@ -392,11 +428,25 @@ watch(
   () => [
     route.query[CONFIG_GROUP_QUERY_KEY],
     route.query[CONFIG_ITEM_QUERY_KEY],
+    route.query[PLUGIN_SETTINGS_TAB_QUERY_KEY],
   ],
   () => {
     void applyRouteSelection();
   },
 );
+watch(hasPluginSettings, (available) => {
+  if (!requestOwner.capturePage()) return;
+  if (!available && isPluginSettingsGroup.value) {
+    const fallbackGroup = groups.value[0]?.code;
+    if (fallbackGroup) void activateGroup(fallbackGroup);
+  } else if (
+    available &&
+    !isPluginSettingsGroup.value &&
+    getRequestedGroupCode() === PLUGIN_SETTINGS_GROUP
+  ) {
+    void activateGroup(PLUGIN_SETTINGS_GROUP);
+  }
+});
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnloadHandler);
 });
@@ -425,11 +475,16 @@ onBeforeUnmount(() => {
       >
         <template #title>
           <span>{{
-            activeGroupData ? getGroupName(activeGroupData) : ''
+            isPluginSettingsGroup
+              ? t('shared.config.page.plugin_settings')
+              : activeGroupData
+                ? getGroupName(activeGroupData)
+                : ''
           }}</span>
         </template>
         <template #extra>
           <Button
+            v-if="!isPluginSettingsGroup"
             type="primary"
             v-access:code="['platform_config:update']"
             :loading="
@@ -456,6 +511,10 @@ onBeforeUnmount(() => {
           <PlatformStoragePanel
             v-if="activeGroup === 'platform_storage'"
             ref="storagePanelRef"
+          />
+          <PluginSettingsTabs
+            v-else-if="isPluginSettingsGroup"
+            :preferred-tab="getRequestedPluginSettingsTab()"
           />
           <div v-else-if="activeGroup && formReady" class="max-w-[800px]">
             <Alert
@@ -489,7 +548,6 @@ onBeforeUnmount(() => {
                 </Button>
               </template>
             </ConfigForm>
-            <PluginSettingsTabs />
           </div>
           <Empty
             v-else-if="!activeGroup"

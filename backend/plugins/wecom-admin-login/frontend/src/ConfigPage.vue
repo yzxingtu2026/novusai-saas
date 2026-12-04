@@ -16,7 +16,11 @@ import {
   Switch,
 } from "ant-design-vue";
 
-import { configRequestOptions, connectionMessage, requestFailure } from "./config-request";
+import {
+  configRequestOptions,
+  connectionMessage,
+  requestFailure,
+} from "./config-request";
 import { readPublishedDomainProof } from "./domain-proof";
 import DomainProofUpload from "./DomainProofUpload.vue";
 
@@ -45,7 +49,7 @@ const route = useRoute();
 const endpoint = computed(() => {
   const side = getPluginHostEndpoint(route.path);
   const path = route.path.replace(/\/+$/u, "");
-  if (side === "tenant" && path === "/tenant/system-mgmt/configs") return side;
+  if (side && path === `/${side}/system-mgmt/configs`) return side;
   return (side === "admin" || side === "tenant") &&
     path === `/${side}/plugins/wecom-admin-login`
     ? side
@@ -66,9 +70,11 @@ const form = ref(emptyForm());
 let active = true;
 
 function hasConfigAccess(side: "admin" | "tenant") {
-  const shared = (window as unknown as {
-    NovusPluginShared?: { hasAccessByCodes?: (codes: string[]) => boolean };
-  }).NovusPluginShared;
+  const shared = (
+    window as unknown as {
+      NovusPluginShared?: { hasAccessByCodes?: (codes: string[]) => boolean };
+    }
+  ).NovusPluginShared;
   if (typeof shared?.hasAccessByCodes !== "function") return false;
 
   const resource =
@@ -96,8 +102,8 @@ const identityChanged = computed(() => {
   const saved = info.value?.config;
   return Boolean(
     saved &&
-      (form.value.corp_id.trim() !== saved.corp_id ||
-        form.value.agent_id.trim() !== saved.agent_id),
+    (form.value.corp_id.trim() !== saved.corp_id ||
+      form.value.agent_id.trim() !== saved.agent_id),
   );
 });
 const hasReplacementSecret = computed(() => Boolean(form.value.secret.trim()));
@@ -204,7 +210,8 @@ function retryLoad() {
 
 async function save() {
   const path = base.value;
-  if (!path || !canConfigure.value || !canSave.value || requestBusy.value) return;
+  if (!path || !canConfigure.value || !canSave.value || requestBusy.value)
+    return;
   busy.value = "save";
   feedback.value = undefined;
   const { agent_id, callback_host, corp_id, enabled, secret } = form.value;
@@ -227,7 +234,10 @@ async function save() {
     }
   } catch (error) {
     if (active && path === base.value)
-      feedback.value = { key: requestFailure(error, "saveFailed"), type: "error" };
+      feedback.value = {
+        key: requestFailure(error, "saveFailed"),
+        type: "error",
+      };
   } finally {
     busy.value = undefined;
   }
@@ -247,10 +257,16 @@ async function testConnection() {
     if (!active || path !== base.value) return;
     feedback.value = result.credentials_valid
       ? { key: "credentialOk", type: "success" }
-      : { key: connectionMessage(result.reason, "credentialFail"), type: "error" };
+      : {
+          key: connectionMessage(result.reason, "credentialFail"),
+          type: "error",
+        };
   } catch (error) {
     if (active && path === base.value)
-      feedback.value = { key: requestFailure(error, "credentialFail"), type: "error" };
+      feedback.value = {
+        key: requestFailure(error, "credentialFail"),
+        type: "error",
+      };
   } finally {
     busy.value = undefined;
   }
@@ -259,7 +275,9 @@ async function testConnection() {
 function applyDomainProof(proof: DomainProof) {
   const config = info.value;
   if (!active || !config || form.value.callback_host !== proof.host) return;
-  const proofs = Array.isArray(config.domain_proofs) ? config.domain_proofs : [];
+  const proofs = Array.isArray(config.domain_proofs)
+    ? config.domain_proofs
+    : [];
   config.domain_proofs = [
     ...proofs.filter((existing) => existing?.host !== proof.host),
     proof,
@@ -312,9 +330,15 @@ async function copyCallbackDomain() {
           </a>
         </div>
         <ol class="list-decimal space-y-2 pl-5 leading-relaxed">
-          <li>{{ $t("plugin.wecom-admin-login.config.setupGetCredentials") }}</li>
-          <li>{{ $t("plugin.wecom-admin-login.config.setupAppVisibility") }}</li>
-          <li>{{ $t("plugin.wecom-admin-login.config.setupCallbackDomain") }}</li>
+          <li>
+            {{ $t("plugin.wecom-admin-login.config.setupGetCredentials") }}
+          </li>
+          <li>
+            {{ $t("plugin.wecom-admin-login.config.setupAppVisibility") }}
+          </li>
+          <li>
+            {{ $t("plugin.wecom-admin-login.config.setupCallbackDomain") }}
+          </li>
           <li>{{ $t("plugin.wecom-admin-login.config.setupTrustedIp") }}</li>
           <li>{{ $t("plugin.wecom-admin-login.config.setupTestAndBind") }}</li>
         </ol>
@@ -352,7 +376,11 @@ async function copyCallbackDomain() {
           <Input v-model:value="form.agent_id" inputmode="numeric" />
         </Form.Item>
         <Form.Item
-          :extra="identityChanged ? $t('plugin.wecom-admin-login.config.secretForNewIdentity') : $t('plugin.wecom-admin-login.config.findSecret')"
+          :extra="
+            identityChanged
+              ? $t('plugin.wecom-admin-login.config.secretForNewIdentity')
+              : $t('plugin.wecom-admin-login.config.findSecret')
+          "
           :label="$t('plugin.wecom-admin-login.config.secret')"
           name="secret"
         >
@@ -368,7 +396,9 @@ async function copyCallbackDomain() {
         </Form.Item>
         <Form.Item
           :extra="
-            domains.length === 0 ? $t('plugin.wecom-admin-login.config.noDomain') : undefined
+            domains.length === 0
+              ? $t('plugin.wecom-admin-login.config.noDomain')
+              : undefined
           "
           :label="$t('plugin.wecom-admin-login.config.domain')"
           name="callback_host"
@@ -381,7 +411,10 @@ async function copyCallbackDomain() {
             "
           />
         </Form.Item>
-        <Form.Item v-if="callbackUrl" :label="$t('plugin.wecom-admin-login.config.callback')">
+        <Form.Item
+          v-if="callbackUrl"
+          :label="$t('plugin.wecom-admin-login.config.callback')"
+        >
           <div class="flex flex-wrap items-center gap-2 break-all">
             <span>{{ callbackUrl }}</span>
             <Button size="small" @click="copyCallbackDomain">
@@ -400,7 +433,10 @@ async function copyCallbackDomain() {
           @published="applyDomainProof"
           @uploading="proofUploading = $event"
         />
-        <Form.Item :label="$t('plugin.wecom-admin-login.config.enabled')" name="enabled">
+        <Form.Item
+          :label="$t('plugin.wecom-admin-login.config.enabled')"
+          name="enabled"
+        >
           <Switch v-model:checked="form.enabled" />
         </Form.Item>
         <div v-if="canConfigure" class="flex flex-wrap gap-2">

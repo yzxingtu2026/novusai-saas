@@ -12,7 +12,6 @@ from app.plugins.lifecycle import PluginLifecycle
 from app.plugins.loader import PluginLoader
 from app.plugins.manifest import SettingsTabSchema
 from app.plugins.registry import ExtensionRegistry
-from app.rbac.registry import permission_registry
 
 
 @pytest.fixture
@@ -37,7 +36,7 @@ def test_manifest_uses_manual_tenant_entitlement(extension_registry) -> None:
     )
 
 
-def test_tenant_settings_tab_uses_wecom_actions_and_keeps_legacy_navigation(
+def test_settings_tabs_and_legacy_routes_share_wecom_actions(
     extension_registry,
 ) -> None:
     """Behavioral: register actual manifest, then project settings by access code."""
@@ -45,13 +44,15 @@ def test_tenant_settings_tab_uses_wecom_actions_and_keeps_legacy_navigation(
     register_all_extensions(extension_registry, manifest, manifest.name)
     grouped = extension_registry.get_frontend_slots_grouped(scope="tenant")
     admin = extension_registry.get_frontend_slots_grouped(scope="admin")
-    assert admin["settings_tabs"] == []
-
-    menu_code = "menu:tenant.plugin_wecom_admin_login_wecom-login-tenant-config"
-    permission = permission_registry.get(menu_code)
-    assert permission is not None
-    assert permission.parent_code == "menu:tenant.system_mgmt"
-    assert permission.path == "/tenant/plugins/wecom-admin-login"
+    assert [tab["component"] for tab in admin["settings_tabs"]] == [
+        "WeComAdminConfigPage"
+    ]
+    assert admin["pages"][0]["component"] == "WeComLegacyConfigRedirect"
+    assert admin["pages"][0]["path"] == "/admin/plugins/wecom-admin-login"
+    assert grouped["pages"][0]["component"] == "WeComLegacyConfigRedirect"
+    assert grouped["pages"][0]["path"] == "/tenant/plugins/wecom-admin-login"
+    assert all(page.menu is None for page in manifest.extensions.frontend.pages)
+    assert extension_registry.get_plugin_menus(manifest.name) == []
 
     config = "plugin.wecom-admin-login.wecom_login_config_tenant"
     for action in ("view", "configure"):
@@ -61,12 +62,41 @@ def test_tenant_settings_tab_uses_wecom_actions_and_keeps_legacy_navigation(
         assert [tab["component"] for tab in visible["settings_tabs"]] == [
             "WeComTenantConfigPage"
         ]
-        assert [page["path"] for page in visible["pages"]] == [permission.path]
+        assert [page["path"] for page in visible["pages"]] == [
+            "/tenant/plugins/wecom-admin-login"
+        ]
+        assert [page["component"] for page in visible["pages"]] == [
+            "WeComLegacyConfigRedirect"
+        ]
 
     visible = filter_grouped_plugin_slots_by_permission_codes(
-        grouped, {menu_code, "tenant_config:groups"}
+        grouped, {"tenant_config:groups"}
     )
     assert visible["settings_tabs"] == []
+    assert visible["pages"] == []
+    visible = filter_grouped_plugin_slots_by_permission_codes(
+        grouped,
+        {"menu:tenant.plugin_wecom_admin_login_wecom-login-tenant-config"},
+    )
+    assert visible["settings_tabs"] == []
+    assert visible["pages"] == []
+
+    for action in ("view", "configure"):
+        visible = filter_grouped_plugin_slots_by_permission_codes(
+            admin, {f"plugin.wecom-admin-login.wecom_login_config:{action}"}
+        )
+        assert [tab["component"] for tab in visible["settings_tabs"]] == [
+            "WeComAdminConfigPage"
+        ]
+        assert [page["component"] for page in visible["pages"]] == [
+            "WeComLegacyConfigRedirect"
+        ]
+    visible = filter_grouped_plugin_slots_by_permission_codes(
+        admin,
+        {"menu:admin.plugin_wecom_admin_login_wecom-login-admin-config"},
+    )
+    assert visible["settings_tabs"] == []
+    assert visible["pages"] == []
 
 
 def test_existing_settings_tab_snapshot_keeps_its_serialized_shape() -> None:

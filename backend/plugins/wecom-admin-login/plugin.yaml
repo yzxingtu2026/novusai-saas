@@ -39,6 +39,15 @@ extensions:
       actions: [view, configure]
   frontend:
     settings_tabs:
+      - name: wecom-login-admin-config
+        component: WeComAdminConfigPage
+        scope: admin
+        title:
+          zh-CN: "企业微信登录"
+          en: "WeCom Login"
+        access_codes:
+          - "plugin.wecom-admin-login.wecom_login_config:view"
+          - "plugin.wecom-admin-login.wecom_login_config:configure"
       - name: wecom-login-tenant-config
         component: WeComTenantConfigPage
         scope: tenant
@@ -51,36 +60,24 @@ extensions:
     pages:
       - name: wecom-login-admin-config
         path: /admin/plugins/wecom-admin-login
-        component: WeComAdminConfigPage
+        component: WeComLegacyConfigRedirect
         scope: admin
-        icon: "lucide:scan-face"
         title:
           zh-CN: "企业微信登录"
           en: "WeCom Login"
-        menu:
-          icon: "lucide:scan-face"
-          sort_order: 81
-          title:
-            zh-CN: "企业微信登录"
-            en: "WeCom Login"
+        access_codes:
+          - "plugin.wecom-admin-login.wecom_login_config:view"
+          - "plugin.wecom-admin-login.wecom_login_config:configure"
       - name: wecom-login-tenant-config
         path: /tenant/plugins/wecom-admin-login
-        component: WeComTenantConfigPage
+        component: WeComLegacyConfigRedirect
         scope: tenant
         access_codes:
           - "plugin.wecom-admin-login.wecom_login_config_tenant:view"
           - "plugin.wecom-admin-login.wecom_login_config_tenant:configure"
-        icon: "lucide:scan-face"
         title:
           zh-CN: "企业微信登录"
           en: "WeCom Login"
-        menu:
-          icon: "lucide:scan-face"
-          parent: system_mgmt
-          sort_order: 81
-          title:
-            zh-CN: "企业微信登录"
-            en: "WeCom Login"
     dev:
       entry: "src/index.ts"
     release:

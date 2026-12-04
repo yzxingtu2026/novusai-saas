@@ -4,7 +4,7 @@ import type { DomainProof } from "./domain-proof";
 import { computed, onBeforeUnmount, ref } from "vue";
 
 import { $t, requestClient } from "@novus/plugin-shared";
-import { Alert, Button, Form } from "ant-design-vue";
+import { Alert, Button, Form, Upload } from "ant-design-vue";
 
 import { configRequestOptions, requestFailure } from "./config-request";
 import { isOwnershipProofFile, readPublishedDomainProof } from "./domain-proof";
@@ -23,7 +23,6 @@ const emit = defineEmits<{
 }>();
 
 const requestOptions = configRequestOptions();
-const proofInput = ref<HTMLInputElement>();
 const pending = ref(false);
 const errorKey = ref<string>();
 const blocked = computed(() => props.disabled || pending.value);
@@ -38,14 +37,6 @@ onBeforeUnmount(() => {
   active = false;
   if (pending.value) setPending(false);
 });
-
-function chooseFile(event: Event) {
-  const input = event.currentTarget;
-  if (!(input instanceof HTMLInputElement)) return;
-  const file = input.files?.item(0);
-  input.value = "";
-  if (file) void upload(file);
-}
 
 async function upload(file: File) {
   if (!props.canConfigure || blocked.value) return;
@@ -88,6 +79,11 @@ async function upload(file: File) {
     if (active) setPending(false);
   }
 }
+
+function beforeUpload(file: File) {
+  void upload(file);
+  return false;
+}
 </script>
 
 <template>
@@ -96,28 +92,22 @@ async function upload(file: File) {
       <p class="mb-2 text-sm text-muted-foreground">
         {{ $t("plugin.wecom-admin-login.config.domainProofHelp") }}
       </p>
-      <input
-        ref="proofInput"
-        hidden
-        type="file"
+      <Upload
         accept=".txt,text/plain"
+        :before-upload="beforeUpload"
         :disabled="blocked"
-        @change="chooseFile"
-      />
-      <Button
-        html-type="button"
-        :disabled="blocked"
-        :loading="pending"
-        @click="proofInput?.click()"
+        :show-upload-list="false"
       >
-        {{
-          $t(
-            proof
-              ? "plugin.wecom-admin-login.config.replaceDomainProof"
-              : "plugin.wecom-admin-login.config.uploadDomainProof",
-          )
-        }}
-      </Button>
+        <Button html-type="button" :disabled="blocked" :loading="pending">
+          {{
+            $t(
+              proof
+                ? "plugin.wecom-admin-login.config.replaceDomainProof"
+                : "plugin.wecom-admin-login.config.uploadDomainProof",
+            )
+          }}
+        </Button>
+      </Upload>
     </template>
     <Alert
       v-if="errorKey"
@@ -140,8 +130,11 @@ async function upload(file: File) {
           target="_blank"
           rel="noopener noreferrer"
         >
-          {{ proof.url }}
+          {{ proof.filename }}
         </a>
+        <p class="mt-2 break-words text-sm text-muted-foreground">
+          {{ $t("plugin.wecom-admin-login.config.domainProofNextStep") }}
+        </p>
       </template>
     </Alert>
   </Form.Item>
