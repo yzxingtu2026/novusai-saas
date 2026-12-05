@@ -44,6 +44,7 @@ def _make_tenant_admin(**overrides):
         "email": "admin@tenant.com",
         "password_hash": "hashed_password",
         "is_active": True,
+        "session_revocation_epoch": 0,
         "login_fail_count": 0,
         "last_fail_at": None,
         "locked_until": None,
@@ -423,6 +424,7 @@ class TestTenantAdminDevBootstrap:
         mock_db.execute.side_effect = [
             make_scalar_result(tenant),
             make_scalar_result(tenant_admin),
+            make_scalar_result(tenant_admin),
             make_scalar_result(tenant),
         ]
         service = AuthService(mock_db)
@@ -533,6 +535,7 @@ class TestTenantAdminLogin:
         inactive_tenant = _make_tenant(is_active=False)
         mock_db.execute.side_effect = [
             make_scalars_result([tenant_admin]),
+            make_scalar_result(tenant_admin),
             make_scalar_result(inactive_tenant),
         ]
         service = AuthService(mock_db)
@@ -550,7 +553,6 @@ class TestTenantAdminLogin:
                 new_callable=AsyncMock,
                 return_value=False,
             ),
-            patch.object(service, "_reset_login_failures", new_callable=AsyncMock),
             patch(
                 "app.services.common.auth_service.verify_password",
                 return_value=True,
@@ -572,7 +574,10 @@ class TestTenantAdminLogin:
 
         tenant_admin = _make_tenant_admin(id=7, tenant_id=3)
         tenant = _make_tenant(id=3, code="acme")
-        mock_db.execute.return_value = make_scalar_result(tenant)
+        mock_db.execute.side_effect = [
+            make_scalar_result(tenant_admin),
+            make_scalar_result(tenant),
+        ]
         service = AuthService(mock_db)
 
         with (
@@ -622,6 +627,7 @@ class TestTenantAdminLogin:
                 "tenant_id": tenant_admin.tenant_id,
                 REFRESH_TOKEN_FAMILY_CLAIM: family_id,
                 "tenant_session_epoch": tenant.session_revocation_epoch,
+                "tenant_admin_session_epoch": tenant_admin.session_revocation_epoch,
             },
         )
         mock_create_refresh_token.assert_called_once_with(
@@ -631,6 +637,7 @@ class TestTenantAdminLogin:
                 "tenant_id": tenant_admin.tenant_id,
                 REFRESH_TOKEN_FAMILY_CLAIM: family_id,
                 "tenant_session_epoch": tenant.session_revocation_epoch,
+                "tenant_admin_session_epoch": tenant_admin.session_revocation_epoch,
             },
         )
 
@@ -702,6 +709,7 @@ class TestTenantAdminImpersonation:
                 "tenant_id": tenant.id,
                 "impersonated_by": platform_admin.id,
                 "tenant_session_epoch": tenant.session_revocation_epoch,
+                "tenant_admin_session_epoch": tenant_owner.session_revocation_epoch,
                 "impersonate_role_id": 9,
             },
         )

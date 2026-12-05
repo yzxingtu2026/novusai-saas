@@ -116,10 +116,10 @@ async def tenant_socket_session_is_current(session: dict[str, Any] | None) -> bo
 
     from app.core.database import async_session_factory
     from app.core.security import (
-        TENANT_SESSION_EPOCH_CLAIM,
         TOKEN_SCOPE_TENANT_ADMIN,
         TOKEN_SCOPE_TENANT_USER,
         normalize_positive_subject_id,
+        tenant_admin_session_epoch_matches,
         tenant_session_epoch_matches,
     )
     from app.models import Tenant, TenantAdmin, TenantUser
@@ -139,7 +139,7 @@ async def tenant_socket_session_is_current(session: dict[str, Any] | None) -> bo
         if not await socket_token_is_current(session):
             return False
         async with async_session_factory() as db:
-            epoch = await db.scalar(
+            query = (
                 select(Tenant.session_revocation_epoch)
                 .join(identity, Tenant.id == identity.tenant_id)
                 .where(
@@ -151,10 +151,17 @@ async def tenant_socket_session_is_current(session: dict[str, Any] | None) -> bo
                     Tenant.is_deleted.is_(False),
                 )
             )
-            return tenant_session_epoch_matches(
-                {TENANT_SESSION_EPOCH_CLAIM: session.get(TENANT_SESSION_EPOCH_CLAIM)},
-                epoch,
-            )
+            if identity is TenantAdmin:
+                result = await db.execute(
+                    query.add_columns(TenantAdmin.session_revocation_epoch)
+                )
+                row = result.one_or_none()
+                return (
+                    row is not None
+                    and tenant_session_epoch_matches(session, row[0])
+                    and tenant_admin_session_epoch_matches(session, row[1])
+                )
+            return tenant_session_epoch_matches(session, await db.scalar(query))
     except Exception:
         return False
 

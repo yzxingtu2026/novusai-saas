@@ -16,9 +16,14 @@ from app.core.security import (
     TOKEN_SCOPE_TENANT_ADMIN,
     TOKEN_TYPE_ACCESS,
     decode_token,
+    normalize_positive_subject_id,
+    tenant_admin_session_epoch_matches,
+    tenant_session_epoch_matches,
 )
 from app.middleware.tenant import get_tenant_context
 from app.models.system.plugin import Plugin
+from app.models.tenant.tenant import Tenant
+from app.models.tenant.tenant_admin import TenantAdmin
 from app.plugins.runtime_gate import (
     PluginRuntimeGateResult,
     evaluate_plugin_runtime_gate,
@@ -131,13 +136,39 @@ async def authorize_plugin_asset_request(
     if token_scope == TOKEN_SCOPE_ADMIN:
         enforce_scope = False
     elif token_scope == TOKEN_SCOPE_TENANT_ADMIN:
-        tenant_id = payload.get("tenant_id")
+        tenant_id = normalize_positive_subject_id(payload.get("tenant_id"))
         if tenant_id is None:
             return PluginAssetAccessResult(
                 allowed=False,
                 reason_code="missing_tenant_id",
                 token_scope=token_scope,
             )
+        employee_id = normalize_positive_subject_id(payload.get("sub"))
+        if employee_id is None:
+            return PluginAssetAccessResult(False, "invalid_token", token_scope)
+        epochs = (
+            await db.execute(
+                select(
+                    Tenant.session_revocation_epoch,
+                    TenantAdmin.session_revocation_epoch,
+                )
+                .join(TenantAdmin, Tenant.id == TenantAdmin.tenant_id)
+                .where(
+                    Tenant.id == tenant_id,
+                    Tenant.is_active.is_(True),
+                    Tenant.is_deleted.is_(False),
+                    TenantAdmin.id == employee_id,
+                    TenantAdmin.is_active.is_(True),
+                    TenantAdmin.is_deleted.is_(False),
+                )
+            )
+        ).one_or_none()
+        if (
+            epochs is None
+            or not tenant_session_epoch_matches(payload, epochs[0])
+            or not tenant_admin_session_epoch_matches(payload, epochs[1])
+        ):
+            return PluginAssetAccessResult(False, "invalid_token", token_scope)
         enforce_scope = True
     else:
         return PluginAssetAccessResult(

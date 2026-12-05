@@ -32,8 +32,13 @@ from app.services.tenant.attachment_service import AttachmentService
 router = APIRouter(prefix="/attachments", tags=["User Attachments"])
 
 
-def _with_preview_url(data: dict, tenant_id: int) -> dict:
+def _with_preview_url(
+    data: dict, tenant_id: int, *, can_preview_private: bool = False
+) -> dict:
     """Inject preview_url for user attachment payloads."""
+    if data.get("visibility", "private") != "public" and not can_preview_private:
+        data["preview_url"] = None
+        return data
     data["preview_url"] = AttachmentDownloadService.build_preview_url(
         attachment_id=data["id"],
         tenant_id=tenant_id,
@@ -94,7 +99,19 @@ async def preflight_check(
         visibility=AttachmentVisibility(body.visibility)
         if body.visibility
         else AttachmentVisibility.PRIVATE,
+        source=AttachmentSource.TENANT_USER,
+        uploader_id=current_user.id,
     )
+    if result["attachment"] and not _can_user_access_attachment(
+        result["attachment"], current_user
+    ):
+        result = {
+            **result,
+            "exists": False,
+            "attachment": None,
+            "url": None,
+            "used_bytes": None,
+        }
     resp = AttachmentSafePreflightResponse(
         exists=result["exists"],
         attachment=(
@@ -105,6 +122,7 @@ async def preflight_check(
                         from_attributes=True,
                     ).model_dump(),
                     current_user.tenant_id,
+                    can_preview_private=True,
                 )
             )
             if result["attachment"]
@@ -152,6 +170,7 @@ async def upload_attachment(
                         from_attributes=True,
                     ).model_dump(),
                     current_user.tenant_id,
+                    can_preview_private=True,
                 )
             ),
             url=result["url"],
@@ -199,6 +218,7 @@ async def get_attachment(
             from_attributes=True,
         ).model_dump(),
         current_user.tenant_id,
+        can_preview_private=True,
     )
     return success(data=data, message=_("common.success"))
 

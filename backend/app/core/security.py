@@ -33,6 +33,8 @@ TOKEN_SCOPE_ADMIN = "admin"  # 平台管理员 / Platform admin
 TOKEN_SCOPE_TENANT_ADMIN = "tenant_admin"  # 企业管理员 / Tenant admin
 TOKEN_SCOPE_TENANT_USER = "tenant_user"  # 企业业务用户 / Tenant business user
 TENANT_SESSION_EPOCH_CLAIM = "tenant_session_epoch"
+TENANT_ADMIN_SESSION_EPOCH_CLAIM = "tenant_admin_session_epoch"
+TENANT_ADMIN_IMPERSONATION_CLAIMS = ("impersonated_by", "impersonate_role_id")
 
 # Impersonate Token 过期时间（秒） / Impersonate token expiry (seconds)
 IMPERSONATE_TOKEN_EXPIRE_SECONDS = 60
@@ -65,6 +67,19 @@ def tenant_session_epoch_matches(payload: dict[str, Any] | None, epoch: object) 
         return False
     return (
         normalize_nonnegative_integer(payload.get(TENANT_SESSION_EPOCH_CLAIM))
+        == current
+    )
+
+
+def tenant_admin_session_epoch_matches(
+    payload: dict[str, Any] | None, epoch: object
+) -> bool:
+    """Keep pre-migration sessions valid only while the employee epoch is zero."""
+    current = normalize_nonnegative_integer(epoch)
+    if current is None or payload is None:
+        return False
+    return (
+        normalize_nonnegative_integer(payload.get(TENANT_ADMIN_SESSION_EPOCH_CLAIM, 0))
         == current
     )
 
@@ -692,8 +707,8 @@ def create_token_pair(
     Args:
         subject: Token 主体 / Token subject
         scope: Token 作用域（用户类型） / Token scope (user type)
-        extra_claims: 附加访问声明，刷新令牌同时携带会话族和租户代际 /
-            Extra access claims. Both tokens carry the refresh family and tenant epoch.
+        extra_claims: 附加访问声明，刷新令牌保留会话范围与代登录来源 /
+            Extra access claims. Refresh keeps the session boundary and impersonation provenance.
 
     Returns:
         包含 access_token、refresh_token、access_jti、refresh_jti 的字典
@@ -705,9 +720,15 @@ def create_token_pair(
     access_token, access_jti = create_access_token(
         subject, scope=scope, extra_claims=pair_claims
     )
+    refresh_claim_names = (REFRESH_TOKEN_FAMILY_CLAIM, TENANT_SESSION_EPOCH_CLAIM)
+    if scope == TOKEN_SCOPE_TENANT_ADMIN:
+        refresh_claim_names += (
+            TENANT_ADMIN_SESSION_EPOCH_CLAIM,
+            *TENANT_ADMIN_IMPERSONATION_CLAIMS,
+        )
     refresh_claims = {
         claim: pair_claims[claim]
-        for claim in (REFRESH_TOKEN_FAMILY_CLAIM, TENANT_SESSION_EPOCH_CLAIM)
+        for claim in refresh_claim_names
         if claim in pair_claims
     }
     refresh_token, refresh_jti = create_refresh_token(
@@ -867,6 +888,9 @@ __all__ = [
     "TOKEN_SCOPE_TENANT_USER",
     "TENANT_SESSION_EPOCH_CLAIM",
     "tenant_session_epoch_matches",
+    "tenant_admin_session_epoch_matches",
+    "TENANT_ADMIN_SESSION_EPOCH_CLAIM",
+    "TENANT_ADMIN_IMPERSONATION_CLAIMS",
     "REFRESH_TOKEN_FAMILY_CLAIM",
     "REFRESH_TOKEN_ROTATION_PREFIX",
     "REFRESH_TOKEN_FAMILY_REVOKED_PREFIX",

@@ -139,6 +139,7 @@ class TenantPermissionRoleController(TenantController):
                 is_active=data.is_active,
                 sort_order=data.sort_order,
                 permission_ids=data.permission_ids,
+                actor_id=current_admin.id,
             )
             return created(data=_serialize_role_detail(role))
 
@@ -155,6 +156,7 @@ class TenantPermissionRoleController(TenantController):
             role = await service.update_permission_role(
                 role_id,
                 data.model_dump(exclude_unset=True),
+                actor_id=current_admin.id,
             )
             return updated(data=_serialize_role_detail(role))
 
@@ -168,7 +170,9 @@ class TenantPermissionRoleController(TenantController):
             data: TenantPermissionRolePermissionsRequest,
         ):
             service = TenantPermissionRoleService(db, current_admin.tenant_id)
-            role = await service.assign_permissions(role_id, data.permission_ids)
+            role = await service.assign_permissions(
+                role_id, data.permission_ids, actor_id=current_admin.id
+            )
             return success(data=_serialize_role_detail(role))
 
         @router.delete("/{role_id}", summary="删除企业管理员权限角色")

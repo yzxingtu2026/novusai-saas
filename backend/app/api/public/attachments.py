@@ -56,7 +56,7 @@ async def access_attachment(
         AttachmentDownloadService.verify_access_sign(attachment_id, exp, sign)
     service = AttachmentDownloadService(db)
     attachment = await service.get_attachment(attachment_id)
-    await service.validate_access(attachment, token)
+    await service.validate_access(attachment, token, preview=preview)
 
     # Local files: stream directly from disk / 本地文件直读磁盘
     if attachment.driver == "local":
@@ -150,7 +150,7 @@ async def get_processed_image(
     # 验证访问权限 / Validate access permissions
     download_service = AttachmentDownloadService(db)
     attachment = await download_service.get_attachment(attachment_id)
-    await download_service.validate_access(attachment, token)
+    await download_service.validate_access(attachment, token, preview=True)
 
     # 图片处理服务 / Image processing service
     image_service = ImageProcessService(db, tenant_id=attachment.tenant_id)

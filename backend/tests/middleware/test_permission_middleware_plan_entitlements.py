@@ -65,6 +65,7 @@ async def test_tenant_admin_permissions_are_loaded_from_plan_aware_service(
         is_active=True,
         is_owner=True,
         tenant_id=5,
+        session_revocation_epoch=0,
     )
     db = SimpleNamespace(
         execute=lambda *_args, **_kwargs: _Result(tenant_admin),

@@ -167,6 +167,8 @@ class AttachmentDownloadService:
         self,
         attachment: Attachment,
         token: str | None,
+        *,
+        preview: bool = False,
     ) -> None:
         """
         校验访问权限 / Validate access (public: allow; private: require valid signed token).
@@ -187,6 +189,11 @@ class AttachmentDownloadService:
                 code=ErrorCode.TOKEN_INVALID,
             )
         if payload.get("tenant_id") != attachment.tenant_id:
+            raise BusinessException(
+                message=_("error.auth.token_invalid"),
+                code=ErrorCode.TOKEN_INVALID,
+            )
+        if payload.get("preview") is not preview:
             raise BusinessException(
                 message=_("error.auth.token_invalid"),
                 code=ErrorCode.TOKEN_INVALID,

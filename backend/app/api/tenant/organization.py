@@ -428,7 +428,7 @@ class TenantOrganizationController(TenantController):
             org_node = await commit_or_raise_http(
                 db,
                 TenantOrgNodeService(db, current_admin.tenant_id).create_org_node(
-                    **data.model_dump()
+                    **data.model_dump(), actor_id=current_admin.id
                 ),
             )
             return success(
@@ -467,6 +467,7 @@ class TenantOrganizationController(TenantController):
                 TenantOrgNodeService(db, current_admin.tenant_id).update_org_node(
                     org_node_id,
                     data.model_dump(exclude_unset=True),
+                    actor_id=current_admin.id,
                 ),
             )
             return success(
@@ -620,6 +621,7 @@ class TenantOrganizationController(TenantController):
                     is_active=data.is_active,
                     ai_enabled=initial_ai_enabled,
                     role_id=data.role_id,
+                    actor_id=current_admin.id,
                 ),
             )
             return success(
@@ -669,6 +671,7 @@ class TenantOrganizationController(TenantController):
                     new_org_node_id=data.org_node_id,
                     role_id=data.role_id,
                     update_permission_role=update_permission_role,
+                    actor_id=current_admin.id,
                 ),
             )
             return success(
@@ -745,7 +748,7 @@ class TenantOrganizationController(TenantController):
             admin = await commit_or_raise_http(
                 db,
                 TenantOrgNodeService(db, current_admin.tenant_id).add_member(
-                    org_node_id, data.admin_id
+                    org_node_id, data.admin_id, actor_id=current_admin.id
                 ),
             )
             return success(

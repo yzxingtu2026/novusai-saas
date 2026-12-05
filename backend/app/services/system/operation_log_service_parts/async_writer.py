@@ -6,6 +6,8 @@ import asyncio
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import async_session_factory
@@ -21,6 +23,32 @@ class _ModuleLogger(LoggerMixin):
 
 
 _module_logger = _ModuleLogger()
+_active_writes: set[asyncio.Task[None]] = set()
+_WRITE_ATTEMPTS = 2
+_WRITE_ATTEMPT_TIMEOUT = 0.7
+_WRITE_RETRY_DELAY = 0.05
+_TRANSACTION_ABORTED = {"40001", "40P01"}
+
+
+def _can_retry(exc: Exception, phase: str) -> bool:
+    if phase == "committed":
+        return False
+    if isinstance(exc, DBAPIError):
+        sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(
+            exc.orig, "pgcode", None
+        )
+        if sqlstate in _TRANSACTION_ABORTED:
+            return True
+        if phase == "writing":
+            return bool(
+                exc.connection_invalidated
+                or sqlstate in {"55P03", "57014", "57P01", "57P02", "57P03", "53300"}
+                or (isinstance(sqlstate, str) and sqlstate.startswith("08"))
+                or (sqlstate is None and isinstance(exc, OperationalError))
+            )
+    return phase == "writing" and isinstance(
+        exc, (asyncio.TimeoutError, ConnectionError, PoolTimeoutError)
+    )
 
 
 async def _fetch_user_info(
@@ -68,6 +96,9 @@ async def _fetch_user_info(
             ).first()
             if row:
                 return {"username": row[0], "nickname": row[1]}
+    except (DBAPIError, PoolTimeoutError, ConnectionError):
+        # Keep the original transaction failure available for retry classification.
+        raise
     except Exception:
         _module_logger.logger.debug(
             "Failed to resolve user info for {}:{}",
@@ -79,7 +110,10 @@ async def _fetch_user_info(
 
 
 async def _write_log_async(log_data: dict[str, Any]) -> None:
-    try:
+    phase = "writing"
+
+    async def attempt_write() -> None:
+        nonlocal phase
         payload = clone_operation_log_payload(log_data)
         async with async_session_factory() as db:
             if not payload.get("identity_snapshot"):
@@ -118,9 +152,53 @@ async def _write_log_async(log_data: dict[str, Any]) -> None:
 
             service = OperationLogService(db)
             await service.create_log(**payload)
+            phase = "commit"
             await db.commit()
-    except Exception as exc:
-        _module_logger.logger.error("Failed to write operation log: {}", exc)
+            phase = "committed"
+
+    trace_id = log_data.get("trace_id")
+    logger = _module_logger.logger
+    for attempt in range(1, _WRITE_ATTEMPTS + 1):
+        phase = "writing"
+        try:
+            await asyncio.wait_for(attempt_write(), timeout=_WRITE_ATTEMPT_TIMEOUT)
+            return
+        except asyncio.CancelledError:
+            logger.warning(
+                "Operation audit cancelled trace_id={} phase={} attempt={}",
+                trace_id,
+                phase,
+                attempt,
+            )
+            raise
+        except Exception as exc:
+            if attempt < _WRITE_ATTEMPTS and _can_retry(exc, phase):
+                logger.warning(
+                    "Retrying operation audit trace_id={} phase={} attempt={} error_type={}",
+                    trace_id,
+                    phase,
+                    attempt,
+                    type(exc).__name__,
+                )
+                await asyncio.sleep(_WRITE_RETRY_DELAY)
+                continue
+
+            if phase == "committed":
+                logger.warning(
+                    "Operation audit cleanup failed trace_id={} error_type={}",
+                    trace_id,
+                    type(exc).__name__,
+                )
+            else:
+                # An interrupted COMMIT may have succeeded. Do not insert another row.
+                logger.error(
+                    "Operation audit stopped trace_id={} phase={} attempts={} error_type={}",
+                    trace_id,
+                    phase,
+                    attempt,
+                    type(exc).__name__,
+                )
+            return
 
 
 def create_log_async(
@@ -144,7 +222,7 @@ def create_log_async(
     nickname: str | None = None,
     trace_id: str | None = None,
     identity_snapshot: dict[str, Any] | None = None,
-) -> None:
+) -> asyncio.Task[None] | None:
     payload = build_operation_log_payload(
         tenant_id=tenant_id,
         user_type=user_type,
@@ -168,9 +246,14 @@ def create_log_async(
         identity_snapshot=identity_snapshot,
     )
     try:
-        asyncio.get_running_loop().create_task(_write_log_async(payload))
+        loop = asyncio.get_running_loop()
     except RuntimeError:
         asyncio.run(_write_log_async(payload))
+        return None
+    task = loop.create_task(_write_log_async(payload))
+    _active_writes.add(task)
+    task.add_done_callback(_active_writes.discard)
+    return task
 
 
 __all__ = [

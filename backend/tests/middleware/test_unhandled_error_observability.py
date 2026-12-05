@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.responses import StreamingResponse
 from httpx import ASGITransport, AsyncClient
 from starlette.types import ASGIApp, Message, Scope
@@ -67,6 +67,15 @@ def mounted_app(monkeypatch, create_app) -> tuple[ASGIApp, list[dict[str, Any]]]
     async def unhandled() -> None:
         raise RuntimeError(PRIVATE_ERROR)
 
+    async def fail_commit():
+        yield
+        raise RuntimeError(PRIVATE_ERROR)
+
+    @app.post(f"{PREFIX}/commit-failed", dependencies=[Depends(fail_commit)])
+    @public
+    async def prepared_success() -> dict:
+        return {"code": 0, "message": "Fixture fully prepared"}
+
     @app.get(f"{PREFIX}/array")
     @public
     async def array_response() -> list[int]:
@@ -98,6 +107,7 @@ def mounted_app(monkeypatch, create_app) -> tuple[ASGIApp, list[dict[str, Any]]]
         ("ok?value=invalid", 422, 4220),
         ("business-error", 422, 4220),
         ("unhandled", 500, 5000),
+        ("commit-failed", 500, 5000),
         ("array", 200, None),
     ],
 )
@@ -109,7 +119,8 @@ async def test_mounted_response_has_one_correlated_audit(
         base_url="http://fixture.test",
         transport=ASGITransport(app=app, raise_app_exceptions=False),
     ) as client:
-        response = await client.get(
+        response = await client.request(
+            "POST" if path == "commit-failed" else "GET",
             f"{PREFIX}/{path}",
             headers={"X-Trace-ID": f" {TRACE}suffix ", "X-Language": "en"},
         )

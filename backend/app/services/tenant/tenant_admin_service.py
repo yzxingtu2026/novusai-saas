@@ -206,7 +206,21 @@ class TenantAdminService(TenantService[TenantAdmin, TenantAdminRepository]):
             NotFoundException: 管理员不存在
             BusinessException: 邮箱/手机号已存在
         """
-        admin = await self.get_by_id(admin_id)
+        requested_active = data.get("is_active")
+        if requested_active is not None:
+            locked = await self.db.execute(
+                select(TenantAdmin)
+                .where(
+                    TenantAdmin.id == admin_id,
+                    TenantAdmin.tenant_id == self.tenant_id,
+                    TenantAdmin.is_deleted.is_(False),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            admin = locked.scalar_one_or_none()
+        else:
+            admin = await self.get_by_id(admin_id)
         if not admin:
             raise NotFoundException(
                 message=_("tenant_admin.not_found"),
@@ -245,12 +259,24 @@ class TenantAdminService(TenantService[TenantAdmin, TenantAdminRepository]):
         data.pop("password_hash", None)
         data.pop("username", None)  # 用户名不允许修改 / policy guard
         data.pop("tenant_id", None)  # 企业 ID 不允许修改
+        data.pop("session_revocation_epoch", None)
+        if requested_active is None:
+            data.pop("is_active", None)
         if data.get("ai_enabled") is None:
             data.pop("ai_enabled", None)
 
+        disabling = requested_active is False and admin.is_active
+        if disabling:
+            admin.session_revocation_epoch += 1
         result = await self.update(admin_id, data)
         if not result:
             raise NotFoundException(message=_("tenant_admin.not_found"))
+        if disabling:
+            from app.sio.tenant_revocation import schedule_tenant_admin_revocation
+
+            schedule_tenant_admin_revocation(
+                self.db, self.tenant_id, admin_id, result.session_revocation_epoch
+            )
         return result
 
     async def change_password(
@@ -345,16 +371,7 @@ class TenantAdminService(TenantService[TenantAdmin, TenantAdminRepository]):
         Raises:
             NotFoundException: 管理员不存在
         """
-        admin = await self.get_by_id(admin_id)
-        if not admin:
-            raise NotFoundException(
-                message=_("tenant_admin.not_found"),
-            )
-
-        result = await self.update(admin_id, {"is_active": is_active})
-        if not result:
-            raise NotFoundException(message=_("tenant_admin.not_found"))
-        return result
+        return await self.update_admin(admin_id, {"is_active": is_active})
 
     async def get_identity_select_options(
         self,
@@ -439,9 +456,9 @@ class TenantAdminService(TenantService[TenantAdmin, TenantAdminRepository]):
         """
         构建企业管理员认证资料响应 / Build tenant-admin auth profile response.
         """
-        profile_flags = await AuthService(
-            self.db
-        ).tenant_admin_auth.get_profile_flags(tenant_admin)
+        profile_flags = await AuthService(self.db).tenant_admin_auth.get_profile_flags(
+            tenant_admin
+        )
         ai_profile = await self.get_ai_availability_profile(tenant_admin)
         from app.rbac.services import PermissionService
 
