@@ -22,6 +22,7 @@ from app.core.security import (
     TOKEN_SCOPE_TENANT_ADMIN,
     TOKEN_TYPE_ACCESS,
     get_token_payload_with_scope,
+    tenant_admin_session_epoch_matches,
     tenant_session_epoch_matches,
 )
 from app.login_provider.runtime import require_login_provider
@@ -166,7 +167,11 @@ async def _binding_session(
         )
         if epoch is None or not tenant_session_epoch_matches(claims, epoch):
             raise HTTPException(401, _("wecom_login.session_changed"))
-    await _admin_account(db, side, tenant_id, admin_id, locked=locked)
+    account = await _admin_account(db, side, tenant_id, admin_id, locked=locked)
+    if side == "tenant" and not tenant_admin_session_epoch_matches(
+        claims, account.session_revocation_epoch
+    ):
+        raise HTTPException(401, _("wecom_login.session_changed"))
     return _digest(claims["jti"])
 
 

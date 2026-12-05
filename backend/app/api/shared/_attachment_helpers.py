@@ -26,7 +26,9 @@ async def can_preview_private_attachment(
         if tenant_admin
         else await permissions.get_admin_permissions(actor)
     )
-    return permissions.check_permission(codes, "attachment:preview_url")
+    return permissions.check_any_permission(
+        codes, ["attachment:preview_url", "attachment:preview"]
+    )
 
 
 class AttachmentAccessService(Protocol):

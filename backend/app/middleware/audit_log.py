@@ -29,6 +29,7 @@ from app.core.security import (
 )
 from app.enums.log import UserTypeEnum
 from app.login_provider.domain_proof_validation import valid_proof_filename
+from app.middleware.trace import extract_optional_trace_id
 
 # Path prefixes excluded from logging / 不记录日志的路径前缀
 EXCLUDED_PATHS = [
@@ -269,32 +270,31 @@ def extract_permission_from_route(
     """
     from starlette.routing import Match
 
-    app = scope.get("app")
-    if not app:
-        return None, None, None
+    endpoint = scope.get("endpoint")
+    if endpoint is not None:
+        methods = getattr(scope.get("route"), "methods", None)
+        if methods and scope.get("method") not in methods:
+            return None, None, None
+        return _permission_metadata(endpoint)
 
-    # Iterate route matching / 遍历路由匹配
-    for route in getattr(app, "routes", []):
+    for route in getattr(scope.get("app"), "routes", ()):
         match, child_scope = route.matches(scope)
         if match == Match.FULL:
-            endpoint = getattr(route, "endpoint", None)
-            if endpoint:
-                # Get info defined by permission decorators / 获取权限装饰器定义的信息
-                permission_resource = getattr(endpoint, "_permission_resource", None)
-                permission_action = getattr(endpoint, "_permission_action", None)
-
-                if permission_resource and permission_action:
-                    action = (
-                        permission_action.get("action")
-                        if isinstance(permission_action, dict)
-                        else None
-                    )
-                    resource_code = (
-                        f"{permission_resource}:{action}" if action else None
-                    )
-                    return permission_resource, action, resource_code
+            endpoint = child_scope.get("endpoint") or getattr(route, "endpoint", None)
+            metadata = _permission_metadata(endpoint)
+            if metadata[0] is not None:
+                return metadata
 
     return None, None, None
+
+
+def _permission_metadata(endpoint: Any) -> tuple[str | None, str | None, str | None]:
+    resource = getattr(endpoint, "_permission_resource", None)
+    attributes = getattr(endpoint, "_permission_action", None)
+    if not resource or not isinstance(attributes, dict):
+        return None, None, None
+    action = attributes.get("action")
+    return resource, action, f"{resource}:{action}" if action else None
 
 
 def get_special_action(path: str) -> str | None:
@@ -326,12 +326,42 @@ def get_client_ip(scope: Scope) -> str | None:
 
 
 _DEFERRED_SERVER_ERROR_AUDIT = "novusai.audit.server_error"
+_AUDIT_WAIT_TIMEOUT = 2.0
+_AUDIT_IDENTITY_TIMEOUT = 0.5
+_MAX_RESPONSE_ENVELOPE_BYTES = 1024 * 1024
+_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_READ_ACTIONS = {"detail", "export", "list", "query", "read", "search", "tree"}
+_READ_RESOURCES = {"codegen:preview", "codegen:validate"}
+
+
+def _request_trace_id(scope: Scope) -> str | None:
+    return extract_optional_trace_id(getattr(Request(scope).state, "trace_id", None))
+
+
+def _should_hold_response(
+    scope: Scope, message: Message, headers: Headers, is_json: bool
+) -> bool:
+    status = message["status"]
+    if (
+        scope.get("method") not in _WRITE_METHODS
+        or not 200 <= status < 300
+        or message.get("trailers")
+        or not (
+            status in {204, 205}
+            or headers.get("content-length") == "0"
+            or (is_json and "content-length" in headers)
+        )
+    ):
+        return False
+
+    _, action, resource = extract_permission_from_route(scope)
+    return action not in _READ_ACTIONS and resource not in _READ_RESOURCES
 
 
 def _capture_response_envelope(body: bytes, response_info: dict[str, Any]) -> None:
     try:
         envelope = json.loads(body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         return
     if isinstance(envelope, dict):
         response_info["response_code"] = envelope.get("code")
@@ -448,11 +478,11 @@ class AuditLogMiddleware:
 
         # Wrap send to capture response info / 包装 send 以捕获响应信息
         response_body_parts: list[bytes] = []
-        pending_messages: list[Message] = []
-        response_headers = Headers()
+        response_body_size = 0
+        capture_envelope = True
+        held_start: Message | None = None
+        held_body: Message | None = None
         response_started = False
-        ordinary_write = method in {"POST", "PUT", "PATCH", "DELETE"}
-        buffering = ordinary_write
 
         async def send_downstream(message: Message) -> None:
             nonlocal response_started
@@ -461,44 +491,52 @@ class AuditLogMiddleware:
             await send(message)
 
         async def wrapped_send(message: Message) -> None:
-            nonlocal buffering, response_headers
+            nonlocal capture_envelope, response_body_size, held_start, held_body
             if message["type"] == "http.response.start":
                 response_info["status_code"] = message.get("status")
-                response_headers = Headers(raw=message.get("headers", []))
-                content_type = response_headers.get("content-type", "")
-                if not content_type.startswith(
-                    "application/json"
-                ) or response_headers.get("content-disposition"):
-                    buffering = False
-            elif message["type"] == "http.response.body":
-                # Try extracting business response code from body / 尝试从响应体提取业务响应码
-                body = message.get("body", b"")
+                headers = Headers(raw=message.get("headers", []))
+                media_type = headers.get("content-type", "").split(";", 1)[0].lower()
+                is_json = media_type == "application/json" or media_type.endswith(
+                    "+json"
+                )
+                is_file = "content-disposition" in headers or "accept-ranges" in headers
+                capture_envelope = not is_file and (is_json or not media_type)
                 if (
-                    body
-                    and len(body) + sum(map(len, response_body_parts)) <= 1024 * 1024
+                    not is_file
+                    and media_type != "text/event-stream"
+                    and _should_hold_response(scope, message, headers, is_json)
                 ):
-                    response_body_parts.append(body)
-                if not message.get("more_body", False) and response_body_parts:
-                    _capture_response_envelope(
-                        b"".join(response_body_parts), response_info
-                    )
-                if message.get("more_body", False):
-                    buffering = False
-            if buffering:
-                pending_messages.append(message)
-            else:
-                for pending in pending_messages:
-                    await send_downstream(pending)
-                pending_messages.clear()
-                await send_downstream(message)
+                    held_start = message
+                    return
+            elif message["type"] == "http.response.body":
+                if capture_envelope and (body := message.get("body", b"")):
+                    response_body_size += len(body)
+                    if response_body_size <= _MAX_RESPONSE_ENVELOPE_BYTES:
+                        response_body_parts.append(body)
+                    else:
+                        capture_envelope = False
+                        response_body_parts.clear()
+                if not message.get("more_body", False):
+                    if response_body_parts:
+                        _capture_response_envelope(
+                            b"".join(response_body_parts), response_info
+                        )
+                    if held_start is not None:
+                        held_body = message
+                        return
+            if held_start is not None:
+                # A streamed chunk or ASGI extension must follow its start.
+                await send_downstream(held_start)
+                held_start = None
+            await send_downstream(message)
 
         async def write_log(
             error_response: JSONResponse | None = None, *, wait: bool = False
         ) -> None:
-            if error_response is not None:
-                response_info["status_code"] = error_response.status_code
-                _capture_response_envelope(error_response.body, response_info)
             try:
+                if error_response is not None:
+                    response_info["status_code"] = error_response.status_code
+                    _capture_response_envelope(error_response.body, response_info)
                 await self._write_log(
                     scope=scope,
                     request_info=request_info,
@@ -508,31 +546,54 @@ class AuditLogMiddleware:
                 )
             except Exception as exc:
                 get_logger(__name__).warning(
-                    "Operation audit scheduling failed: method={} path={} error_type={}",
-                    method,
-                    path,
+                    "Operation audit preparation failed trace_id={} error_type={}",
+                    _request_trace_id(scope),
                     type(exc).__name__,
                 )
 
         deferred = False
-        audit_written = False
+        audit_attempted = False
         try:
             await self.app(scope, wrapped_receive, wrapped_send)
-            if pending_messages:
-                await write_log(wait=True)
-                audit_written = True
-                for pending in pending_messages:
-                    await send_downstream(pending)
-                pending_messages.clear()
-        except Exception:
+        except (Exception, asyncio.CancelledError) as exc:
+            if held_start is not None:
+                # The client has not seen the prepared success. Request-scope
+                # cleanup may have rolled back the underlying business write.
+                response_info.update(
+                    status_code=None, response_code=None, response_message=None
+                )
             # 中文: 响应开始前的 500 由外层 Starlette 异常处理器发送。
             # EN: The outer Starlette handler sends a 500 before response start.
-            if self.defer_server_errors and not response_started:
+            if (
+                self.defer_server_errors
+                and not response_started
+                and not isinstance(exc, asyncio.CancelledError)
+            ):
                 scope[_DEFERRED_SERVER_ERROR_AUDIT] = write_log
                 deferred = True
             raise
+        else:
+            if held_body is not None:
+                audit_attempted = True
+                audit = asyncio.create_task(write_log(wait=True))
+                try:
+                    done, _ = await asyncio.wait((audit,), timeout=_AUDIT_WAIT_TIMEOUT)
+                    if not done:
+                        get_logger(__name__).warning(
+                            "Operation audit wait expired trace_id={}",
+                            _request_trace_id(scope),
+                        )
+                    elif not audit.cancelled():
+                        await audit
+                finally:
+                    if not audit.done():
+                        audit.cancel()
+            if held_start is not None:
+                await send_downstream(held_start)
+            if held_body is not None:
+                await send_downstream(held_body)
         finally:
-            if not deferred and not audit_written:
+            if not deferred and not audit_attempted:
                 await write_log()
 
     async def _collect_request_info(
@@ -705,8 +766,12 @@ class AuditLogMiddleware:
         """
         from app.services.system.operation_log_service import create_log_async
 
-        # Get user info / 获取用户信息
-        user_info = await self._get_user_info(scope)
+        if wait:
+            user_info = await asyncio.wait_for(
+                self._get_user_info(scope), timeout=_AUDIT_IDENTITY_TIMEOUT
+            )
+        else:
+            user_info = await self._get_user_info(scope)
 
         # Get username and nickname / 获取用户名和昵称
         username = user_info.get("username")
@@ -715,7 +780,7 @@ class AuditLogMiddleware:
         # Get trace_id from scope state (injected by TraceIdMiddleware)
         # 从 scope state 获取 trace_id（由 TraceIdMiddleware 注入）
         state = Request(scope).state
-        trace_id = getattr(state, "trace_id", "") or ""
+        trace_id = _request_trace_id(scope)
 
         # If user_id exists, prefer from scope state (injected by PermissionMiddleware) / 优先从 scope state 获取
         if user_info.get("user_id"):
@@ -763,7 +828,7 @@ class AuditLogMiddleware:
 
         # Async write / 异步写入
         task = create_log_async(
-            trace_id=trace_id or None,
+            trace_id=trace_id,
             tenant_id=user_info.get("tenant_id"),
             user_type=user_info.get("user_type", UserTypeEnum.ANONYMOUS.value),
             user_id=user_info.get("user_id"),
@@ -785,23 +850,7 @@ class AuditLogMiddleware:
             identity_snapshot=identity_snapshot,
         )
         if wait and task is not None:
-            try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
-            except TimeoutError:
-                get_logger(__name__).warning(
-                    "Operation audit wait exceeded limit: method={} path={} trace_id={}",
-                    method,
-                    path,
-                    trace_id,
-                )
-            except Exception as exc:
-                get_logger(__name__).warning(
-                    "Operation audit wait failed: method={} path={} trace_id={} error_type={}",
-                    method,
-                    path,
-                    trace_id,
-                    type(exc).__name__,
-                )
+            await task
 
 
 __all__ = ["AuditLogMiddleware", "complete_server_error_audit"]

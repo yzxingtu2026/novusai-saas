@@ -8,6 +8,10 @@ from unittest.mock import ANY, AsyncMock
 import pytest
 from starlette.requests import Request
 
+from app.core.security import (
+    TENANT_ADMIN_SESSION_EPOCH_CLAIM,
+    TENANT_SESSION_EPOCH_CLAIM,
+)
 from app.plugins.asset_runtime import (
     authorize_plugin_asset_request,
     authorize_plugin_icon_request,
@@ -84,34 +88,50 @@ async def test_authorize_plugin_asset_request_accepts_admin_cookie_token(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("claim_epoch", "epochs", "allowed"),
+    [(None, (0, 0), True), (None, (0, 2), False), (2, (0, 2), True), (2, None, False)],
+)
 async def test_authorize_plugin_asset_request_enforces_tenant_scope(
     monkeypatch: pytest.MonkeyPatch,
+    claim_epoch,
+    epochs,
+    allowed,
 ) -> None:
-    decode = AsyncMock(
-        return_value={
-            "type": "access",
-            "scope": "tenant_admin",
-            "tenant_id": 42,
-            "sub": "7",
-        },
-    )
+    claims = {
+        "type": "access",
+        "scope": "tenant_admin",
+        "tenant_id": 42,
+        "sub": "7",
+        TENANT_SESSION_EPOCH_CLAIM: 0,
+    }
+    if claim_epoch is not None:
+        claims[TENANT_ADMIN_SESSION_EPOCH_CLAIM] = claim_epoch
     gate = AsyncMock(
         return_value=SimpleNamespace(allowed=True, reason_code="allowed"),
     )
-    monkeypatch.setattr("app.plugins.asset_runtime.decode_token", decode)
+    monkeypatch.setattr(
+        "app.plugins.asset_runtime.decode_token", AsyncMock(return_value=claims)
+    )
     monkeypatch.setattr(
         "app.plugins.asset_runtime.evaluate_plugin_runtime_gate",
         gate,
     )
 
+    db = AsyncMock()
+    db.execute.return_value = SimpleNamespace(one_or_none=lambda: epochs)
     result = await authorize_plugin_asset_request(
-        AsyncMock(),
+        db,
         _build_request(headers={"Authorization": "Bearer tenant-token"}),
         "demo-plugin",
     )
 
-    assert result.allowed is True
+    assert result.allowed is allowed
     assert result.token_scope == "tenant_admin"
+    if not allowed:
+        assert result.reason_code == "invalid_token"
+        gate.assert_not_awaited()
+        return
     assert result.tenant_id == 42
     gate.assert_awaited_once_with(
         ANY,

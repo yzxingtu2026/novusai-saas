@@ -12,6 +12,7 @@ read bytes from storage (tenant-scoped) or use HTTP fallback.
 from __future__ import annotations
 
 import base64
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +48,14 @@ def _attachment_id_from_url(raw: str) -> tuple[int | None, str | None]:
     return extract_public_attachment_reference(s)
 
 
+def _uses_preview_ticket(url: str) -> bool:
+    parsed = urlsplit(url)
+    if parsed.path.rstrip("/").lower().endswith("/image"):
+        return True
+    preview = parse_qs(parsed.query, keep_blank_values=True).get("preview", [""])[-1]
+    return preview.lower() in {"1", "true", "t", "on", "yes", "y"}
+
+
 async def _read_attachment_bytes_via_db(
     db: AsyncSession,
     tenant_id: int | None,
@@ -54,6 +63,7 @@ async def _read_attachment_bytes_via_db(
     token: str | None,
     *,
     max_bytes: int,
+    preview: bool = False,
 ) -> tuple[bytes, str] | None:
     """
     Load attachment bytes using DB + storage driver (supports private files when
@@ -66,7 +76,7 @@ async def _read_attachment_bytes_via_db(
         if att.visibility == AttachmentVisibility.PUBLIC.value:
             pass
         elif token:
-            await svc.validate_access(att, token)
+            await svc.validate_access(att, token, preview=preview)
         elif tenant_id is not None:
             # Private file without JWT: get_attachment scope already matched tenant / 私有且无 JWT：get_attachment 已按租户作用域匹配
             pass
@@ -185,6 +195,7 @@ async def resolve_image_url_for_llm(
             aid,
             token,
             max_bytes=max_bytes,
+            preview=bool(token) and _uses_preview_ticket(url),
         )
         if got:
             data, mime = got

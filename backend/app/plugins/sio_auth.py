@@ -20,6 +20,7 @@ from app.core.logging import LogManager
 from app.core.response import build_error_event, build_exception_debug
 from app.core.security import (
     REFRESH_TOKEN_FAMILY_CLAIM,
+    TENANT_ADMIN_SESSION_EPOCH_CLAIM,
     TENANT_SESSION_EPOCH_CLAIM,
     TOKEN_SCOPE_ADMIN,
     TOKEN_SCOPE_TENANT_ADMIN,
@@ -28,6 +29,7 @@ from app.core.security import (
     TokenExpiredError,
     decode_token,
     normalize_positive_subject_id,
+    tenant_admin_session_epoch_matches,
     tenant_session_epoch_matches,
 )
 from app.middleware.trace import (
@@ -165,6 +167,7 @@ class PluginAuthNamespaceWrapper(socketio.AsyncNamespace):
             # 5. Query user + tenant_id / 查询用户
             tenant_id = None
             session_epoch = None
+            employee_epoch = None
 
             from sqlalchemy import select
 
@@ -214,6 +217,12 @@ class PluginAuthNamespaceWrapper(socketio.AsyncNamespace):
                         payload, session_epoch
                     ):
                         raise socket_connect_refusal("authentication_failed")
+                    if matched_scope == TOKEN_SCOPE_TENANT_ADMIN:
+                        employee_epoch = identity.session_revocation_epoch
+                        if not tenant_admin_session_epoch_matches(
+                            payload, employee_epoch
+                        ):
+                            raise socket_connect_refusal("authentication_failed")
 
             if tenant_id is not None and not await socket_matches_authenticated_tenant(
                 environ, tenant_id
@@ -240,6 +249,8 @@ class PluginAuthNamespaceWrapper(socketio.AsyncNamespace):
                 "token_exp": payload.get("exp"),
                 REFRESH_TOKEN_FAMILY_CLAIM: payload.get(REFRESH_TOKEN_FAMILY_CLAIM),
             }
+            if employee_epoch is not None:
+                session_data[TENANT_ADMIN_SESSION_EPOCH_CLAIM] = employee_epoch
             await self.save_session(sid, session_data)
             self._sid_sessions[sid] = session_data
             if tenant_id is not None:

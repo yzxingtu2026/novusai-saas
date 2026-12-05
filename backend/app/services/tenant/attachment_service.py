@@ -75,21 +75,30 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             visibility=attachment.visibility,
         )
 
-    @staticmethod
-    def _may_reuse_private_attachment(
-        attachment: Attachment,
+    async def _find_reusable_attachment(
+        self,
+        file_hash: str,
         *,
+        driver: str,
+        visibility: AttachmentVisibility,
         source: AttachmentSource,
         uploader_id: int | None,
-    ) -> bool:
-        """A user upload must not inherit another user's private file ticket."""
-        return (
-            attachment.visibility == AttachmentVisibility.PUBLIC.value
-            or source != AttachmentSource.TENANT_USER
-            or (
-                attachment.source == AttachmentSource.TENANT_USER.value
-                and attachment.uploader_id == uploader_id
+    ) -> Attachment | None:
+        """Scope private user deduplication before selecting a reusable row."""
+        if (
+            source == AttachmentSource.TENANT_USER
+            and visibility == AttachmentVisibility.PRIVATE
+        ):
+            if uploader_id is None:
+                return None
+            return await self.repo.get_by_hash(
+                file_hash,
+                driver=driver,
+                visibility=visibility.value,
+                tenant_user_id=uploader_id,
             )
+        return await self.repo.get_by_hash(
+            file_hash, driver=driver, visibility=visibility.value
         )
 
     async def upload_file(
@@ -126,14 +135,14 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
         # 检查配额 / Check quota
         await self._check_quota(actual_size)
         # Hash de-duplication must stay visibility-scoped; public/private records cannot be reused interchangeably. / 秒传按可见性隔离 / hash dedupe visibility scoped
-        existing = await self.repo.get_by_hash(
+        existing = await self._find_reusable_attachment(
             file_hash,
             driver=storage_config.driver,
-            visibility=visibility.value,
+            visibility=visibility,
+            source=source,
+            uploader_id=uploader_id,
         )
-        if existing and self._may_reuse_private_attachment(
-            existing, source=source, uploader_id=uploader_id
-        ):
+        if existing:
             await self._remove_temp_file(temp_path)
             return {
                 "attachment": existing,
@@ -173,6 +182,9 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
         filename: str,
         size: int,
         visibility: AttachmentVisibility = AttachmentVisibility.PRIVATE,
+        *,
+        source: AttachmentSource = AttachmentSource.TENANT_ADMIN,
+        uploader_id: int | None = None,
     ) -> dict[str, Any]:
         """
         预检查文件是否已存在（秒传）/ Pre-check file existence (instant upload).
@@ -201,10 +213,12 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             storage_config,
             _apply_quota,
         ) = await self._resolve_storage_context()
-        existing = await self.repo.get_by_hash(
+        existing = await self._find_reusable_attachment(
             file_hash,
             driver=storage_config.driver,
-            visibility=visibility.value,
+            visibility=visibility,
+            source=source,
+            uploader_id=uploader_id,
         )
         if existing:
             return {
@@ -331,17 +345,17 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
         storage_mode = session.get("storage_mode", "platform")
         await self._check_quota(size)
         storage_config = await self._resolve_storage_config(storage_mode)
+        source = AttachmentSource(session["source"])
+        visibility = AttachmentVisibility(session["visibility"])
 
-        existing = await self.repo.get_by_hash(
+        existing = await self._find_reusable_attachment(
             file_hash,
             driver=storage_config.driver,
-            visibility=str(session["visibility"]),
-        )
-        if existing and self._may_reuse_private_attachment(
-            existing,
-            source=AttachmentSource(session["source"]),
+            visibility=visibility,
+            source=source,
             uploader_id=session.get("uploader_id"),
-        ):
+        )
+        if existing:
             await self._remove_temp_file(temp_path)
             await self._remove_session(upload_id)
             return {
@@ -356,15 +370,15 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             storage_path=storage_path,
             temp_path=temp_path,
             mime_type=session.get("mime_type"),
-            visibility=AttachmentVisibility(session["visibility"]),
+            visibility=visibility,
             metadata=session.get("metadata"),
         )
         attachment = await self._create_attachment(
             filename=session["filename"],
             storage_path=storage_path,
             upload_result=upload_result,
-            visibility=AttachmentVisibility(session["visibility"]),
-            source=AttachmentSource(session["source"]),
+            visibility=visibility,
+            source=source,
             uploader_id=session.get("uploader_id"),
             business_type=session.get("business_type"),
             business_id=session.get("business_id"),

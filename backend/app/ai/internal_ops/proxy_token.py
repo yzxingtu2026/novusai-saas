@@ -15,6 +15,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.security import (
+    TENANT_ADMIN_SESSION_EPOCH_CLAIM,
     TENANT_SESSION_EPOCH_CLAIM,
     TOKEN_SCOPE_ADMIN,
     TOKEN_SCOPE_TENANT_ADMIN,
@@ -41,6 +42,7 @@ def issue_ai_proxy_token(
     agent_id: int | None,
     conversation_id: int | None,
     tenant_session_epoch: int | None = None,
+    tenant_admin_session_epoch: int | None = None,
 ) -> str:
     """
     Issue a short-lived AI proxy access token / 签发短时效 AI 代理访问 token
@@ -87,6 +89,16 @@ def issue_ai_proxy_token(
             raise ValueError("tenant_session_epoch is required for tenant proxy tokens")
         extra_claims["tenant_id"] = tenant_id
         extra_claims[TENANT_SESSION_EPOCH_CLAIM] = tenant_session_epoch
+    if scope == TOKEN_SCOPE_TENANT_ADMIN:
+        if (
+            isinstance(tenant_admin_session_epoch, bool)
+            or not isinstance(tenant_admin_session_epoch, int)
+            or tenant_admin_session_epoch < 0
+        ):
+            raise ValueError(
+                "tenant_admin_session_epoch is required for tenant admin proxy tokens"
+            )
+        extra_claims[TENANT_ADMIN_SESSION_EPOCH_CLAIM] = tenant_admin_session_epoch
 
     token, _jti = create_access_token(
         subject=int(user_id),

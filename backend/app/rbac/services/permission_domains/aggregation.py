@@ -125,7 +125,11 @@ class PermissionAggregationDomain:
 
         result = await self._db.execute(
             select(TenantOrgNode)
-            .where(TenantOrgNode.id == tenant_admin.org_node_id)
+            .where(
+                TenantOrgNode.id == tenant_admin.org_node_id,
+                TenantOrgNode.tenant_id == tenant_admin.tenant_id,
+                TenantOrgNode.is_deleted.is_(False),
+            )
             .options(selectinload(TenantOrgNode.permissions))
         )
         org_node = result.scalar_one_or_none()
@@ -142,7 +146,11 @@ class PermissionAggregationDomain:
 
         result = await self._db.execute(
             select(TenantAdminRole)
-            .where(TenantAdminRole.id == tenant_admin.role_id)
+            .where(
+                TenantAdminRole.id == tenant_admin.role_id,
+                TenantAdminRole.tenant_id == tenant_admin.tenant_id,
+                TenantAdminRole.is_deleted.is_(False),
+            )
             .options(selectinload(TenantAdminRole.permissions))
         )
         role = result.scalar_one_or_none()

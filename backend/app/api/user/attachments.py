@@ -99,6 +99,8 @@ async def preflight_check(
         visibility=AttachmentVisibility(body.visibility)
         if body.visibility
         else AttachmentVisibility.PRIVATE,
+        source=AttachmentSource.TENANT_USER,
+        uploader_id=current_user.id,
     )
     if result["attachment"] and not _can_user_access_attachment(
         result["attachment"], current_user

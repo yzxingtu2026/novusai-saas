@@ -55,10 +55,16 @@ class TenantPermissionRoleRepository(
         self,
         id: int,
         include_deleted: bool = False,
+        *,
+        for_update: bool = False,
     ) -> TenantAdminRole | None:
         query = self._base_query().where(self.model.id == id)
         if not include_deleted:
             query = query.where(self.model.is_deleted.is_(False))
+        if for_update:
+            query = query.with_for_update(key_share=True).execution_options(
+                populate_existing=True
+            )
         result = await self.db.execute(query)
         return result.scalar_one_or_none()
 

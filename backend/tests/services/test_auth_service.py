@@ -535,6 +535,7 @@ class TestTenantAdminLogin:
         inactive_tenant = _make_tenant(is_active=False)
         mock_db.execute.side_effect = [
             make_scalars_result([tenant_admin]),
+            make_scalar_result(tenant_admin),
             make_scalar_result(inactive_tenant),
         ]
         service = AuthService(mock_db)
@@ -552,7 +553,6 @@ class TestTenantAdminLogin:
                 new_callable=AsyncMock,
                 return_value=False,
             ),
-            patch.object(service, "_reset_login_failures", new_callable=AsyncMock),
             patch(
                 "app.services.common.auth_service.verify_password",
                 return_value=True,

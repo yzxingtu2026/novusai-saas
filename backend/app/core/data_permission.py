@@ -8,6 +8,7 @@ Row-level filtering based on organization authority context.
 from __future__ import annotations
 
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import and_, false, or_, select
@@ -26,6 +27,16 @@ data_permission_ctx: ContextVar[dict[str, Any] | None] = ContextVar(
     "data_permission_ctx",
     default=None,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TenantAdminSessionSnapshot:
+    """Identity and lifecycle versions verified for this administrator request."""
+
+    tenant_id: int
+    admin_id: int
+    tenant_epoch: int
+    employee_epoch: int
 
 
 def is_data_permission_enabled(model: type) -> bool:
@@ -448,6 +459,7 @@ class DataPermissionFilter:
 
 __all__ = [
     "DataPermissionFilter",
+    "TenantAdminSessionSnapshot",
     "apply_data_permission_if_needed",
     "build_data_permission_condition",
     "data_permission_ctx",

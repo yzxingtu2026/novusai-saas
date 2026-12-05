@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.i18n import _
 from app.core.security import (
     REFRESH_TOKEN_FAMILY_CLAIM,
+    TENANT_ADMIN_IMPERSONATION_CLAIMS,
     TENANT_ADMIN_SESSION_EPOCH_CLAIM,
     TENANT_SESSION_EPOCH_CLAIM,
     TOKEN_SCOPE_TENANT_ADMIN,
@@ -69,6 +70,7 @@ class AuthTenantAdminDomain:
         tenant_code: str | None = None,
         client_ip: str | None = None,
         log_event: str = "tenant_admin.login.success",
+        password_confirmation: tuple[str, int] | None = None,
     ) -> dict[str, Any]:
         locked = await self._service.db.execute(
             select(TenantAdmin)
@@ -79,6 +81,23 @@ class AuthTenantAdminDomain:
         tenant_admin = locked.scalar_one_or_none()
         if tenant_admin is None or not tenant_admin.is_active:
             raise AuthenticationException(message=_("auth.account_disabled"))
+        if password_confirmation is not None:
+            # 中文: 密码校验结果必须属于锁内的同一凭据和会话代际。
+            # EN: The checked password must still match the locked credential and session generation.
+            if password_confirmation != (
+                tenant_admin.password_hash,
+                tenant_admin.session_revocation_epoch,
+            ):
+                raise AuthenticationException(message=_("auth.credentials_invalid"))
+            locked_until = tenant_admin.locked_until
+            if locked_until and (
+                self._service._normalize_utc(locked_until)
+                > self._service._utc_now_aware()
+            ):
+                raise AuthenticationException(message=_("auth.account_locked"))
+            tenant_admin.login_fail_count = 0
+            tenant_admin.last_fail_at = None
+            tenant_admin.locked_until = None
         tenant_admin.last_login_at = self._service._utc_now_aware()
         tenant_admin.last_login_ip = client_ip
 
@@ -269,7 +288,9 @@ class AuthTenantAdminDomain:
                 },
             )
 
-        if not self._service._verify_password(password, tenant_admin.password_hash):
+        password_hash = tenant_admin.password_hash
+        verified_epoch = tenant_admin.session_revocation_epoch
+        if not self._service._verify_password(password, password_hash):
             await self._service._record_login_failure(
                 username,
                 client_ip,
@@ -293,11 +314,11 @@ class AuthTenantAdminDomain:
                 data={"captcha_required": captcha_required_after},
             )
 
-        await self._service._reset_login_failures(tenant_admin.id, "tenant_admin")
         return await self.issue_login_tokens(
             tenant_admin,
             tenant_code=tenant_code,
             client_ip=client_ip,
+            password_confirmation=(password_hash, verified_epoch),
         )
 
     async def authenticate_by_dev_bootstrap(
@@ -396,7 +417,7 @@ class AuthTenantAdminDomain:
             refresh_token, TOKEN_SCOPE_TENANT_ADMIN, TOKEN_TYPE_REFRESH
         )
         admin_id = normalize_positive_subject_id((payload or {}).get("sub"))
-        if admin_id is None:
+        if payload is None or admin_id is None:
             self._service._log_auth_warning(
                 "tenant_admin.token.refresh.failed",
                 reason="invalid_token",
@@ -442,17 +463,21 @@ class AuthTenantAdminDomain:
             )
             raise AuthenticationException(message=_("auth.account_disabled"))
 
+        extra_claims: dict[str, Any] = {
+            "tenant_id": tenant_admin.tenant_id,
+            TENANT_SESSION_EPOCH_CLAIM: epoch,
+            TENANT_ADMIN_SESSION_EPOCH_CLAIM: tenant_admin.session_revocation_epoch,
+        }
+        for name in TENANT_ADMIN_IMPERSONATION_CLAIMS:
+            if name in payload:
+                extra_claims[name] = payload[name]
         tokens = await rotate_refresh_token(
             self._service,
             payload,
             subject=tenant_admin.id,
             scope=TOKEN_SCOPE_TENANT_ADMIN,
             user_type="tenant_admin",
-            extra_claims={
-                "tenant_id": tenant_admin.tenant_id,
-                TENANT_SESSION_EPOCH_CLAIM: epoch,
-                TENANT_ADMIN_SESSION_EPOCH_CLAIM: tenant_admin.session_revocation_epoch,
-            },
+            extra_claims=extra_claims,
         )
         self._service._log_auth_info(
             "tenant_admin.token.refresh.success",

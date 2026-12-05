@@ -16,11 +16,13 @@ from socketio.exceptions import ConnectionRefusedError as SocketConnectionRefuse
 from app.core.logging import LogManager
 from app.core.security import (
     REFRESH_TOKEN_FAMILY_CLAIM,
+    TENANT_ADMIN_SESSION_EPOCH_CLAIM,
     TENANT_SESSION_EPOCH_CLAIM,
     TOKEN_SCOPE_TENANT_ADMIN,
     TokenExpiredError,
     get_token_payload_with_scope,
     normalize_positive_subject_id,
+    tenant_admin_session_epoch_matches,
     tenant_session_epoch_matches,
 )
 from app.middleware.trace import trace_id_var
@@ -120,10 +122,12 @@ class TenantNamespace(SocketTraceMixin, socketio.AsyncNamespace):
                 if row is None:
                     raise socket_connect_refusal("account_not_found")
                 tenant_admin, session_epoch = row
-                if normalize_positive_subject_id(
-                    payload.get("tenant_id")
-                ) != tenant_admin.tenant_id or not tenant_session_epoch_matches(
-                    payload, session_epoch
+                employee_epoch = tenant_admin.session_revocation_epoch
+                if (
+                    normalize_positive_subject_id(payload.get("tenant_id"))
+                    != tenant_admin.tenant_id
+                    or not tenant_session_epoch_matches(payload, session_epoch)
+                    or not tenant_admin_session_epoch_matches(payload, employee_epoch)
                 ):
                     raise socket_connect_refusal("authentication_failed")
                 # Extract needed values within session to avoid DetachedInstanceError / 在 session 内提取所需值，避免 DetachedInstanceError
@@ -147,6 +151,7 @@ class TenantNamespace(SocketTraceMixin, socketio.AsyncNamespace):
                 "tenant_id": tenant_id,
                 "username": username,
                 TENANT_SESSION_EPOCH_CLAIM: session_epoch,
+                TENANT_ADMIN_SESSION_EPOCH_CLAIM: employee_epoch,
                 "token_jti": payload.get("jti"),
                 "token_exp": payload.get("exp"),
                 REFRESH_TOKEN_FAMILY_CLAIM: payload.get(REFRESH_TOKEN_FAMILY_CLAIM),

@@ -57,6 +57,11 @@ class TenantPermissionRoleService(
         permission_ids: list[int] | None = None,
         actor_id: int | None = None,
     ) -> TenantAdminRole:
+        if actor_id is not None and permission_ids:
+            grant = GrantAuthorityService(self.db, self.tenant_id)
+            await grant.lock_tenant_writes()
+            await grant.require_permissions(actor_id, permission_ids)
+
         role_code = code or self._generate_role_code()
         if await self.repo.code_exists(role_code):
             raise BusinessException(
@@ -88,7 +93,7 @@ class TenantPermissionRoleService(
 
         role = await self.repo.create(data)
         if permission_ids is not None:
-            await self._assign_permissions(role, permission_ids, actor_id=actor_id)
+            await self._assign_permissions(role, permission_ids)
         return role
 
     async def update_permission_role(
@@ -97,7 +102,11 @@ class TenantPermissionRoleService(
         data: dict[str, Any],
         actor_id: int | None = None,
     ) -> TenantAdminRole:
-        role = await self.repo.get_by_id(role_id)
+        grant = GrantAuthorityService(self.db, self.tenant_id)
+        if actor_id is not None:
+            await grant.lock_tenant_writes()
+
+        role = await self.repo.get_by_id(role_id, for_update=True)
         if not role:
             raise NotFoundException(message=_("role.not_found"))
 
@@ -107,7 +116,17 @@ class TenantPermissionRoleService(
                 code=ErrorCode.VALIDATION_ERROR,
             )
 
+        data = dict(data)
         permission_ids = data.pop("permission_ids", None)
+        current = {permission.id for permission in role.permissions}
+        grants_change = permission_ids is not None and set(permission_ids) != current
+        if actor_id is not None and (
+            grants_change or data.get("is_active", role.is_active) != role.is_active
+        ):
+            await grant.require_permissions(
+                actor_id, current | set(permission_ids or ())
+            )
+
         for field in (
             "tenant_id",
             "type",
@@ -144,8 +163,8 @@ class TenantPermissionRoleService(
         if not result:
             raise NotFoundException(message=_("role.not_found"))
 
-        if permission_ids is not None:
-            await self._assign_permissions(result, permission_ids, actor_id=actor_id)
+        if grants_change and permission_ids is not None:
+            await self._assign_permissions(result, permission_ids)
 
         return result
 
@@ -168,32 +187,23 @@ class TenantPermissionRoleService(
         permission_ids: list[int],
         actor_id: int | None = None,
     ) -> TenantAdminRole:
-        role = await self.repo.get_by_id(role_id)
+        grant = GrantAuthorityService(self.db, self.tenant_id)
+        if actor_id is not None:
+            await grant.lock_tenant_writes()
+        role = await self.repo.get_by_id(role_id, for_update=True)
         if not role:
             raise NotFoundException(message=_("role.not_found"))
 
-        await self._assign_permissions(role, permission_ids, actor_id=actor_id)
+        current = {permission.id for permission in role.permissions}
+        if actor_id is not None:
+            await grant.require_permissions(actor_id, current | set(permission_ids))
+        if set(permission_ids) != current:
+            await self._assign_permissions(role, permission_ids)
         return role
 
     async def _assign_permissions(
-        self,
-        role: TenantAdminRole,
-        permission_ids: list[int],
-        *,
-        actor_id: int | None = None,
+        self, role: TenantAdminRole, permission_ids: list[int]
     ) -> None:
-        if actor_id is not None:
-            await GrantAuthorityService(self.db, self.tenant_id).require_permissions(
-                actor_id, permission_ids
-            )
-        await self.db.execute(
-            select(TenantAdminRole.id)
-            .where(
-                TenantAdminRole.id == role.id,
-                TenantAdminRole.tenant_id == self.tenant_id,
-            )
-            .with_for_update()
-        )
         if not permission_ids:
             role.permissions = []
             await self.db.flush()

@@ -36,6 +36,7 @@ from app.ai.internal_ops.tools import (
 from app.ai.tools.executors.base import BaseToolExecutor
 from app.ai.tools.types import ExecutionContext, ToolDefinition, ToolResult
 from app.core.config import settings
+from app.core.data_permission import TenantAdminSessionSnapshot, data_permission_ctx
 from app.core.logging import LogManager
 from app.core.security import (
     normalize_nonnegative_integer,
@@ -107,6 +108,14 @@ class InternalApiExecutor(BaseToolExecutor):
       写操作需要服务端布防的确认：预览时写入 Redis 记录，仅当确认重放命中该
       记录才执行。LLM 自行伪造 confirmed=true 无法绕过预览。
     """
+
+    def __init__(self) -> None:
+        # Streamed tool execution retains the version checked when the request entered.
+        permission_context = data_permission_ctx.get() or {}
+        session = permission_context.get("tenant_admin_session")
+        self._tenant_admin_session = (
+            session if isinstance(session, TenantAdminSessionSnapshot) else None
+        )
 
     async def validate(
         self,
@@ -462,8 +471,10 @@ class InternalApiExecutor(BaseToolExecutor):
         body: dict[str, Any] | None,
     ) -> ToolResult:
         user_role = str(context.user_role).strip()
+        user_id = normalize_positive_subject_id(context.user_id)
         tenant_id = context.tenant_id
         tenant_session_epoch = None
+        tenant_admin_session = None
         if user_role in (
             UserRoleEnum.TENANT_ADMIN.value,
             UserRoleEnum.TENANT_USER.value,
@@ -475,6 +486,18 @@ class InternalApiExecutor(BaseToolExecutor):
                     "Internal API call denied: tenant session context unavailable",
                     name=TOOL_INVOKE_OPERATION,
                 )
+            if user_role == UserRoleEnum.TENANT_ADMIN.value:
+                tenant_admin_session = self._tenant_admin_session
+                if (
+                    tenant_admin_session is None
+                    or tenant_admin_session.tenant_id != tenant_id
+                    or tenant_admin_session.admin_id != user_id
+                ):
+                    return ToolResult.error_result(
+                        tool_call_id,
+                        "Internal API call denied: tenant session context unavailable",
+                        name=TOOL_INVOKE_OPERATION,
+                    )
             try:
                 tenant_session_epoch = normalize_nonnegative_integer(
                     await TenantRepository(context.db).get_active_session_epoch(
@@ -487,7 +510,10 @@ class InternalApiExecutor(BaseToolExecutor):
                     tenant_id,
                     type(exc).__name__,
                 )
-            if tenant_session_epoch is None:
+            if tenant_session_epoch is None or (
+                tenant_admin_session is not None
+                and tenant_session_epoch != tenant_admin_session.tenant_epoch
+            ):
                 return ToolResult.error_result(
                     tool_call_id,
                     "Internal API call denied: tenant session validation failed",
@@ -495,12 +521,17 @@ class InternalApiExecutor(BaseToolExecutor):
                 )
 
         token = issue_ai_proxy_token(
-            user_id=normalize_positive_subject_id(context.user_id) or 0,
+            user_id=user_id or 0,
             user_role=user_role,
             tenant_id=tenant_id,
             agent_id=context.agent_id,
             conversation_id=context.conversation_id,
             tenant_session_epoch=tenant_session_epoch,
+            tenant_admin_session_epoch=(
+                tenant_admin_session.employee_epoch
+                if tenant_admin_session is not None
+                else None
+            ),
         )
         headers = {
             "Authorization": f"Bearer {token}",

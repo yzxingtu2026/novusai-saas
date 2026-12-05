@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.core.data_permission import TenantAdminSessionSnapshot
 from app.core.database import async_session_factory
 from app.core.org_authority import OrgAuthorityResolver
 from app.core.security import (
@@ -24,6 +25,7 @@ from app.core.security import (
     TOKEN_SCOPE_TENANT_USER,
     TOKEN_TYPE_ACCESS,
     normalize_positive_subject_id,
+    tenant_admin_session_epoch_matches,
     tenant_session_epoch_matches,
 )
 from app.middleware.tenant import request_matches_authenticated_tenant
@@ -175,16 +177,25 @@ class PermissionMiddleware:
                 )
             )
             identity = result.one_or_none()
-            if identity is None or not tenant_session_epoch_matches(
-                payload, identity[1]
-            ):
+            if identity is None:
                 return
-            tenant_admin = identity[0]
-            if not request_matches_authenticated_tenant(
-                request, tenant_admin.tenant_id
+            tenant_admin, tenant_epoch = identity
+            employee_epoch = tenant_admin.session_revocation_epoch
+            if (
+                not tenant_session_epoch_matches(payload, tenant_epoch)
+                or not tenant_admin_session_epoch_matches(payload, employee_epoch)
+                or not request_matches_authenticated_tenant(
+                    request, tenant_admin.tenant_id
+                )
             ):
                 return
 
+            authenticated_session = TenantAdminSessionSnapshot(
+                tenant_id=tenant_admin.tenant_id,
+                admin_id=tenant_admin_id,
+                tenant_epoch=tenant_epoch,
+                employee_epoch=employee_epoch,
+            )
             request.state.user = tenant_admin
 
             request.state.user_permissions = await PermissionService(
@@ -200,6 +211,7 @@ class PermissionMiddleware:
                 current_user_scope=TOKEN_SCOPE_TENANT_ADMIN,
                 current_tenant_id=tenant_admin.tenant_id,
                 authority=authority,
+                tenant_admin_session=authenticated_session,
             )
 
     async def _load_tenant_user_permissions(
@@ -253,6 +265,7 @@ class PermissionMiddleware:
         current_user_scope: str,
         current_tenant_id: int | None,
         authority,
+        tenant_admin_session: TenantAdminSessionSnapshot | None = None,
     ) -> None:
         """
         设置数据权限上下文到 ContextVar（供 DataPermissionFilter 使用）
@@ -276,5 +289,7 @@ class PermissionMiddleware:
             "primary_department_id": authority.primary_org_id,
             "custom_dept_ids": authority.custom_org_ids,
         }
+        if tenant_admin_session is not None:
+            ctx["tenant_admin_session"] = tenant_admin_session
         data_permission_ctx.set(ctx)
         request.state.data_permission = ctx
