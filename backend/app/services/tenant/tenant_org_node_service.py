@@ -24,6 +24,7 @@ from app.models.org.tenant_org_node import (
 from app.models.tenant.tenant_admin import TenantAdmin
 from app.repositories.tenant.tenant_org_node_repository import TenantOrgNodeRepository
 from app.services.common.role_tree_mixin import MAX_ROLE_DEPTH, RoleTreeMixin
+from app.services.tenant.grant_authority_service import GrantAuthorityService
 from app.services.tenant.plan_permission_guard import (
     normalize_tenant_plan_permission_ids,
 )
@@ -172,8 +173,22 @@ class TenantOrgNodeService(
         self,
         org_node: TenantOrgNode,
         permission_ids: list[int] | None,
+        *,
+        actor_id: int | None = None,
     ) -> None:
         normalized_permission_ids = await self._normalize_permission_ids(permission_ids)
+        if actor_id is not None:
+            await GrantAuthorityService(self.db, self.tenant_id).require_permissions(
+                actor_id, normalized_permission_ids
+            )
+        await self.db.execute(
+            select(TenantOrgNode.id)
+            .where(
+                TenantOrgNode.id == org_node.id,
+                TenantOrgNode.tenant_id == self.tenant_id,
+            )
+            .with_for_update()
+        )
         if not normalized_permission_ids:
             org_node.permissions = []
             await self.db.flush()
@@ -207,6 +222,7 @@ class TenantOrgNodeService(
         data_scope: str | None = None,
         custom_dept_ids: list[int] | None = None,
         permission_ids: list[int] | None = None,
+        actor_id: int | None = None,
     ) -> TenantOrgNode:
         code = self._generate_org_node_code()
         self._validate_org_node_type(type)
@@ -251,11 +267,11 @@ class TenantOrgNodeService(
             data_scope=data_scope,
             custom_dept_ids=custom_dept_ids,
         )
-        await self._assign_permissions(org_node, permission_ids)
+        await self._assign_permissions(org_node, permission_ids, actor_id=actor_id)
         return await self.repo.get_with_members(org_node.id)
 
     async def update_org_node(
-        self, org_node_id: int, data: dict[str, Any]
+        self, org_node_id: int, data: dict[str, Any], *, actor_id: int | None = None
     ) -> TenantOrgNode:
         org_node = await self.repo.get_by_id(org_node_id)
         if not org_node:
@@ -316,7 +332,7 @@ class TenantOrgNodeService(
             custom_dept_ids=custom_dept_ids,
         )
         if permission_ids is not None:
-            await self._assign_permissions(updated, permission_ids)
+            await self._assign_permissions(updated, permission_ids, actor_id=actor_id)
         return await self.repo.get_with_members(org_node_id)
 
     async def update_authority_policy(
@@ -469,7 +485,12 @@ class TenantOrgNodeService(
         is_active: bool = True,
         ai_enabled: bool = True,
         role_id: int | None = None,
+        actor_id: int | None = None,
     ) -> TenantAdmin:
+        if actor_id is not None:
+            await GrantAuthorityService(self.db, self.tenant_id).require_position(
+                actor_id, org_node_id=org_node_id, role_id=role_id
+            )
         org_node = await self.repo.get_by_id(org_node_id)
         if not org_node:
             raise NotFoundException(message=_("role.not_found"))
@@ -508,6 +529,7 @@ class TenantOrgNodeService(
         new_org_node_id: int | None = None,
         role_id: int | None = None,
         update_permission_role: bool = False,
+        actor_id: int | None = None,
     ) -> TenantAdmin:
         result = await self.db.execute(
             select(TenantAdmin).where(
@@ -522,6 +544,15 @@ class TenantOrgNodeService(
             raise BusinessException(
                 message=_("role.member_not_in_node"),
                 code=ErrorCode.ROLE_MEMBER_NOT_IN_NODE,
+            )
+
+        if actor_id is not None and (
+            new_org_node_id is not None or update_permission_role
+        ):
+            await GrantAuthorityService(self.db, self.tenant_id).require_position(
+                actor_id,
+                org_node_id=new_org_node_id or admin.org_node_id,
+                role_id=role_id if update_permission_role else admin.role_id,
             )
 
         update_data: dict[str, Any] = {}
@@ -572,7 +603,9 @@ class TenantOrgNodeService(
         )
         return await self._load_member_detail(updated.id)
 
-    async def add_member(self, org_node_id: int, admin_id: int) -> TenantAdmin:
+    async def add_member(
+        self, org_node_id: int, admin_id: int, *, actor_id: int | None = None
+    ) -> TenantAdmin:
         org_node = await self.repo.get_by_id(org_node_id)
         if not org_node:
             raise NotFoundException(message=_("role.not_found"))
@@ -586,6 +619,10 @@ class TenantOrgNodeService(
         admin = await admin_service.get_by_id(admin_id)
         if not admin:
             raise NotFoundException(message=_("admin.not_found"))
+        if actor_id is not None:
+            await GrantAuthorityService(self.db, self.tenant_id).require_position(
+                actor_id, org_node_id=org_node_id, role_id=admin.role_id
+            )
         if admin.org_node_id == org_node_id:
             raise BusinessException(
                 message=_("role.member_exists"),

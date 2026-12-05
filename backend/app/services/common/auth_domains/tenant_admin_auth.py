@@ -13,12 +13,14 @@ from app.core.config import settings
 from app.core.i18n import _
 from app.core.security import (
     REFRESH_TOKEN_FAMILY_CLAIM,
+    TENANT_ADMIN_SESSION_EPOCH_CLAIM,
     TENANT_SESSION_EPOCH_CLAIM,
     TOKEN_SCOPE_TENANT_ADMIN,
     TOKEN_TYPE_REFRESH,
     create_refresh_token_family_id,
     get_token_payload_with_scope,
     normalize_positive_subject_id,
+    tenant_admin_session_epoch_matches,
     tenant_session_epoch_matches,
 )
 from app.enums import ErrorCode
@@ -68,6 +70,15 @@ class AuthTenantAdminDomain:
         client_ip: str | None = None,
         log_event: str = "tenant_admin.login.success",
     ) -> dict[str, Any]:
+        locked = await self._service.db.execute(
+            select(TenantAdmin)
+            .where(TenantAdmin.id == tenant_admin.id, TenantAdmin.is_deleted.is_(False))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        tenant_admin = locked.scalar_one_or_none()
+        if tenant_admin is None or not tenant_admin.is_active:
+            raise AuthenticationException(message=_("auth.account_disabled"))
         tenant_admin.last_login_at = self._service._utc_now_aware()
         tenant_admin.last_login_ip = client_ip
 
@@ -107,6 +118,7 @@ class AuthTenantAdminDomain:
             "tenant_id": tenant_admin.tenant_id,
             REFRESH_TOKEN_FAMILY_CLAIM: create_refresh_token_family_id(),
             TENANT_SESSION_EPOCH_CLAIM: tenant.session_revocation_epoch,
+            TENANT_ADMIN_SESSION_EPOCH_CLAIM: tenant_admin.session_revocation_epoch,
         }
         access_token, access_jti = self._service._create_access_token(
             tenant_admin.id,
@@ -400,10 +412,18 @@ class AuthTenantAdminDomain:
                 Tenant.is_active.is_(True),
                 Tenant.is_deleted.is_(False),
             )
+            .with_for_update(of=TenantAdmin)
+            .execution_options(populate_existing=True)
         )
         identity = result.one_or_none()
 
-        if identity is None or not tenant_session_epoch_matches(payload, identity[1]):
+        if (
+            identity is None
+            or not tenant_session_epoch_matches(payload, identity[1])
+            or not tenant_admin_session_epoch_matches(
+                payload, identity[0].session_revocation_epoch
+            )
+        ):
             self._service._log_auth_warning(
                 "tenant_admin.token.refresh.failed",
                 user_id=admin_id,
@@ -431,6 +451,7 @@ class AuthTenantAdminDomain:
             extra_claims={
                 "tenant_id": tenant_admin.tenant_id,
                 TENANT_SESSION_EPOCH_CLAIM: epoch,
+                TENANT_ADMIN_SESSION_EPOCH_CLAIM: tenant_admin.session_revocation_epoch,
             },
         )
         self._service._log_auth_info(
@@ -522,11 +543,14 @@ class AuthTenantAdminDomain:
             raise AuthenticationException(message=_("tenant.disabled"))
 
         owner_result = await self._service.db.execute(
-            select(TenantAdmin).where(
+            select(TenantAdmin)
+            .where(
                 TenantAdmin.tenant_id == target_tenant_id,
                 TenantAdmin.is_owner.is_(True),
                 TenantAdmin.is_deleted.is_(False),
             )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         tenant_owner = owner_result.scalar_one_or_none()
         if tenant_owner is None:
@@ -537,6 +561,8 @@ class AuthTenantAdminDomain:
                 reason="tenant_owner_not_found",
             )
             raise NotFoundException(message=_("tenant.owner_not_found"))
+        if not tenant_owner.is_active:
+            raise AuthenticationException(message=_("auth.account_disabled"))
 
         platform_admin_result = await self._service.db.execute(
             select(Admin).where(
@@ -553,6 +579,7 @@ class AuthTenantAdminDomain:
             "tenant_id": target_tenant_id,
             "impersonated_by": admin_id,
             TENANT_SESSION_EPOCH_CLAIM: tenant.session_revocation_epoch,
+            TENANT_ADMIN_SESSION_EPOCH_CLAIM: tenant_owner.session_revocation_epoch,
         }
         if target_role_id:
             extra_claims["impersonate_role_id"] = target_role_id

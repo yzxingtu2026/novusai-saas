@@ -33,6 +33,7 @@ TOKEN_SCOPE_ADMIN = "admin"  # 平台管理员 / Platform admin
 TOKEN_SCOPE_TENANT_ADMIN = "tenant_admin"  # 企业管理员 / Tenant admin
 TOKEN_SCOPE_TENANT_USER = "tenant_user"  # 企业业务用户 / Tenant business user
 TENANT_SESSION_EPOCH_CLAIM = "tenant_session_epoch"
+TENANT_ADMIN_SESSION_EPOCH_CLAIM = "tenant_admin_session_epoch"
 
 # Impersonate Token 过期时间（秒） / Impersonate token expiry (seconds)
 IMPERSONATE_TOKEN_EXPIRE_SECONDS = 60
@@ -65,6 +66,19 @@ def tenant_session_epoch_matches(payload: dict[str, Any] | None, epoch: object) 
         return False
     return (
         normalize_nonnegative_integer(payload.get(TENANT_SESSION_EPOCH_CLAIM))
+        == current
+    )
+
+
+def tenant_admin_session_epoch_matches(
+    payload: dict[str, Any] | None, epoch: object
+) -> bool:
+    """Keep pre-migration sessions valid only while the employee epoch is zero."""
+    current = normalize_nonnegative_integer(epoch)
+    if current is None or payload is None:
+        return False
+    return (
+        normalize_nonnegative_integer(payload.get(TENANT_ADMIN_SESSION_EPOCH_CLAIM, 0))
         == current
     )
 
@@ -867,6 +881,8 @@ __all__ = [
     "TOKEN_SCOPE_TENANT_USER",
     "TENANT_SESSION_EPOCH_CLAIM",
     "tenant_session_epoch_matches",
+    "tenant_admin_session_epoch_matches",
+    "TENANT_ADMIN_SESSION_EPOCH_CLAIM",
     "REFRESH_TOKEN_FAMILY_CLAIM",
     "REFRESH_TOKEN_ROTATION_PREFIX",
     "REFRESH_TOKEN_FAMILY_REVOKED_PREFIX",

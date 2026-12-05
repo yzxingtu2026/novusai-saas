@@ -14,6 +14,21 @@ from app.models.tenant.tenant import Tenant
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
 
 
+async def can_preview_private_attachment(
+    db: AsyncSession, actor: Any, *, tenant_admin: bool
+) -> bool:
+    """Use current effective permissions before embedding a private preview ticket."""
+    from app.rbac.services.permission_service import PermissionService
+
+    permissions = PermissionService(db)
+    codes = (
+        await permissions.get_tenant_admin_permissions(actor)
+        if tenant_admin
+        else await permissions.get_admin_permissions(actor)
+    )
+    return permissions.check_permission(codes, "attachment:preview_url")
+
+
 class AttachmentAccessService(Protocol):
     async def build_access_url(
         self,
@@ -124,6 +139,7 @@ def with_attachment_preview_url(
     data: dict[str, Any],
     *,
     tenant_id: int | None,
+    can_preview_private: bool = False,
 ) -> dict[str, Any]:
     """Inject preview_url into serialized attachment payloads."""
     resolved_tenant_id = (
@@ -131,6 +147,9 @@ def with_attachment_preview_url(
         if tenant_id is not None
         else data.get("tenant_id", PLATFORM_TENANT_ID)
     )
+    if data.get("visibility", "private") != "public" and not can_preview_private:
+        data["preview_url"] = None
+        return data
     data["preview_url"] = AttachmentDownloadService.build_preview_url(
         attachment_id=data["id"],
         tenant_id=resolved_tenant_id,

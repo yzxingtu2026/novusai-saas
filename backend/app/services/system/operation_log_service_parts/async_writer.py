@@ -120,7 +120,9 @@ async def _write_log_async(log_data: dict[str, Any]) -> None:
             await service.create_log(**payload)
             await db.commit()
     except Exception as exc:
-        _module_logger.logger.error("Failed to write operation log: {}", exc)
+        _module_logger.logger.error(
+            "Failed to write operation log: error_type={}", type(exc).__name__
+        )
 
 
 def create_log_async(
@@ -144,7 +146,7 @@ def create_log_async(
     nickname: str | None = None,
     trace_id: str | None = None,
     identity_snapshot: dict[str, Any] | None = None,
-) -> None:
+) -> asyncio.Task[None] | None:
     payload = build_operation_log_payload(
         tenant_id=tenant_id,
         user_type=user_type,
@@ -168,9 +170,10 @@ def create_log_async(
         identity_snapshot=identity_snapshot,
     )
     try:
-        asyncio.get_running_loop().create_task(_write_log_async(payload))
+        return asyncio.get_running_loop().create_task(_write_log_async(payload))
     except RuntimeError:
         asyncio.run(_write_log_async(payload))
+        return None
 
 
 __all__ = [

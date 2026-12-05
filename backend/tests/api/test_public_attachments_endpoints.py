@@ -48,7 +48,7 @@ def test_public_image_endpoint_redirects_to_processed_url(
         assert attachment_id == 26
         return attachment_record
 
-    async def fake_validate_access(self, attachment_arg, token):
+    async def fake_validate_access(self, attachment_arg, token, *, preview=False):
         assert attachment_arg is attachment_record
         assert token is None
 
@@ -121,7 +121,7 @@ def test_public_access_endpoint_returns_404_when_cloud_redirect_falls_back_to_ap
         assert attachment_id == 51
         return attachment_record
 
-    async def fake_validate_access(self, attachment_arg, token):
+    async def fake_validate_access(self, attachment_arg, token, *, preview=False):
         assert attachment_arg is attachment_record
         assert token is None
 
@@ -188,7 +188,7 @@ def test_public_access_endpoint_streams_local_preview_and_records_download(
         assert attachment_id == 19
         return attachment_record
 
-    async def fake_validate_access(self, attachment_arg, token):
+    async def fake_validate_access(self, attachment_arg, token, *, preview=False):
         assert attachment_arg is attachment_record
         assert token is None
 
@@ -252,7 +252,7 @@ def test_public_image_endpoint_redirects_to_original_when_processing_disabled(
         assert attachment_id == 39
         return attachment_record
 
-    async def fake_validate_access(self, attachment_arg, token):
+    async def fake_validate_access(self, attachment_arg, token, *, preview=False):
         assert attachment_arg is attachment_record
         assert token is None
 
@@ -329,7 +329,7 @@ def test_public_image_endpoint_redirects_to_original_when_params_are_empty(
         assert attachment_id == 40
         return attachment_record
 
-    async def fake_validate_access(self, attachment_arg, token):
+    async def fake_validate_access(self, attachment_arg, token, *, preview=False):
         assert attachment_arg is attachment_record
         assert token is None
 

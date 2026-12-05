@@ -206,7 +206,20 @@ class TenantAdminService(TenantService[TenantAdmin, TenantAdminRepository]):
             NotFoundException: 管理员不存在
             BusinessException: 邮箱/手机号已存在
         """
-        admin = await self.get_by_id(admin_id)
+        if data.get("is_active") is False:
+            locked = await self.db.execute(
+                select(TenantAdmin)
+                .where(
+                    TenantAdmin.id == admin_id,
+                    TenantAdmin.tenant_id == self.tenant_id,
+                    TenantAdmin.is_deleted.is_(False),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            admin = locked.scalar_one_or_none()
+        else:
+            admin = await self.get_by_id(admin_id)
         if not admin:
             raise NotFoundException(
                 message=_("tenant_admin.not_found"),
@@ -248,9 +261,16 @@ class TenantAdminService(TenantService[TenantAdmin, TenantAdminRepository]):
         if data.get("ai_enabled") is None:
             data.pop("ai_enabled", None)
 
+        disabling = data.get("is_active") is False and admin.is_active
+        if disabling:
+            admin.session_revocation_epoch += 1
         result = await self.update(admin_id, data)
         if not result:
             raise NotFoundException(message=_("tenant_admin.not_found"))
+        if disabling:
+            await AuthService(self.db).token_sessions.force_logout(
+                user_type="tenant_admin", user_id=admin_id, tenant_id=self.tenant_id
+            )
         return result
 
     async def change_password(
@@ -351,7 +371,7 @@ class TenantAdminService(TenantService[TenantAdmin, TenantAdminRepository]):
                 message=_("tenant_admin.not_found"),
             )
 
-        result = await self.update(admin_id, {"is_active": is_active})
+        result = await self.update_admin(admin_id, {"is_active": is_active})
         if not result:
             raise NotFoundException(message=_("tenant_admin.not_found"))
         return result
@@ -439,9 +459,9 @@ class TenantAdminService(TenantService[TenantAdmin, TenantAdminRepository]):
         """
         构建企业管理员认证资料响应 / Build tenant-admin auth profile response.
         """
-        profile_flags = await AuthService(
-            self.db
-        ).tenant_admin_auth.get_profile_flags(tenant_admin)
+        profile_flags = await AuthService(self.db).tenant_admin_auth.get_profile_flags(
+            tenant_admin
+        )
         ai_profile = await self.get_ai_availability_profile(tenant_admin)
         from app.rbac.services import PermissionService
 

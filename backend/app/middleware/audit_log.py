@@ -5,6 +5,7 @@ Intercepts all API requests and records operation logs to database.
 拦截所有 API 请求，记录操作日志到数据库。
 """
 
+import asyncio
 import json
 import re
 import time
@@ -362,7 +363,7 @@ class AuditLogMiddleware:
     2. 记录请求/响应信息 / Record request/response info
     3. 从 Token 解析用户信息 / Parse user info from Token
     4. 请求体脱敏处理 / Sanitize request body
-    5. 异步写入数据库（不阻塞请求） / Async write to DB (non-blocking)
+    5. 普通写操作在响应前有限等待审计 / Bounded audit wait for ordinary writes
     """
 
     def __init__(self, app: ASGIApp, *, defer_server_errors: bool = False) -> None:
@@ -447,44 +448,91 @@ class AuditLogMiddleware:
 
         # Wrap send to capture response info / 包装 send 以捕获响应信息
         response_body_parts: list[bytes] = []
+        pending_messages: list[Message] = []
+        response_headers = Headers()
+        response_started = False
+        ordinary_write = method in {"POST", "PUT", "PATCH", "DELETE"}
+        buffering = ordinary_write
+
+        async def send_downstream(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
 
         async def wrapped_send(message: Message) -> None:
+            nonlocal buffering, response_headers
             if message["type"] == "http.response.start":
                 response_info["status_code"] = message.get("status")
+                response_headers = Headers(raw=message.get("headers", []))
+                content_type = response_headers.get("content-type", "")
+                if not content_type.startswith(
+                    "application/json"
+                ) or response_headers.get("content-disposition"):
+                    buffering = False
             elif message["type"] == "http.response.body":
                 # Try extracting business response code from body / 尝试从响应体提取业务响应码
                 body = message.get("body", b"")
-                if body:
+                if (
+                    body
+                    and len(body) + sum(map(len, response_body_parts)) <= 1024 * 1024
+                ):
                     response_body_parts.append(body)
                 if not message.get("more_body", False) and response_body_parts:
                     _capture_response_envelope(
                         b"".join(response_body_parts), response_info
                     )
-            await send(message)
+                if message.get("more_body", False):
+                    buffering = False
+            if buffering:
+                pending_messages.append(message)
+            else:
+                for pending in pending_messages:
+                    await send_downstream(pending)
+                pending_messages.clear()
+                await send_downstream(message)
 
-        async def write_log(error_response: JSONResponse | None = None) -> None:
+        async def write_log(
+            error_response: JSONResponse | None = None, *, wait: bool = False
+        ) -> None:
             if error_response is not None:
                 response_info["status_code"] = error_response.status_code
                 _capture_response_envelope(error_response.body, response_info)
-            await self._write_log(
-                scope=scope,
-                request_info=request_info,
-                response_info=response_info,
-                duration_ms=int((time.time() - start_time) * 1000),
-            )
+            try:
+                await self._write_log(
+                    scope=scope,
+                    request_info=request_info,
+                    response_info=response_info,
+                    duration_ms=int((time.time() - start_time) * 1000),
+                    wait=wait,
+                )
+            except Exception as exc:
+                get_logger(__name__).warning(
+                    "Operation audit scheduling failed: method={} path={} error_type={}",
+                    method,
+                    path,
+                    type(exc).__name__,
+                )
 
         deferred = False
+        audit_written = False
         try:
             await self.app(scope, wrapped_receive, wrapped_send)
+            if pending_messages:
+                await write_log(wait=True)
+                audit_written = True
+                for pending in pending_messages:
+                    await send_downstream(pending)
+                pending_messages.clear()
         except Exception:
             # 中文: 响应开始前的 500 由外层 Starlette 异常处理器发送。
             # EN: The outer Starlette handler sends a 500 before response start.
-            if self.defer_server_errors and response_info["status_code"] is None:
+            if self.defer_server_errors and not response_started:
                 scope[_DEFERRED_SERVER_ERROR_AUDIT] = write_log
                 deferred = True
             raise
         finally:
-            if not deferred:
+            if not deferred and not audit_written:
                 await write_log()
 
     async def _collect_request_info(
@@ -644,6 +692,7 @@ class AuditLogMiddleware:
         request_info: dict[str, Any],
         response_info: dict[str, Any],
         duration_ms: int,
+        wait: bool = False,
     ) -> None:
         """
         Write log asynchronously / 异步写入日志
@@ -713,7 +762,7 @@ class AuditLogMiddleware:
             identity_snapshot = {"actor": "ai_agent", **ai_proxy}
 
         # Async write / 异步写入
-        create_log_async(
+        task = create_log_async(
             trace_id=trace_id or None,
             tenant_id=user_info.get("tenant_id"),
             user_type=user_info.get("user_type", UserTypeEnum.ANONYMOUS.value),
@@ -735,6 +784,24 @@ class AuditLogMiddleware:
             duration_ms=duration_ms,
             identity_snapshot=identity_snapshot,
         )
+        if wait and task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
+            except TimeoutError:
+                get_logger(__name__).warning(
+                    "Operation audit wait exceeded limit: method={} path={} trace_id={}",
+                    method,
+                    path,
+                    trace_id,
+                )
+            except Exception as exc:
+                get_logger(__name__).warning(
+                    "Operation audit wait failed: method={} path={} trace_id={} error_type={}",
+                    method,
+                    path,
+                    trace_id,
+                    type(exc).__name__,
+                )
 
 
 __all__ = ["AuditLogMiddleware", "complete_server_error_audit"]

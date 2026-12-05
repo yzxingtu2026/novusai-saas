@@ -75,6 +75,23 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             visibility=attachment.visibility,
         )
 
+    @staticmethod
+    def _may_reuse_private_attachment(
+        attachment: Attachment,
+        *,
+        source: AttachmentSource,
+        uploader_id: int | None,
+    ) -> bool:
+        """A user upload must not inherit another user's private file ticket."""
+        return (
+            attachment.visibility == AttachmentVisibility.PUBLIC.value
+            or source != AttachmentSource.TENANT_USER
+            or (
+                attachment.source == AttachmentSource.TENANT_USER.value
+                and attachment.uploader_id == uploader_id
+            )
+        )
+
     async def upload_file(
         self,
         content: BinaryIO,
@@ -114,7 +131,9 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             driver=storage_config.driver,
             visibility=visibility.value,
         )
-        if existing:
+        if existing and self._may_reuse_private_attachment(
+            existing, source=source, uploader_id=uploader_id
+        ):
             await self._remove_temp_file(temp_path)
             return {
                 "attachment": existing,
@@ -318,7 +337,11 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             driver=storage_config.driver,
             visibility=str(session["visibility"]),
         )
-        if existing:
+        if existing and self._may_reuse_private_attachment(
+            existing,
+            source=AttachmentSource(session["source"]),
+            uploader_id=session.get("uploader_id"),
+        ):
             await self._remove_temp_file(temp_path)
             await self._remove_session(upload_id)
             return {

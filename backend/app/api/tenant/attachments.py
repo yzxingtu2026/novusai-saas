@@ -3,6 +3,7 @@ from fastapi import File, Form, Query, Request, UploadFile
 from app.api.shared._attachment_helpers import (
     build_attachment_access_payload,
     build_attachment_delivery_response,
+    can_preview_private_attachment,
     normalize_attachment_hash,
     resolve_attachment_default_visibility,
     resolve_attachment_upload_rules,
@@ -477,12 +478,16 @@ class TenantAttachmentController(TenantController):
             """
             service = AttachmentService(db, current_admin.tenant_id)
             items, total = await service.query_list(spec, scope="tenant")
+            can_preview_private = await can_preview_private_attachment(
+                db, current_admin, tenant_admin=True
+            )
             serialized = [
                 with_attachment_preview_url(
                     AttachmentSafeListItem.model_validate(
                         item, from_attributes=True
                     ).model_dump(),
                     tenant_id=current_admin.tenant_id,
+                    can_preview_private=can_preview_private,
                 )
                 for item in items
             ]
@@ -513,11 +518,15 @@ class TenantAttachmentController(TenantController):
             attachment = await service.get_by_id(attachment_id)
             if not attachment:
                 raise NotFoundException(message=_("error.common.not_found"))
+            can_preview_private = await can_preview_private_attachment(
+                db, current_admin, tenant_admin=True
+            )
             data = with_attachment_preview_url(
                 AttachmentSafeResponse.model_validate(
                     attachment, from_attributes=True
                 ).model_dump(),
                 tenant_id=current_admin.tenant_id,
+                can_preview_private=can_preview_private,
             )
             return success(
                 data=data,

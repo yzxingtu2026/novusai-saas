@@ -19,6 +19,7 @@ from app.models.auth.tenant_admin_role import TenantAdminRole
 from app.repositories.tenant.tenant_permission_role_repository import (
     TenantPermissionRoleRepository,
 )
+from app.services.tenant.grant_authority_service import GrantAuthorityService
 from app.services.tenant.plan_permission_guard import (
     normalize_tenant_plan_permission_ids,
 )
@@ -54,6 +55,7 @@ class TenantPermissionRoleService(
         is_active: bool = True,
         sort_order: int = 0,
         permission_ids: list[int] | None = None,
+        actor_id: int | None = None,
     ) -> TenantAdminRole:
         role_code = code or self._generate_role_code()
         if await self.repo.code_exists(role_code):
@@ -86,13 +88,14 @@ class TenantPermissionRoleService(
 
         role = await self.repo.create(data)
         if permission_ids is not None:
-            await self._assign_permissions(role, permission_ids)
+            await self._assign_permissions(role, permission_ids, actor_id=actor_id)
         return role
 
     async def update_permission_role(
         self,
         role_id: int,
         data: dict[str, Any],
+        actor_id: int | None = None,
     ) -> TenantAdminRole:
         role = await self.repo.get_by_id(role_id)
         if not role:
@@ -142,7 +145,7 @@ class TenantPermissionRoleService(
             raise NotFoundException(message=_("role.not_found"))
 
         if permission_ids is not None:
-            await self._assign_permissions(result, permission_ids)
+            await self._assign_permissions(result, permission_ids, actor_id=actor_id)
 
         return result
 
@@ -163,19 +166,34 @@ class TenantPermissionRoleService(
         self,
         role_id: int,
         permission_ids: list[int],
+        actor_id: int | None = None,
     ) -> TenantAdminRole:
         role = await self.repo.get_by_id(role_id)
         if not role:
             raise NotFoundException(message=_("role.not_found"))
 
-        await self._assign_permissions(role, permission_ids)
+        await self._assign_permissions(role, permission_ids, actor_id=actor_id)
         return role
 
     async def _assign_permissions(
         self,
         role: TenantAdminRole,
         permission_ids: list[int],
+        *,
+        actor_id: int | None = None,
     ) -> None:
+        if actor_id is not None:
+            await GrantAuthorityService(self.db, self.tenant_id).require_permissions(
+                actor_id, permission_ids
+            )
+        await self.db.execute(
+            select(TenantAdminRole.id)
+            .where(
+                TenantAdminRole.id == role.id,
+                TenantAdminRole.tenant_id == self.tenant_id,
+            )
+            .with_for_update()
+        )
         if not permission_ids:
             role.permissions = []
             await self.db.flush()

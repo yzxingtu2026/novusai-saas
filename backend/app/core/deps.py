@@ -32,6 +32,7 @@ from app.core.security import (
     TokenExpiredError,
     get_token_payload_with_scope,
     normalize_positive_subject_id,
+    tenant_admin_session_epoch_matches,
     tenant_session_epoch_matches,
     verify_token_with_scope,
 )
@@ -192,7 +193,13 @@ async def get_current_tenant_admin(
         )
     )
     identity = result.one_or_none()
-    if identity is None or not tenant_session_epoch_matches(payload, identity[1]):
+    if (
+        identity is None
+        or not tenant_session_epoch_matches(payload, identity[1])
+        or not tenant_admin_session_epoch_matches(
+            payload, identity[0].session_revocation_epoch
+        )
+    ):
         raise credentials_exception
     if not request_matches_authenticated_tenant(request, identity[0].tenant_id):
         raise credentials_exception
