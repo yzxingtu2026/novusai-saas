@@ -5,6 +5,7 @@
 import type {
   SslCertificateInfo,
   SslCertificateInfoRaw,
+  SslPublicCertificateInfo,
   TenantDomainInfo,
   TenantDomainInfoRaw,
 } from '#/types/domain';
@@ -433,10 +434,32 @@ export async function getSslPublicCertificateApi(
   tenantId: number,
   domainId: number,
   options?: ApiRequestOptions,
-): Promise<{ certificate: string }> {
+): Promise<SslPublicCertificateInfo> {
   return requestClient.get(
     `${getDomainApiPrefix(tenantId)}/${domainId}/ssl/public-certificate`,
     options,
+  );
+}
+
+export async function exportSslPrivateKeyApi(
+  tenantId: number,
+  domainId: number,
+  data: { password: string } & (
+    | { certificate_id: number; fingerprint_sha256?: never }
+    | { certificate_id?: never; fingerprint_sha256: string }
+  ),
+  signal: AbortSignal,
+): Promise<{ private_key: string }> {
+  return requestClient.post(
+    `${getDomainApiPrefix(tenantId)}/${domainId}/ssl/private-key`,
+    data,
+    {
+      cancelDuplicateRequest: false,
+      showCodeMessage: false,
+      showErrorMessage: false,
+      signal,
+      skipAuthRecovery: true,
+    },
   );
 }
 

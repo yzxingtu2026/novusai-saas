@@ -50,10 +50,10 @@ const legacyPresentation = computed(() =>
           edge.issuedAt ||
           edge.expiresAt ||
           edge.checkedAt ||
-          (detail && edge.fingerprintSha256))
+          (detail && (edge.fingerprintSha256 || edge.dnsNames?.length)))
       "
-      class="flex flex-wrap gap-x-3 gap-y-1 text-xs"
-      :class="{ 'w-full flex-col': detail }"
+      class="gap-x-3 gap-y-1 text-xs"
+      :class="detail ? 'grid sm:grid-cols-2' : 'flex flex-wrap'"
     >
       <div v-if="edge.issuer" class="flex flex-wrap gap-x-1">
         <dt class="text-muted-foreground">
@@ -79,7 +79,13 @@ const legacyPresentation = computed(() =>
         </dt>
         <dd class="m-0">{{ formatDate(edge.checkedAt) }}</dd>
       </div>
-      <div v-if="detail && edge.fingerprintSha256">
+      <div v-if="detail && edge.dnsNames?.length" class="sm:col-span-2">
+        <dt class="text-muted-foreground">
+          {{ $t('shared.domain.certificateMaterial.dnsNames') }}
+        </dt>
+        <dd class="m-0 break-all font-mono">{{ edge.dnsNames.join(', ') }}</dd>
+      </div>
+      <div v-if="detail && edge.fingerprintSha256" class="sm:col-span-2">
         <dt class="text-muted-foreground">
           {{ $t('shared.domain.edgeHttps.fingerprint') }}
         </dt>

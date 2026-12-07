@@ -37,6 +37,16 @@ def format_public_chain(chain: Iterable[x509.Certificate]) -> str:
     return b"".join(blocks).decode("ascii")
 
 
+def certificate_dns_names(certificate: x509.Certificate) -> list[str]:
+    try:
+        san = certificate.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName
+        )
+    except (x509.ExtensionNotFound, x509.DuplicateExtension, ValueError):
+        return []
+    return san.value.get_values_for_type(x509.DNSName)
+
+
 def certificate_covers_hostname(
     certificate: x509.Certificate, domain: str, *, allow_legacy_cn: bool = False
 ) -> bool:

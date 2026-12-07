@@ -5,6 +5,9 @@
     "managed_wildcard": "此域名使用部署环境的共享泛域名证书。",
     "edge_managed": "此域名的 HTTPS 证书和续签由服务器统一管理。",
     "public_certificate_unavailable": "此域名当前没有可复制的公开证书。",
+    "private_key_forbidden": "请使用本人有权限的账号查看此域名的独立证书私钥。",
+    "private_key_unavailable": "此证书的私钥当前不可查看。",
+    "private_key_password_invalid": "当前账号密码不正确。",
     "renewal_schedule_not_ready": "请先启用平台的 SSL 证书续期检查任务，再开启自动续期。",
     "replace_required": "已有当前证书，请使用续期或明确的替换操作。"
   },
