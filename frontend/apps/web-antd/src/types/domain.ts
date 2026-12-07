@@ -48,6 +48,7 @@ export interface ManagedHttpsInfoRaw {
   status: 'active' | 'expired' | 'expiring' | 'unconfigured';
   expires_at: null | string;
   auto_renew: boolean;
+  has_public_certificate?: boolean;
 }
 
 export interface ManagedHttpsInfo {
@@ -56,6 +57,30 @@ export interface ManagedHttpsInfo {
   status: ManagedHttpsInfoRaw['status'];
   expiresAt: null | string;
   autoRenew: boolean;
+  hasPublicCertificate?: boolean;
+}
+
+/** Public certificate metadata observed at the platform ingress. */
+export interface EdgeHttpsInfoRaw {
+  status: 'active' | 'expired' | 'expiring' | 'unknown';
+  issuer: null | string;
+  issued_at: null | string;
+  expires_at: null | string;
+  fingerprint_sha256: null | string;
+  checked_at: null | string;
+  has_public_certificate?: boolean;
+  renewal: 'scheduled' | 'unknown';
+}
+
+export interface EdgeHttpsInfo {
+  status: EdgeHttpsInfoRaw['status'];
+  issuer: null | string;
+  issuedAt: null | string;
+  expiresAt: null | string;
+  fingerprintSha256: null | string;
+  checkedAt: null | string;
+  hasPublicCertificate?: boolean;
+  renewal: EdgeHttpsInfoRaw['renewal'];
 }
 
 export interface TenantDomainInfoRaw {
@@ -67,6 +92,8 @@ export interface TenantDomainInfoRaw {
   is_primary: boolean;
   ssl_status: SslStatus;
   managed_https?: ManagedHttpsInfoRaw | null;
+  edge_https?: EdgeHttpsInfoRaw | null;
+  edge_https_managed?: boolean;
   cname_target?: null | string;
   txt_record?: null | string;
   verification_token?: null | string;
@@ -88,6 +115,8 @@ export interface TenantDomainInfo {
   verificationStatus: VerificationStatus;
   sslStatus: SslStatus;
   managedHttps?: ManagedHttpsInfo | null;
+  edgeHttps?: EdgeHttpsInfo | null;
+  edgeHttpsManaged?: boolean;
   cnameTarget?: string;
   txtRecord?: string;
   verificationToken?: null | string;
@@ -99,12 +128,29 @@ export interface TenantDomainInfo {
   updatedAt: string;
 }
 
+export type TenantDomainSslDrawerData = Pick<
+  TenantDomainInfo,
+  | 'domain'
+  | 'domainType'
+  | 'edgeHttps'
+  | 'edgeHttpsManaged'
+  | 'isVerified'
+  | 'managedHttps'
+  | 'sslStatus'
+> & { domainId: number };
+
 // 中文: 两端使用相同 DNS 字段转换，保留原始字段兼容现有消费者。
 // EN: Both surfaces normalize DNS fields together while retaining raw fields for compatibility.
 export function transformDomainInfo(
   raw: TenantDomainInfoRaw,
 ): TenantDomainInfo {
   const info = raw.verification_info;
+  const edge = raw.edge_https;
+  const edgeHttpsManaged = Boolean(raw.edge_https_managed || edge);
+  const cnameTarget = raw.cname_target?.trim();
+  const isSelfCname =
+    cnameTarget?.toLowerCase().replace(/\.$/, '') ===
+    raw.domain.toLowerCase().replace(/\.$/, '');
   return {
     id: raw.id,
     tenantId: raw.tenant_id,
@@ -122,9 +168,26 @@ export function transformDomainInfo(
             status: raw.managed_https.status,
             expiresAt: raw.managed_https.expires_at,
             autoRenew: raw.managed_https.auto_renew,
+            hasPublicCertificate: raw.managed_https.has_public_certificate,
           }
         : null,
-    cnameTarget: raw.cname_target ?? undefined,
+    edgeHttps: edge
+      ? {
+          status: edge.status,
+          issuer: edge.issuer,
+          issuedAt: edge.issued_at,
+          expiresAt: edge.expires_at,
+          fingerprintSha256: edge.fingerprint_sha256,
+          checkedAt: edge.checked_at,
+          hasPublicCertificate: edge.has_public_certificate,
+          renewal: edge.renewal,
+        }
+      : null,
+    edgeHttpsManaged,
+    cnameTarget:
+      raw.domain_type === 'default' || edgeHttpsManaged || isSelfCname
+        ? undefined
+        : cnameTarget || undefined,
     txtRecord: raw.txt_record ?? undefined,
     verificationToken: raw.verification_token,
     verificationInfo: info

@@ -1,18 +1,53 @@
 import type {
+  EdgeHttpsInfo,
   ManagedHttpsInfo,
   SslCertificateInfo,
   SslCertStatus,
   SslStatus,
+  TenantDomainInfo,
 } from '#/types/domain';
+
+export function usesManagedDomainHttps(
+  domain: Pick<
+    TenantDomainInfo,
+    'domainType' | 'edgeHttps' | 'edgeHttpsManaged'
+  >,
+): boolean {
+  return (
+    domain.domainType === 'default' ||
+    Boolean(domain.edgeHttpsManaged || domain.edgeHttps)
+  );
+}
+
+export function canCopyManagedPublicCertificate(
+  domain: Pick<TenantDomainInfo, 'domainType' | 'edgeHttps' | 'managedHttps'>,
+): boolean {
+  const edgeCopyAvailable = domain.edgeHttps?.hasPublicCertificate;
+  if (edgeCopyAvailable !== undefined) return edgeCopyAvailable;
+  if (domain.domainType !== 'default' || domain.edgeHttps?.fingerprintSha256)
+    return false;
+  const certificate = domain.managedHttps;
+  return (
+    certificate?.hasPublicCertificate ??
+    Boolean(
+      certificate?.configured &&
+      certificate.covered &&
+      (certificate.status === 'active' || certificate.status === 'expiring'),
+    )
+  );
+}
+
+export function isCurrentCertificate(
+  cert?: null | Pick<SslCertificateInfo, 'status'>,
+): boolean {
+  return cert?.status === 'active' || cert?.status === 'expired';
+}
 
 /** The detail API selects the current record; renewal manages active/expired platform certificates. */
 export function supportsCertificateRenewal(
   cert?: null | Pick<SslCertificateInfo, 'certType' | 'status'>,
 ): boolean {
-  return (
-    cert?.certType === 'platform' &&
-    (cert.status === 'active' || cert.status === 'expired')
-  );
+  return cert?.certType === 'platform' && isCurrentCertificate(cert);
 }
 
 const SSL_PRESENTATION = {
@@ -51,4 +86,16 @@ export function getManagedHttpsPresentation(info?: ManagedHttpsInfo | null) {
   if (info.status === 'expiring')
     return { color: 'warning', key: 'expiring' } as const;
   return { color: 'success', key: 'active' } as const;
+}
+
+const EDGE_HTTPS_COLORS = {
+  active: 'success',
+  expired: 'error',
+  expiring: 'warning',
+  unknown: 'default',
+} as const;
+
+export function getEdgeHttpsPresentation(info?: EdgeHttpsInfo | null) {
+  const key = info?.status ?? 'unknown';
+  return { color: EDGE_HTTPS_COLORS[key], key };
 }

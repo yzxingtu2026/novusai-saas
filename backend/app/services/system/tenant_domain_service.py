@@ -19,6 +19,7 @@ from app.core.cors import (
     forget_verified_custom_domain,
     remember_verified_custom_domain,
 )
+from app.core.domain_edge_https import is_edge_https_managed
 from app.core.domains import normalize_hostname, normalize_tenant_suffix
 from app.core.hosts_helper import (
     async_add_host_entry,
@@ -114,6 +115,25 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         host = normalize_hostname(domain_obj.domain)
         label = host.removesuffix(suffix)
         return host.endswith(suffix) and bool(label) and "." not in label
+
+    @staticmethod
+    def _reject_edge_managed_ssl(domain: TenantDomain) -> None:
+        if is_edge_https_managed(domain.domain):
+            raise BusinessException(
+                message=_("ssl_certificate.edge_managed"),
+                code=ErrorCode.CONFLICT,
+                status_code=409,
+            )
+
+    async def ensure_application_ssl_domain(self, domain: TenantDomain) -> None:
+        """Reject per-domain mutations for deployment-owned HTTPS."""
+        if await self._is_default_domain(domain):
+            raise BusinessException(
+                message=_("ssl_certificate.managed_wildcard"),
+                code=ErrorCode.CONFLICT,
+                status_code=409,
+            )
+        self._reject_edge_managed_ssl(domain)
 
     async def _create_unique_domain(self, data: dict) -> TenantDomain:
         """Translate a competing registration without aborting the outer request."""
@@ -459,7 +479,11 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         return await SslCertificateService(self.db).get_cert_detail(domain_id)
 
     async def trigger_ssl_provision(
-        self, domain_id: int, *, force_replace: bool = False
+        self,
+        domain_id: int,
+        *,
+        force_replace: bool = False,
+        require_auto_renew: bool = False,
     ) -> dict:
         """Prepare, commit, then dispatch; shared HTTPS creates no domain job."""
         from app.core.managed_https import get_managed_https
@@ -471,6 +495,8 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         await self.ensure_custom_domain_entitled(domain.tenant_id, domain)
         expected_certificate_id = None
         managed = await self._is_default_domain(domain)
+        if not managed:
+            self._reject_edge_managed_ssl(domain)
         if force_replace and not managed:
             current = await self._get_current_ssl_certificate(domain_id)
             if not current or current.status not in {
@@ -484,7 +510,9 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
                 )
             expected_certificate_id = current.id
         domain = await self.start_ssl_provision(
-            domain_id, expected_certificate_id=expected_certificate_id
+            domain_id,
+            expected_certificate_id=expected_certificate_id,
+            require_auto_renew=require_auto_renew,
         )
         if managed:
             return {
@@ -511,12 +539,7 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
                 message=_("ssl_certificate.domain_not_verified"),
                 code=ErrorCode.VALIDATION_ERROR,
             )
-        if await self._is_default_domain(domain):
-            raise BusinessException(
-                message=_("ssl_certificate.managed_wildcard"),
-                code=ErrorCode.CONFLICT,
-                status_code=409,
-            )
+        await self.ensure_application_ssl_domain(domain)
         cert = await self._get_current_ssl_certificate(domain_id)
         if (
             not cert
@@ -539,7 +562,11 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         )
 
     async def start_ssl_provision(
-        self, domain_id: int, *, expected_certificate_id: int | None = None
+        self,
+        domain_id: int,
+        *,
+        expected_certificate_id: int | None = None,
+        require_auto_renew: bool = False,
     ) -> TenantDomain:
         """
         校验 DNS 自动化能力并触发签发 / Validate DNS automation readiness and enqueue provisioning.
@@ -560,6 +587,7 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         if await self._is_default_domain(domain):
             await self.ensure_custom_domain_entitled(domain.tenant_id, domain)
             return domain
+        self._reject_edge_managed_ssl(domain)
         if domain.ssl_status == DomainSslStatus.PROVISIONING.value:
             raise BusinessException(
                 message=_("ssl_certificate.provision_in_progress"),
@@ -587,6 +615,12 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
                 status_code=409,
             )
         await ensure_dns_provider_ready(self.db)
+        if require_auto_renew:
+            from app.services.system.ssl_renewal_readiness_service import (
+                ensure_ssl_renewal_schedule_ready,
+            )
+
+            await ensure_ssl_renewal_schedule_ready(self.db)
         result = await self.update(
             domain_id,
             {"ssl_status": DomainSslStatus.PROVISIONING.value},
@@ -601,7 +635,11 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
     ) -> None:
         """Dispatch only after the caller has committed the provisioning state."""
         domain = await self.get_by_id(domain_id)
-        if not domain or await self._is_default_domain(domain):
+        if (
+            not domain
+            or await self._is_default_domain(domain)
+            or is_edge_https_managed(domain.domain)
+        ):
             return
         if domain.ssl_status != DomainSslStatus.PROVISIONING.value:
             return
@@ -625,12 +663,14 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
 
     async def maybe_auto_start_ssl_after_verify(
         self,
-        domain_id: int,
+        domain: TenantDomain,
     ) -> TenantDomain | None:
         """
         在验证事务提交后再决定是否自动触发签发 / Decide whether to auto-start provisioning after verify transaction has committed.
         """
-        if not self._should_auto_provision_after_verify():
+        if not self._should_auto_provision_after_verify() or is_edge_https_managed(
+            domain.domain
+        ):
             return None
 
         from app.services.system.dns_provider import audit_dns_provider_config
@@ -639,7 +679,7 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         if not readiness["ready"]:
             return None
 
-        return await self.start_ssl_provision(domain_id)
+        return await self.start_ssl_provision(domain.id)
 
     async def verify_domain(self, domain_id: int) -> TenantDomain:
         """
@@ -1045,7 +1085,9 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         custom_domains = []
         self._ssl_batch_skipped = 0
         for domain in domains:
-            if await self._is_default_domain(domain):
+            if await self._is_default_domain(domain) or is_edge_https_managed(
+                domain.domain
+            ):
                 self._ssl_batch_skipped += 1
                 continue
             await self.ensure_custom_domain_entitled(tenant_id, domain)
@@ -1122,14 +1164,20 @@ class TenantDomainTenantService(
         return await super().set_primary_domain(tenant_id, domain_id)
 
     async def start_ssl_provision(
-        self, domain_id: int, *, expected_certificate_id: int | None = None
+        self,
+        domain_id: int,
+        *,
+        expected_certificate_id: int | None = None,
+        require_auto_renew: bool = False,
     ) -> TenantDomain:
         domain = await self.get_by_id(domain_id)
         if not domain or domain.tenant_id != self.tenant_id:
             raise NotFoundException(message=_("tenant_domain.not_found"))
         await self.ensure_custom_domain_entitled(self.tenant_id, domain)
         return await super().start_ssl_provision(
-            domain_id, expected_certificate_id=expected_certificate_id
+            domain_id,
+            expected_certificate_id=expected_certificate_id,
+            require_auto_renew=require_auto_renew,
         )
 
     async def verify_domain(self, domain_id: int) -> TenantDomain:

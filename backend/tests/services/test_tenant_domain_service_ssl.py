@@ -179,7 +179,8 @@ async def test_maybe_auto_start_ssl_after_verify_skips_when_readiness_not_ready(
         AsyncMock(return_value={"ready": False}),
     )
 
-    result = await service.maybe_auto_start_ssl_after_verify(9)
+    domain = make_mock_model(id=9, domain="shop.example.com")
+    result = await service.maybe_auto_start_ssl_after_verify(domain)
 
     assert result is None
     service.start_ssl_provision.assert_not_awaited()
@@ -205,7 +206,8 @@ async def test_maybe_auto_start_ssl_after_verify_starts_when_ready(
         AsyncMock(return_value={"ready": True}),
     )
 
-    result = await service.maybe_auto_start_ssl_after_verify(12)
+    domain = make_mock_model(id=12, domain="shop.example.com")
+    result = await service.maybe_auto_start_ssl_after_verify(domain)
 
     assert result is provisioned
     service.start_ssl_provision.assert_awaited_once_with(12)

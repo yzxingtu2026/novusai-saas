@@ -7,7 +7,7 @@
  * View cert status/detail; platform cert issue/renew/auto-renew; custom cert upload/delete; force replace.
  */
 
-import type { ManagedHttpsInfo } from '#/types/domain';
+import type { TenantDomainSslDrawerData } from '#/types/domain';
 
 import { computed, onScopeDispose, ref } from 'vue';
 
@@ -30,6 +30,7 @@ import {
 import {
   deleteSslCertApi,
   getSslDetailApi,
+  getSslPublicCertificateApi,
   provisionSslApi,
   renewSslApi,
   updateSslAutoRenewApi,
@@ -39,27 +40,25 @@ import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { useDomainSslDetail } from '#/composables/use-domain-ssl-detail';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
-import { formatDate } from '#/utils/common';
+import { copyToClipboard, formatDate } from '#/utils/common';
 import {
+  canCopyManagedPublicCertificate,
   getDomainSslPresentation,
+  isCurrentCertificate,
   supportsCertificateRenewal,
+  usesManagedDomainHttps,
 } from '#/utils/domain-presentation';
 
 /** SSL 抽屉打开数据 / SSL drawer open payload */
-interface SslDrawerData {
-  domainId: number;
-  tenantId: number;
-  domain: string;
-  isDefault?: boolean;
-  managedHttps?: ManagedHttpsInfo | null;
-}
-
-/** Default domains show deployment evidence separately from DB certificates. */
-const isDefaultDomain = computed(() => drawerData.value?.isDefault ?? false);
+type SslDrawerData = TenantDomainSslDrawerData & { tenantId: number };
 
 // State / 状态
 const drawerData = ref<null | SslDrawerData>(null);
+const isManagedDomain = computed(
+  () => !!drawerData.value && usesManagedDomainHttps(drawerData.value),
+);
 const actionLoading = ref(false);
+const provisionRequested = ref(false);
 const { sslDetail, loading, loadFailed, loadSslDetail, resetSslDetail } =
   useDomainSslDetail(() =>
     drawerData.value
@@ -101,6 +100,7 @@ function resetView() {
   drawerData.value = null;
   resetSslDetail();
   actionLoading.value = false;
+  provisionRequested.value = false;
   showUploadForm.value = false;
   uploadForm.value = { certificate: '', chain: '', privateKey: '' };
   deleteIntent = null;
@@ -128,15 +128,40 @@ const canDeleteSsl = hasAccessByCodes(['tenant_domain:ssl_delete']);
 const canToggleSslAutoRenew = hasAccessByCodes([
   'tenant_domain:ssl_auto_renew',
 ]);
+const canViewSslDetail = hasAccessByCodes(['tenant_domain:ssl_detail']);
+const isProvisioning = computed(
+  () =>
+    !isCurrentCertificate(sslDetail.value) &&
+    (drawerData.value?.sslStatus === 'provisioning' ||
+      provisionRequested.value),
+);
+const canRequestInitialSsl = computed(
+  () =>
+    !isManagedDomain.value &&
+    canViewSslDetail &&
+    canProvisionSsl &&
+    !isProvisioning.value &&
+    !loading.value &&
+    !loadFailed.value &&
+    !isCurrentCertificate(sslDetail.value),
+);
+const canCopyPublicCertificate = computed(() => {
+  const domain = drawerData.value;
+  if (!domain?.isVerified || !canViewSslDetail) return false;
+  if (isManagedDomain.value) return canCopyManagedPublicCertificate(domain);
+  return (
+    isCurrentCertificate(sslDetail.value) && !!sslDetail.value?.hasCertificate
+  );
+});
 const canRenewCurrentSsl = computed(
   () =>
-    !isDefaultDomain.value &&
+    !isManagedDomain.value &&
     canRenewSsl &&
     supportsCertificateRenewal(sslDetail.value),
 );
 const canToggleCurrentSslAutoRenew = computed(
   () =>
-    !isDefaultDomain.value &&
+    !isManagedDomain.value &&
     canToggleSslAutoRenew &&
     supportsCertificateRenewal(sslDetail.value),
 );
@@ -150,7 +175,7 @@ const [Drawer, drawerApi] = useVbenDrawer({
       const data = drawerApi.getData<SslDrawerData>();
       if (data) {
         drawerData.value = data;
-        if (!data.isDefault) await loadSslDetail();
+        if (!isManagedDomain.value && canViewSslDetail) await loadSslDetail();
       }
     }
   },
@@ -159,14 +184,46 @@ const [Drawer, drawerApi] = useVbenDrawer({
 
 /** 签发平台证书 / Provision platform cert */
 async function onProvision() {
-  const owner = beginAction(!isDefaultDomain.value && canProvisionSsl);
+  const owner = beginAction(canRequestInitialSsl.value);
   if (!owner) return;
   try {
-    await provisionSslApi(owner.tenantId, owner.domainId);
+    await provisionSslApi(owner.tenantId, owner.domainId, {
+      requireAutoRenew: true,
+    });
     if (!ownsView(owner)) return;
-    message.success($t('admin.tenant.domain.ssl.provisionStarted'));
+    provisionRequested.value = true;
+    message.success($t('shared.domain.certificateRenewal.provisionRequested'));
     await loadSslDetail();
   } catch {
+  } finally {
+    if (ownsView(owner)) actionLoading.value = false;
+  }
+}
+
+async function onCopyPublicCertificate() {
+  const owner = beginAction(canCopyPublicCertificate.value);
+  if (!owner) return;
+  try {
+    const result = await getSslPublicCertificateApi(
+      owner.tenantId,
+      owner.domainId,
+      {
+        showCodeMessage: false,
+        showErrorMessage: false,
+      },
+    );
+    if (!ownsView(owner)) return;
+    if (
+      !result.certificate.trim() ||
+      !(await copyToClipboard(result.certificate))
+    ) {
+      throw new Error('certificate_copy_failed');
+    }
+    if (ownsView(owner))
+      message.success($t('shared.domain.copyCertificateSuccess'));
+  } catch {
+    if (ownsView(owner))
+      message.error($t('shared.domain.copyCertificateFailed'));
   } finally {
     if (ownsView(owner)) actionLoading.value = false;
   }
@@ -208,7 +265,7 @@ async function onToggleAutoRenew(checked: boolean) {
 
 /** 上传自定义证书 / Upload custom cert */
 async function onUpload() {
-  if (disposed || actionLoading.value || isDefaultDomain.value || !canUploadSsl)
+  if (disposed || actionLoading.value || isManagedDomain.value || !canUploadSsl)
     return;
   if (!uploadForm.value.certificate || !uploadForm.value.privateKey) {
     message.warning($t('admin.tenant.domain.ssl.uploadRequired'));
@@ -238,7 +295,7 @@ async function onDelete() {
   const owner = currentOwner();
   if (
     !owner ||
-    isDefaultDomain.value ||
+    isManagedDomain.value ||
     !canDeleteSsl ||
     actionLoading.value ||
     deleteIntent
@@ -301,7 +358,7 @@ defineExpose({ open });
 <template>
   <Drawer :title="title" class="w-[550px]">
     <Alert
-      v-if="!isDefaultDomain"
+      v-if="!isManagedDomain"
       type="info"
       class="mb-4"
       :message="$t('shared.domain.publicationUnconfirmed')"
@@ -315,10 +372,21 @@ defineExpose({ open });
         </ol>
       </template>
     </Alert>
+    <div v-if="canCopyPublicCertificate" class="mb-3 flex justify-end">
+      <Button
+        size="small"
+        :loading="actionLoading"
+        @click="onCopyPublicCertificate"
+      >
+        <IconifyIcon icon="lucide:copy" class="mr-1 size-3" />
+        {{ $t('shared.domain.copyCertificate') }}
+      </Button>
+    </div>
     <Spin :spinning="loading">
       <DomainManagedHttps
-        v-if="isDefaultDomain"
+        v-if="isManagedDomain"
         :info="drawerData?.managedHttps"
+        :edge="drawerData?.edgeHttps"
         detail
       />
       <Alert
@@ -373,24 +441,32 @@ defineExpose({ open });
               {{ formatDate(sslDetail.expiresAt) }}
             </Descriptions.Item>
             <Descriptions.Item
-              v-if="canToggleCurrentSslAutoRenew"
-              :label="$t('admin.tenant.domain.ssl.autoRenew.label')"
+              v-if="isCurrentCertificate(sslDetail)"
+              :label="$t('shared.domain.certificateRenewal.label')"
             >
-              <Switch
-                :checked="sslDetail.autoRenew"
-                :loading="actionLoading"
-                size="small"
-                @change="
-                  (val: boolean | string | number) => onToggleAutoRenew(!!val)
-                "
-              />
-              <span class="ml-2 text-xs text-muted-foreground">
-                {{
-                  sslDetail.autoRenew
-                    ? $t('admin.tenant.domain.ssl.autoRenew.enabled')
-                    : $t('admin.tenant.domain.ssl.autoRenew.disabled')
-                }}
-              </span>
+              <div class="flex flex-wrap items-center gap-2">
+                <Switch
+                  v-if="canToggleCurrentSslAutoRenew"
+                  :aria-label="$t('shared.domain.certificateRenewal.label')"
+                  :checked="sslDetail.autoRenew"
+                  :loading="actionLoading"
+                  size="small"
+                  @change="
+                    (val: boolean | string | number) => onToggleAutoRenew(!!val)
+                  "
+                />
+                <span class="text-xs text-muted-foreground">
+                  {{
+                    $t(
+                      sslDetail.certType === 'custom'
+                        ? 'shared.domain.certificateRenewal.manual'
+                        : sslDetail.autoRenew
+                          ? 'shared.domain.certificateRenewal.enabled'
+                          : 'shared.domain.certificateRenewal.disabled',
+                    )
+                  }}
+                </span>
+              </div>
             </Descriptions.Item>
             <Descriptions.Item
               v-if="sslDetail.renewalError"
@@ -416,16 +492,14 @@ defineExpose({ open });
             {{ $t('admin.tenant.domain.ssl.actions.renew') }}
           </Button>
           <Button
-            v-if="
-              (!sslDetail || sslDetail.status !== 'active') && canProvisionSsl
-            "
+            v-if="canRequestInitialSsl"
             type="primary"
             size="small"
             :loading="actionLoading"
             @click="onProvision"
           >
             <IconifyIcon icon="lucide:shield-check" class="mr-1 size-3" />
-            {{ $t('admin.tenant.domain.ssl.actions.provision') }}
+            {{ $t('shared.domain.certificateRenewal.provision') }}
           </Button>
           <Button
             v-if="canUploadSsl"
@@ -455,18 +529,24 @@ defineExpose({ open });
         >
           <IconifyIcon icon="lucide:shield-off" class="mb-3 size-12" />
           <p class="mb-4 text-sm">
-            {{ $t('admin.tenant.domain.ssl.status.none') }}
+            {{
+              $t(
+                isProvisioning
+                  ? 'shared.domain.certificateRenewal.provisioning'
+                  : 'admin.tenant.domain.ssl.status.none',
+              )
+            }}
           </p>
           <div class="flex gap-2">
             <Button
-              v-if="canProvisionSsl"
+              v-if="canRequestInitialSsl"
               type="primary"
               size="small"
               :loading="actionLoading"
               @click="onProvision"
             >
               <IconifyIcon icon="lucide:shield-check" class="mr-1 size-3" />
-              {{ $t('admin.tenant.domain.ssl.actions.provision') }}
+              {{ $t('shared.domain.certificateRenewal.provision') }}
             </Button>
             <Button
               v-if="canUploadSsl"
@@ -483,7 +563,7 @@ defineExpose({ open });
       <!-- 上传自定义证书表单 -->
       <template
         v-if="
-          !isDefaultDomain &&
+          !isManagedDomain &&
           showUploadForm &&
           canUploadSsl &&
           !loadFailed &&

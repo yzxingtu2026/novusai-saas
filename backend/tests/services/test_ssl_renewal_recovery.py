@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import select
 
 from app.core.base_model import utc_now
+from app.core.config import settings
 from app.models.tenant.domain_ssl_certificate import DomainSslCertificate
 from app.models.tenant.tenant_domain import TenantDomain
 from app.repositories.system.ssl_certificate_repository import SslCertificateRepository
@@ -162,13 +163,66 @@ def test_inspection_blocked_by_dns_is_not_reported_as_success(domain_db, monkeyp
     )
 
 
+def test_queued_tasks_and_inspection_leave_edge_certificate_to_its_owner(
+    domain_db, monkeypatch
+):
+    from app.configs.service import ConfigService
+    from app.tasks import ssl_tasks
+
+    seed_certificate(domain_db, remaining_days=-1)
+    monkeypatch.setattr(
+        settings, "DOMAIN_EDGE_HTTPS_MANAGED_DOMAINS", "shop.example.com"
+    )
+    monkeypatch.setattr(settings, "DOMAIN_EDGE_HTTPS_STATUS_PATH", "")
+
+    @asynccontextmanager
+    async def session():
+        yield domain_db
+
+    async def config(_self, _key, default=None):
+        return default
+
+    async def readiness(_db):
+        return {"ready": False, "summary": "DNS provider not configured"}
+
+    async def unexpected_dns(_db):
+        raise AssertionError("External DNS operations are reserved for the edge owner")
+
+    def unexpected_renewal(**_kwargs):
+        raise AssertionError("The inspection queued an edge-controlled certificate")
+
+    monkeypatch.setattr(ConfigService, "get_platform_config", config)
+    monkeypatch.setattr(
+        "app.services.system.dns_provider.audit_dns_provider_config", readiness
+    )
+    monkeypatch.setattr(
+        "app.services.system.dns_provider.get_dns_provider", unexpected_dns
+    )
+    monkeypatch.setattr(ssl_tasks, "_task_async_session", session)
+    monkeypatch.setattr(ssl_tasks.task_renew_ssl, "delay", unexpected_renewal)
+
+    assert ssl_tasks.task_provision_ssl.run(1) == {
+        "domain_id": 1,
+        "status": "edge_managed",
+    }
+    assert ssl_tasks.task_renew_ssl.run(1, automatic=True) == {
+        "cert_id": 1,
+        "status": "edge_managed",
+    }
+    assert ssl_tasks.task_check_ssl_renewals.run() == {
+        "platform_renewals_triggered": 0,
+        "custom_expiring_notified": 0,
+        "expired_marked": 0,
+        "errors": 0,
+    }
+    assert domain_db.session.get(DomainSslCertificate, 1).status == "active"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("automatic", [False, True])
 async def test_inflight_result_respects_disabled_auto_renew(
     domain_db, monkeypatch, automatic
 ):
-    from app.core.config import settings
-
     monkeypatch.setattr(
         settings, "SSL_PRIVATE_KEY_ENCRYPTION_KEY", Fernet.generate_key().decode()
     )

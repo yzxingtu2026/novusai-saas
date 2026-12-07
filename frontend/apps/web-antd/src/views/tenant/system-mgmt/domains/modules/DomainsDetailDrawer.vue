@@ -24,7 +24,10 @@ import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
 import { formatDate } from '#/utils/common';
-import { getDomainSslPresentation } from '#/utils/domain-presentation';
+import {
+  getDomainSslPresentation,
+  usesManagedDomainHttps,
+} from '#/utils/domain-presentation';
 
 import DomainsDnsGuideModal from './DomainsDnsGuideModal.vue';
 
@@ -105,7 +108,7 @@ async function loadDetail() {
   try {
     const result = await getTenantDomainApi(owner.domainId);
     if (!ownsView(owner) || read !== readGeneration) return;
-    domainDetail.value = result as TenantDomainInfo;
+    domainDetail.value = result;
     editRemark.value = result.remark || '';
   } catch {
   } finally {
@@ -185,7 +188,7 @@ function getSslTagConfig(status?: string) {
 
 /** 打开 DNS 引导 / Open DNS guide */
 function onOpenDnsGuide() {
-  if (!domainDetail.value) return;
+  if (!domainDetail.value || usesManagedDomainHttps(domainDetail.value)) return;
   const guideData = {
     domain: domainDetail.value.domain,
     domainId: domainDetail.value.id,
@@ -248,7 +251,10 @@ defineExpose({ open });
             </Tag>
             <!-- DNS 配置按钮 (待验证才显示) -->
             <Button
-              v-if="domainDetail.verificationStatus === 'pending'"
+              v-if="
+                !usesManagedDomainHttps(domainDetail) &&
+                domainDetail.verificationStatus === 'pending'
+              "
               type="link"
               size="small"
               class="ml-2 !p-0"
@@ -267,8 +273,9 @@ defineExpose({ open });
 
           <Descriptions.Item :label="$t('tenant.system.domain.sslStatus')">
             <DomainManagedHttps
-              v-if="domainDetail.domainType === 'default'"
+              v-if="usesManagedDomainHttps(domainDetail)"
               :info="domainDetail.managedHttps"
+              :edge="domainDetail.edgeHttps"
               detail
             />
             <template v-else>

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.base_model import utc_now
 from app.core.config import settings
+from app.core.domain_edge_https import is_edge_https_managed
 from app.core.logging import LogManager
 from app.enums.error_code import ErrorCode
 from app.exceptions import BusinessException
@@ -120,6 +121,8 @@ def task_provision_ssl(
                         domain.tenant_id, domain
                     )
                     return {"status": "managed_wildcard", "domain_id": domain_id}
+                if is_edge_https_managed(domain.domain):
+                    return {"status": "edge_managed", "domain_id": domain_id}
                 await domain_service.ensure_custom_domain_entitled(
                     domain.tenant_id, domain
                 )
@@ -297,6 +300,7 @@ def task_check_ssl_renewals(self: BaseTask) -> dict:
             SslCertificateRepository,
         )
         from app.services.system.ssl_certificate_service import SslCertificateService
+        from app.services.system.tenant_domain_service import TenantDomainService
 
         stats = {
             "platform_renewals_triggered": 0,
@@ -309,6 +313,7 @@ def task_check_ssl_renewals(self: BaseTask) -> dict:
             try:
                 repo = SslCertificateRepository(db)
                 ssl_service = SslCertificateService(db)
+                domain_service = TenantDomainService(db)
 
                 # 1. Query expiring platform certs → trigger renewal / 查询即将过期的平台证书 → 触发续期
                 from app.configs.service import ConfigService
@@ -327,41 +332,42 @@ def task_check_ssl_renewals(self: BaseTask) -> dict:
 
                 renew_days = min(60, max(1, renew_days))
                 platform_certs = await repo.get_expiring_platform_certs(days=renew_days)
-                if readiness["ready"]:
-                    for cert in platform_certs:
-                        try:
-                            domain = await ssl_service.ensure_domain_ssl_entitled(
-                                cert.domain_id, cert.tenant_id
-                            )
-                            from app.services.system.tenant_domain_service import (
-                                TenantDomainService,
-                            )
-
-                            if await TenantDomainService(db)._is_default_domain(domain):
-                                continue
-                            task_renew_ssl.delay(cert_id=cert.id, automatic=True)
-                            stats["platform_renewals_triggered"] += 1
-                            logger.info(
-                                "Renewal triggered for cert {} (domain_id={}, expires={})",
-                                cert.id,
-                                cert.domain_id,
-                                cert.expires_at,
-                            )
-                        except BusinessException as e:
-                            stats["errors"] += 1
-                            logger.warning(
-                                "Skipping ineligible SSL renewal for {}: {}",
-                                cert.id,
-                                str(e),
-                            )
-                        except Exception as e:
-                            stats["errors"] += 1
-                            logger.error(
-                                "Failed to trigger renewal for cert {}: {}",
-                                cert.id,
-                                str(e),
-                            )
-                elif platform_certs:
+                blocked_by_dns = False
+                for cert in platform_certs:
+                    try:
+                        domain = await ssl_service.ensure_domain_ssl_entitled(
+                            cert.domain_id, cert.tenant_id
+                        )
+                        if is_edge_https_managed(
+                            domain.domain
+                        ) or await domain_service._is_default_domain(domain):
+                            continue
+                        if not readiness["ready"]:
+                            blocked_by_dns = True
+                            continue
+                        task_renew_ssl.delay(cert_id=cert.id, automatic=True)
+                        stats["platform_renewals_triggered"] += 1
+                        logger.info(
+                            "Renewal triggered for cert {} (domain_id={}, expires={})",
+                            cert.id,
+                            cert.domain_id,
+                            cert.expires_at,
+                        )
+                    except BusinessException as e:
+                        stats["errors"] += 1
+                        logger.warning(
+                            "Skipping ineligible SSL renewal for {}: {}",
+                            cert.id,
+                            str(e),
+                        )
+                    except Exception as e:
+                        stats["errors"] += 1
+                        logger.error(
+                            "Failed to trigger renewal for cert {}: {}",
+                            cert.id,
+                            str(e),
+                        )
+                if blocked_by_dns:
                     stats["errors"] += 1
                     logger.warning(
                         "Skipping platform SSL renewal trigger because DNS automation is not ready: {}",
@@ -371,6 +377,9 @@ def task_check_ssl_renewals(self: BaseTask) -> dict:
                 # 2. Query expiring custom certs → record reminder + email notification / 查询即将过期的自定义证书 → 记录提醒 + 邮件通知
                 custom_certs = await repo.get_expiring_custom_certs(days=30)
                 for cert in custom_certs:
+                    domain = await repo.get_domain(cert.domain_id)
+                    if domain and is_edge_https_managed(domain.domain):
+                        continue
                     await ssl_service.mark_expiry_warning(
                         cert.id,
                         "Custom certificate expiring soon, manual upload required",
@@ -396,6 +405,9 @@ def task_check_ssl_renewals(self: BaseTask) -> dict:
                 expired_certs = await repo.get_expired_certs()
                 for cert in expired_certs:
                     try:
+                        domain = await repo.get_domain(cert.domain_id)
+                        if domain and is_edge_https_managed(domain.domain):
+                            continue
                         await ssl_service.mark_expired(cert.id, cert.domain_id)
                         stats["expired_marked"] += 1
                         logger.info(
@@ -483,6 +495,8 @@ def task_renew_ssl(self: BaseTask, cert_id: int, *, automatic: bool = False) -> 
                 )
                 if await TenantDomainService(db)._is_default_domain(domain):
                     return {"status": "managed_wildcard", "cert_id": cert_id}
+                if is_edge_https_managed(domain.domain):
+                    return {"status": "edge_managed", "cert_id": cert_id}
                 from app.enums.domain import SslCertStatus
 
                 if cert.status not in {

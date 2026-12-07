@@ -121,6 +121,33 @@ class SslCertificateRepository(BaseRepository[DomainSslCertificate]):
         result = await self.db.execute(query.execution_options(populate_existing=True))
         return result.scalar_one_or_none()
 
+    async def get_current_public_chain(
+        self, domain_id: int, tenant_id: int
+    ) -> tuple[str, str | None] | None:
+        """Select public fields only, with the same current certificate preference."""
+        model = self.model
+        result = await self.db.execute(
+            select(model.status, model.certificate, model.certificate_chain)
+            .where(
+                model.domain_id == domain_id,
+                model.tenant_id == tenant_id,
+                model.is_deleted.is_(False),
+            )
+            .order_by(
+                (model.status == SslCertStatus.ACTIVE.value).desc(),
+                model.created_at.desc(),
+                model.id.desc(),
+            )
+            .limit(1)
+        )
+        current = result.one_or_none()
+        if current is None:
+            return None
+        status, certificate, chain = current
+        if status not in {SslCertStatus.ACTIVE.value, SslCertStatus.EXPIRED.value}:
+            return None
+        return (certificate, chain) if certificate else None
+
     async def get_expiring_platform_certs(
         self, days: int = 30
     ) -> list[DomainSslCertificate]:

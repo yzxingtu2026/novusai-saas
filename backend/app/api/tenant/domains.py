@@ -13,6 +13,7 @@ from app.core.deps import ActiveTenantAdmin, DbSession, QueryParams
 from app.core.i18n import _
 from app.core.response import success
 from app.enums.rbac import PermissionScope
+from app.exceptions import NotFoundException
 from app.rbac.decorators import (
     MenuConfig,
     action_create,
@@ -32,6 +33,7 @@ from app.schemas.tenant.ssl import (
     SslAutoRenewRequest,
     SslCertificateResponse,
     SslCertificateUploadRequest,
+    SslPublicCertificateResponse,
 )
 from app.services.system.ssl_certificate_service import SslCertificateService
 from app.services.system.tenant_domain_service import TenantDomainTenantService
@@ -94,7 +96,7 @@ class TenantDomainController(TenantController):
             domain_responses = []
             for item in items:
                 resp = TenantDomainResponse.model_validate(item, from_attributes=True)
-                resp.cname_target = cname_target
+                resp.set_cname_target(cname_target)
                 # 未验证的域名添加验证 DNS 信息 / Add verification DNS info for unverified domains
                 if not item.is_verified and item.verification_token:
                     verification_record = await service.get_verification_record(item)
@@ -140,7 +142,9 @@ class TenantDomainController(TenantController):
 
             # 添加验证 DNS 信息 + CNAME 目标 / Add verification DNS info + CNAME target
             resp = TenantDomainResponse.model_validate(domain, from_attributes=True)
-            resp.cname_target = await service.get_cname_target(current_admin.tenant_id)
+            resp.set_cname_target(
+                await service.get_cname_target(current_admin.tenant_id)
+            )
             if not domain.is_verified and domain.verification_token:
                 verification_record = await service.get_verification_record(domain)
                 resp.verification_info = TenantDomainVerificationInfo(
@@ -187,7 +191,9 @@ class TenantDomainController(TenantController):
 
             # 添加验证 DNS 信息 + CNAME 目标 / Add verification DNS info + CNAME target
             resp = TenantDomainResponse.model_validate(domain, from_attributes=True)
-            resp.cname_target = await service.get_cname_target(current_admin.tenant_id)
+            resp.set_cname_target(
+                await service.get_cname_target(current_admin.tenant_id)
+            )
             if not domain.is_verified and domain.verification_token:
                 verification_record = await service.get_verification_record(domain)
                 resp.verification_info = TenantDomainVerificationInfo(
@@ -311,9 +317,7 @@ class TenantDomainController(TenantController):
             # 执行 DNS TXT 记录验证 / Execute DNS TXT record verification
             domain = await service.verify_domain(domain_id)
             await db.commit()
-            auto_provisioned = await service.maybe_auto_start_ssl_after_verify(
-                domain_id
-            )
+            auto_provisioned = await service.maybe_auto_start_ssl_after_verify(domain)
             if auto_provisioned:
                 await db.commit()
                 await service.dispatch_ssl_provision(domain_id)
@@ -377,6 +381,21 @@ class TenantDomainController(TenantController):
                 return success(data=None, message=_("ssl_certificate.not_found"))
             return success(data=SslCertificateResponse.from_model(cert))
 
+        @router.get("/{domain_id}/ssl/public-certificate", summary="读取 SSL 公共证书")
+        @permission_action("ssl_detail", "action.tenant_domain.ssl_detail")
+        async def get_ssl_public_certificate(
+            request: Request,
+            db: DbSession,
+            domain_id: int,
+            current_admin: ActiveTenantAdmin,
+        ):
+            service = self.get_service(db, current_admin.tenant_id)
+            domain = await service.get_by_id(domain_id)
+            if not domain or domain.tenant_id != current_admin.tenant_id:
+                raise NotFoundException(message=_("tenant_domain.not_found"))
+            certificate = await SslCertificateService(db).get_public_certificate(domain)
+            return success(data=SslPublicCertificateResponse(certificate=certificate))
+
         @router.post("/{domain_id}/ssl/provision", summary="手动触发 SSL 签发")
         @permission_action("ssl_provision", "action.tenant_domain.ssl_provision")
         async def provision_ssl(
@@ -384,6 +403,7 @@ class TenantDomainController(TenantController):
             db: DbSession,
             domain_id: int,
             current_admin: ActiveTenantAdmin,
+            require_auto_renew: bool = False,
         ):
             """手动触发 ACME SSL 证书签发（Celery 队列异步执行） / Manually trigger ACME SSL certificate provisioning (Celery queue async)"""
             service = self.get_service(db, current_admin.tenant_id)
@@ -399,7 +419,9 @@ class TenantDomainController(TenantController):
                     detail=_("ssl_certificate.domain_not_verified"),
                 )
 
-            outcome = await service.trigger_ssl_provision(domain_id)
+            outcome = await service.trigger_ssl_provision(
+                domain_id, require_auto_renew=require_auto_renew
+            )
             return success(
                 data=outcome,
                 message=_(

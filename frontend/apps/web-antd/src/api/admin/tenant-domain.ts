@@ -416,11 +416,26 @@ export async function getSslDetailApi(
 export async function provisionSslApi(
   tenantId: number,
   domainId: number,
-  options?: ApiRequestOptions,
+  options?: ApiRequestOptions & { requireAutoRenew?: boolean },
 ): Promise<void> {
+  const { requireAutoRenew, ...requestOptions } = options ?? {};
   await requestClient.post(
     `${getDomainApiPrefix(tenantId)}/${domainId}/ssl/provision`,
     {},
+    requireAutoRenew
+      ? { ...requestOptions, params: { require_auto_renew: true } }
+      : options && requestOptions,
+  );
+}
+
+/** Read the public PEM only when an administrator explicitly requests it. */
+export async function getSslPublicCertificateApi(
+  tenantId: number,
+  domainId: number,
+  options?: ApiRequestOptions,
+): Promise<{ certificate: string }> {
+  return requestClient.get(
+    `${getDomainApiPrefix(tenantId)}/${domainId}/ssl/public-certificate`,
     options,
   );
 }

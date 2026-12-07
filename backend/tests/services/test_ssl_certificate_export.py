@@ -126,6 +126,23 @@ async def test_active_custom_hostname_exports_decrypted_matching_key_and_fingerp
     )
 
 
+async def test_export_preserves_unrelated_custom_hosts_without_a_default_suffix(
+    export_db, monkeypatch
+):
+    monkeypatch.setattr(settings, "TENANT_DOMAIN_SUFFIX", "")
+    monkeypatch.setattr(
+        settings, "DOMAIN_EDGE_HTTPS_MANAGED_DOMAINS", "short.example.com"
+    )
+    monkeypatch.setattr(settings, "DOMAIN_EDGE_HTTPS_STATUS_PATH", "")
+    seed(export_db, host="short.example.com")
+    unrelated, _, _, _ = seed(export_db, host="custom.example.com")
+
+    snapshot = await SslCertificateService(export_db).export_publishable_certificates()
+    assert [
+        (item["domain_id"], item["domain"]) for item in snapshot["certificates"]
+    ] == [(unrelated.id, unrelated.domain)]
+
+
 @pytest.mark.parametrize(
     "state",
     [

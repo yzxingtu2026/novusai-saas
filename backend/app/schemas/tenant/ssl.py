@@ -7,7 +7,7 @@ Defines SSL certificate management request and response data structures.
 
 from datetime import datetime
 
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, field_validator
 
 from app.core.base_schema import BaseSchema
 from app.core.i18n import _
@@ -58,6 +58,13 @@ class SslCertificateResponse(BaseSchema):
             created_at=cert.created_at,
             updated_at=cert.updated_at,
         )
+
+
+class SslPublicCertificateResponse(BaseSchema):
+    """Public certificate and optional intermediate chain in PEM format."""
+
+    model_config = ConfigDict(str_strip_whitespace=False)
+    certificate: str
 
 
 class SslCertificateUploadRequest(BaseSchema):
@@ -145,6 +152,7 @@ class SslReplaceRequest(BaseSchema):
 
 __all__ = [
     "SslCertificateResponse",
+    "SslPublicCertificateResponse",
     "SslCertificateUploadRequest",
     "SslAutoRenewRequest",
     "SslReplaceRequest",

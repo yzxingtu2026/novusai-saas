@@ -151,7 +151,8 @@ function setOwner(id: number) {
     domainId: id,
     tenantId: id === 41 ? 8 : 9,
     domain: `domain-${id}.example.com`,
-    isDefault: false,
+    domainType: 'custom',
+    isVerified: true,
   };
 }
 
@@ -603,7 +604,13 @@ for (const surface of surfaces) {
         else if (action === 'upload') {
           await openUploadDraft(wrapper, 41, surface.ssl('upload'));
           await button(wrapper, surface.confirm).trigger('click');
-        } else await button(wrapper, surface.ssl(action)).trigger('click');
+        } else {
+          const actionLabel =
+            action === 'provision'
+              ? 'shared.domain.certificateRenewal.provision'
+              : surface.ssl(action);
+          await button(wrapper, actionLabel).trigger('click');
+        }
         wrapper.unmount();
         const readCount = fixtures.transport.get.mock.calls.length;
         pending.resolve(certificate(41));

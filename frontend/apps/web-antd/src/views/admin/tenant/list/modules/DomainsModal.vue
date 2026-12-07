@@ -37,7 +37,10 @@ import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
 import { copyToClipboard } from '#/utils/common';
-import { getDomainSslPresentation } from '#/utils/domain-presentation';
+import {
+  getDomainSslPresentation,
+  usesManagedDomainHttps,
+} from '#/utils/domain-presentation';
 
 import DomainsAddDrawer from './DomainsAddDrawer.vue';
 import DomainsDetailDrawer from './DomainsDetailDrawer.vue';
@@ -171,7 +174,7 @@ async function loadDomains() {
     const result = await admin.getTenantDomainsApi(
       currentTenant.value.tenantId,
     );
-    domains.value = result.items as TenantDomainInfo[];
+    domains.value = result.items;
   } catch {
   } finally {
     loading.value = false;
@@ -208,17 +211,8 @@ function onOpenAddDrawer() {
 async function onAddSuccess(newDomain: TenantDomainInfo) {
   await Promise.all([loadDomains(), loadDevHosts()]);
   emits('success');
-  // Open DNS guide / 打开 DNS 引导
-  if (newDomain.verificationStatus === 'pending' && currentTenant.value) {
-    const guideData: DnsGuideData = {
-      domain: newDomain.domain,
-      tenantId: currentTenant.value.tenantId,
-      domainId: newDomain.id,
-      verificationInfo: newDomain.verificationInfo,
-      verificationToken: newDomain.verificationToken,
-      cnameTarget: newDomain.cnameTarget,
-    };
-    dnsGuideModalRef.value?.open(guideData);
+  if (newDomain.verificationStatus === 'pending') {
+    onOpenDnsGuide(newDomain);
   }
 }
 
@@ -239,7 +233,7 @@ async function onDetailSuccess() {
 
 /** Open DNS guide / 打开 DNS 引导 */
 function onOpenDnsGuide(domain: TenantDomainInfo) {
-  if (!currentTenant.value) return;
+  if (!currentTenant.value || usesManagedDomainHttps(domain)) return;
   const guideData: DnsGuideData = {
     domain: domain.domain,
     tenantId: currentTenant.value.tenantId,
@@ -253,13 +247,23 @@ function onOpenDnsGuide(domain: TenantDomainInfo) {
 
 /** Open SSL management drawer / 打开 SSL 管理抽屉 */
 function onOpenSslDrawer(domain: TenantDomainInfo) {
-  if (!currentTenant.value || domain.verificationStatus !== 'verified') return;
+  if (
+    !currentTenant.value ||
+    !canViewDomainSslDetail ||
+    (domain.verificationStatus !== 'verified' &&
+      !usesManagedDomainHttps(domain))
+  )
+    return;
   sslDrawerRef.value?.open({
     domainId: domain.id,
     tenantId: currentTenant.value.tenantId,
     domain: domain.domain,
-    isDefault: domain.domainType === 'default',
+    domainType: domain.domainType,
+    isVerified: domain.isVerified,
     managedHttps: domain.managedHttps,
+    edgeHttps: domain.edgeHttps,
+    edgeHttpsManaged: domain.edgeHttpsManaged,
+    sslStatus: domain.sslStatus,
   });
 }
 
@@ -384,6 +388,16 @@ function isDevHostPresent(status: DevHostsStatus) {
 function getDevHostsCliCommand(domain?: string) {
   if (!domain) return '';
   return $t('admin.tenant.domain.devHosts.cliCommand', { domain });
+}
+
+async function onCopySuggestedCname(target?: string) {
+  if (!target) return;
+  const copied = await copyToClipboard(target);
+  if (copied) {
+    message.success($t('admin.tenant.domain.copySuccess'));
+  } else {
+    message.error($t('admin.tenant.domain.copyFailed'));
+  }
 }
 
 async function onCopyDevHostsCommand(domain?: string) {
@@ -754,8 +768,9 @@ defineExpose({ open, openAddDomain });
               </div>
 
               <DomainManagedHttps
-                v-if="domain.domainType === 'default'"
+                v-if="usesManagedDomainHttps(domain)"
                 :info="domain.managedHttps"
+                :edge="domain.edgeHttps"
               />
               <!-- Custom domain certificate status -->
               <div v-else class="flex items-center gap-1">
@@ -799,6 +814,27 @@ defineExpose({ open, openAddDomain });
               </div>
             </div>
 
+            <div
+              v-if="!usesManagedDomainHttps(domain) && domain.cnameTarget"
+              class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"
+            >
+              <span class="text-muted-foreground">
+                {{ $t('shared.domain.dnsSuggestedCname') }}
+              </span>
+              <Button
+                type="link"
+                size="small"
+                class="min-w-0 !p-0"
+                :title="domain.cnameTarget"
+                @click="onCopySuggestedCname(domain.cnameTarget)"
+              >
+                <span class="max-w-36 truncate font-mono text-xs sm:max-w-52">
+                  {{ domain.cnameTarget }}
+                </span>
+                <IconifyIcon icon="lucide:copy" class="size-3 shrink-0" />
+              </Button>
+            </div>
+
             <!-- 备注 -->
             <div
               v-if="domain.remark"
@@ -835,8 +871,9 @@ defineExpose({ open, openAddDomain });
               <!-- Verified domain HTTPS detail/setup -->
               <Button
                 v-if="
-                  domain.verificationStatus === 'verified' &&
-                  canViewDomainSslDetail
+                  canViewDomainSslDetail &&
+                  (domain.verificationStatus === 'verified' ||
+                    usesManagedDomainHttps(domain))
                 "
                 type="link"
                 size="small"
@@ -844,7 +881,7 @@ defineExpose({ open, openAddDomain });
               >
                 <IconifyIcon icon="lucide:shield" class="mr-1 size-4" />
                 {{
-                  domain.domainType === 'default'
+                  usesManagedDomainHttps(domain)
                     ? $t('shared.domain.managedHttps.details')
                     : $t('admin.tenant.domain.ssl.manage')
                 }}
@@ -852,7 +889,10 @@ defineExpose({ open, openAddDomain });
 
               <!-- DNS 配置引导 (待验证才显示) -->
               <Button
-                v-if="domain.verificationStatus === 'pending'"
+                v-if="
+                  !usesManagedDomainHttps(domain) &&
+                  domain.verificationStatus === 'pending'
+                "
                 type="link"
                 size="small"
                 @click="onOpenDnsGuide(domain)"

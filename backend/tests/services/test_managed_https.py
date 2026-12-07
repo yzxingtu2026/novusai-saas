@@ -58,6 +58,7 @@ def test_wildcard_metadata_uses_real_certificate_and_manual_renewal(pem):
         "status": "active",
         "expires_at": cert.not_valid_after_utc,
         "auto_renew": False,
+        "has_public_certificate": True,
     }
     assert get_managed_https("nested.acme.e2.example.com")["status"] == "unconfigured"
     assert get_managed_https("unrelated.example.com")["covered"] is False
