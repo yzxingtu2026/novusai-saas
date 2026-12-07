@@ -199,10 +199,11 @@ export async function getTenantSslDetailApi(
 export async function provisionTenantSslApi(
   domainId: number,
   options?: ApiRequestOptions,
+  requireAutoRenew = false,
 ): Promise<void> {
   await requestClient.post(
     `/tenant/domains/${domainId}/ssl/provision`,
-    {},
+    { require_auto_renew: requireAutoRenew },
     options,
   );
 }

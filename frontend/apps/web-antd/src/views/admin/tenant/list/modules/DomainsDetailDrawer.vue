@@ -22,6 +22,7 @@ import {
 } from 'ant-design-vue';
 
 import { adminApi as admin } from '#/api';
+import DomainEdgeHttps from '#/components/business/domain-edge-https.vue';
 import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
@@ -266,12 +267,24 @@ defineExpose({ open });
           </Descriptions.Item>
 
           <Descriptions.Item label="SSL">
+            <DomainEdgeHttps
+              v-if="
+                domainDetail.domainType === 'default' && domainDetail.edgeHttps
+              "
+              :info="domainDetail.edgeHttps"
+              detail
+            />
             <DomainManagedHttps
-              v-if="domainDetail.domainType === 'default'"
+              v-else-if="domainDetail.domainType === 'default'"
               :info="domainDetail.managedHttps"
               detail
             />
             <template v-else>
+              <DomainEdgeHttps
+                v-if="domainDetail.edgeHttps"
+                :info="domainDetail.edgeHttps"
+                detail
+              />
               <Tag :color="getSslTagConfig(domainDetail.sslStatus).color">
                 {{ getSslTagConfig(domainDetail.sslStatus).text }}
               </Tag>

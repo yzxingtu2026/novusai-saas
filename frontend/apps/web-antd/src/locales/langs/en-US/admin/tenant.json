@@ -186,7 +186,7 @@
       "nextStep": "Next",
       "prevStep": "Previous",
       "verifyHint": "After configuration, click the button below to verify",
-      "devModeBanner": "\u26a0\ufe0f Local Dev: hosts file auto-updated (127.0.0.1 \u2192 {domain}). No DNS configuration needed. Skip to Step 3 and click \"Verify\" to complete."
+      "devModeBanner": "⚠️ Local Dev: hosts file auto-updated (127.0.0.1 → {domain}). No DNS configuration needed. Skip to Step 3 and click \"Verify\" to complete."
     },
     "ssl": {
       "title": "SSL Certificate Management",
@@ -249,7 +249,8 @@
       "uploadHint": "Upload your own SSL certificate files",
       "deleteHint": "Deleting certificate will fall back to HTTP access",
       "platformWildcard": "Platform Wildcard SSL Certificate Active",
-      "platformWildcardDesc": "Default domains are automatically protected by the platform wildcard SSL certificate, no separate configuration needed"
+      "platformWildcardDesc": "Default domains are automatically protected by the platform wildcard SSL certificate, no separate configuration needed",
+      "provisionAndRenew": "Issue and enable auto-renewal"
     },
     "devHosts": {
       "title": "Dev Hosts Management",

@@ -7,7 +7,7 @@
  * View status/detail; platform cert provision/renew/auto-renew; custom cert upload/delete.
  */
 
-import type { ManagedHttpsInfo } from '#/types/domain';
+import type { EdgeHttpsInfo, ManagedHttpsInfo } from '#/types/domain';
 
 import { computed, onScopeDispose, ref } from 'vue';
 
@@ -35,6 +35,7 @@ import {
   updateTenantSslAutoRenewApi,
   uploadTenantSslCertApi,
 } from '#/api/tenant/domain';
+import DomainEdgeHttps from '#/components/business/domain-edge-https.vue';
 import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { useDomainSslDetail } from '#/composables/use-domain-ssl-detail';
 import { $t } from '#/locales';
@@ -51,6 +52,7 @@ interface SslDrawerData {
   domain: string;
   isDefault?: boolean;
   managedHttps?: ManagedHttpsInfo | null;
+  edgeHttps?: EdgeHttpsInfo | null;
 }
 
 /** Default domains show deployment evidence separately from DB certificates. */
@@ -156,11 +158,11 @@ const [Drawer, drawerApi] = useVbenDrawer({
 });
 
 /** 签发平台证书 / Provision platform cert */
-async function onProvision() {
+async function onProvision(requireAutoRenew = false) {
   const owner = beginAction(!isDefaultDomain.value && canProvisionSsl);
   if (!owner) return;
   try {
-    await provisionTenantSslApi(owner.domainId);
+    await provisionTenantSslApi(owner.domainId, undefined, requireAutoRenew);
     if (!ownsView(owner)) return;
     message.success($t('tenant.system.domain.ssl.provisionStarted'));
     await loadSslDetail();
@@ -295,7 +297,10 @@ defineExpose({ open });
 <template>
   <Drawer :title="title" class="w-[550px]">
     <Alert
-      v-if="!isDefaultDomain"
+      v-if="
+        !isDefaultDomain &&
+        (!drawerData?.edgeHttps || drawerData.edgeHttps.status === 'unknown')
+      "
       type="info"
       class="mb-4"
       :message="$t('shared.domain.publicationUnconfirmed')"
@@ -310,13 +315,17 @@ defineExpose({ open });
       </template>
     </Alert>
     <Spin :spinning="loading">
+      <DomainEdgeHttps
+        v-if="drawerData?.edgeHttps"
+        :info="drawerData.edgeHttps"
+      />
       <DomainManagedHttps
-        v-if="isDefaultDomain"
+        v-if="isDefaultDomain && !drawerData?.edgeHttps"
         :info="drawerData?.managedHttps"
         detail
       />
       <Alert
-        v-else-if="loadFailed"
+        v-if="!isDefaultDomain && loadFailed"
         type="error"
         :message="$t('common.loadFailed')"
         show-icon
@@ -327,7 +336,7 @@ defineExpose({ open });
           </Button>
         </template>
       </Alert>
-      <template v-else-if="!loading && sslDetail">
+      <template v-else-if="!isDefaultDomain && !loading && sslDetail">
         <!-- 证书详情 -->
         <div class="mb-4">
           <h4 class="mb-3 text-sm font-medium">
@@ -367,10 +376,11 @@ defineExpose({ open });
               {{ formatDate(sslDetail.expiresAt) }}
             </Descriptions.Item>
             <Descriptions.Item
-              v-if="canToggleCurrentSslAutoRenew"
+              v-if="supportsCertificateRenewal(sslDetail)"
               :label="$t('tenant.system.domain.ssl.autoRenewLabel')"
             >
               <Switch
+                v-if="canToggleCurrentSslAutoRenew"
                 :checked="sslDetail.autoRenew"
                 :loading="actionLoading"
                 size="small"
@@ -416,10 +426,19 @@ defineExpose({ open });
             type="primary"
             size="small"
             :loading="actionLoading"
-            @click="onProvision"
+            @click="onProvision()"
           >
             <IconifyIcon icon="lucide:shield-check" class="mr-1 size-3" />
             {{ $t('tenant.system.domain.ssl.provision') }}
+          </Button>
+          <Button
+            v-if="canProvisionSsl && !supportsCertificateRenewal(sslDetail)"
+            type="primary"
+            size="small"
+            :loading="actionLoading"
+            @click="onProvision(true)"
+          >
+            {{ $t('tenant.system.domain.ssl.provisionAndRenew') }}
           </Button>
           <Button
             v-if="canUploadSsl"
@@ -443,7 +462,7 @@ defineExpose({ open });
       </template>
 
       <!-- 无证书状态 -->
-      <template v-else-if="!loading">
+      <template v-else-if="!isDefaultDomain && !loading">
         <div
           class="flex flex-col items-center justify-center py-12 text-muted-foreground"
         >
@@ -455,10 +474,19 @@ defineExpose({ open });
               type="primary"
               size="small"
               :loading="actionLoading"
-              @click="onProvision"
+              @click="onProvision()"
             >
               <IconifyIcon icon="lucide:shield-check" class="mr-1 size-3" />
               {{ $t('tenant.system.domain.ssl.provision') }}
+            </Button>
+            <Button
+              v-if="canProvisionSsl"
+              type="primary"
+              size="small"
+              :loading="actionLoading"
+              @click="onProvision(true)"
+            >
+              {{ $t('tenant.system.domain.ssl.provisionAndRenew') }}
             </Button>
             <Button
               v-if="canUploadSsl"

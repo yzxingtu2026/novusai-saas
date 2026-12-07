@@ -234,12 +234,42 @@ for (const surface of surfaces) {
       await fixtures.drawer.onOpenChange(true);
       await flushPromises();
       expect(wrapper.text()).toContain('Test CA');
+      expect(wrapper.text()).toContain(
+        surface.name === 'admin'
+          ? 'admin.tenant.domain.ssl.autoRenew.disabled'
+          : 'tenant.system.domain.ssl.autoRenewDisabled',
+      );
       expect(
         wrapper.findAll('button').map((button) => button.text()),
       ).not.toContain(surface.renewLabel);
       expect(wrapper.find('[data-switch]').exists()).toBe(false);
       expect(fixtures.transport.post.mock.calls).toEqual([]);
       expect(fixtures.transport.put.mock.calls).toEqual([]);
+      wrapper.unmount();
+    });
+
+    it('issues a new certificate with auto-renewal requested in one action', async () => {
+      fixtures.transport.get.mockResolvedValue(null);
+      const wrapper = shallowMount(surface.SslDrawer, mountOptions);
+      await fixtures.drawer.onOpenChange(true);
+      await flushPromises();
+      const label =
+        surface.name === 'admin'
+          ? 'admin.tenant.domain.ssl.provisionAndRenew'
+          : 'tenant.system.domain.ssl.provisionAndRenew';
+      const action = wrapper
+        .findAll('button')
+        .find((button) => button.text() === label);
+      expect(action?.exists()).toBe(true);
+      await action?.trigger('click');
+      await flushPromises();
+      expect(fixtures.transport.post.mock.calls).toEqual([
+        [
+          `${surface.prefix}/ssl/provision`,
+          { require_auto_renew: true },
+          undefined,
+        ],
+      ]);
       wrapper.unmount();
     });
 

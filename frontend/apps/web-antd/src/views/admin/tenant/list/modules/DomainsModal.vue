@@ -33,6 +33,7 @@ import {
 } from 'ant-design-vue';
 
 import { adminApi as admin } from '#/api';
+import DomainEdgeHttps from '#/components/business/domain-edge-https.vue';
 import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
@@ -260,6 +261,7 @@ function onOpenSslDrawer(domain: TenantDomainInfo) {
     domain: domain.domain,
     isDefault: domain.domainType === 'default',
     managedHttps: domain.managedHttps,
+    edgeHttps: domain.edgeHttps,
   });
 }
 
@@ -753,12 +755,23 @@ defineExpose({ open, openAddDomain });
                 </Tag>
               </div>
 
+              <DomainEdgeHttps
+                v-if="domain.domainType === 'default' && domain.edgeHttps"
+                :info="domain.edgeHttps"
+              />
               <DomainManagedHttps
-                v-if="domain.domainType === 'default'"
+                v-else-if="domain.domainType === 'default'"
                 :info="domain.managedHttps"
               />
               <!-- Custom domain certificate status -->
-              <div v-else class="flex items-center gap-1">
+              <div
+                v-if="domain.domainType !== 'default'"
+                class="flex items-center gap-1"
+              >
+                <DomainEdgeHttps
+                  v-if="domain.edgeHttps"
+                  :info="domain.edgeHttps"
+                />
                 <span class="text-sm text-muted-foreground">SSL:</span>
                 <Tag :color="getSslTagConfig(domain.sslStatus).color">
                   <IconifyIcon

@@ -25,5 +25,19 @@
     "expiresAt": "Expires at",
     "autoRenew": "Deployment automatic renewal is enabled.",
     "manualRenew": "Automatic renewal is disabled. A platform operator must renew and install the deployment certificate before expiry."
+  },
+  "edgeHttps": {
+    "label": "Live HTTPS",
+    "active": "Active",
+    "expiring": "Expiring soon",
+    "expired": "Expired",
+    "unknown": "Unable to confirm",
+    "issuer": "Issuer",
+    "issuedAt": "Issued at",
+    "expiresAt": "Expires at",
+    "fingerprint": "SHA-256 fingerprint",
+    "checkedAt": "Evidence checked at",
+    "renewal": "Operations renewal",
+    "scheduled": "Scheduled"
   }
 }

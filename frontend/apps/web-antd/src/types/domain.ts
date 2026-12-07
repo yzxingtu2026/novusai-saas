@@ -58,6 +58,26 @@ export interface ManagedHttpsInfo {
   autoRenew: boolean;
 }
 
+export interface EdgeHttpsInfoRaw {
+  status: 'active' | 'expired' | 'expiring' | 'unknown';
+  issuer: null | string;
+  issued_at: null | string;
+  expires_at: null | string;
+  fingerprint_sha256: null | string;
+  checked_at: null | string;
+  renewal: 'scheduled' | 'unknown';
+}
+
+export interface EdgeHttpsInfo {
+  status: EdgeHttpsInfoRaw['status'];
+  issuer: null | string;
+  issuedAt: null | string;
+  expiresAt: null | string;
+  fingerprintSha256: null | string;
+  checkedAt: null | string;
+  renewal: EdgeHttpsInfoRaw['renewal'];
+}
+
 export interface TenantDomainInfoRaw {
   id: number;
   tenant_id: number;
@@ -67,6 +87,7 @@ export interface TenantDomainInfoRaw {
   is_primary: boolean;
   ssl_status: SslStatus;
   managed_https?: ManagedHttpsInfoRaw | null;
+  edge_https?: EdgeHttpsInfoRaw | null;
   cname_target?: null | string;
   txt_record?: null | string;
   verification_token?: null | string;
@@ -88,6 +109,7 @@ export interface TenantDomainInfo {
   verificationStatus: VerificationStatus;
   sslStatus: SslStatus;
   managedHttps?: ManagedHttpsInfo | null;
+  edgeHttps?: EdgeHttpsInfo | null;
   cnameTarget?: string;
   txtRecord?: string;
   verificationToken?: null | string;
@@ -124,6 +146,17 @@ export function transformDomainInfo(
             autoRenew: raw.managed_https.auto_renew,
           }
         : null,
+    edgeHttps: raw.edge_https
+      ? {
+          status: raw.edge_https.status,
+          issuer: raw.edge_https.issuer,
+          issuedAt: raw.edge_https.issued_at,
+          expiresAt: raw.edge_https.expires_at,
+          fingerprintSha256: raw.edge_https.fingerprint_sha256,
+          checkedAt: raw.edge_https.checked_at,
+          renewal: raw.edge_https.renewal,
+        }
+      : null,
     cnameTarget: raw.cname_target ?? undefined,
     txtRecord: raw.txt_record ?? undefined,
     verificationToken: raw.verification_token,

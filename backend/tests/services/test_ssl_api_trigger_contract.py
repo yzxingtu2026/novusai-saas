@@ -4,7 +4,8 @@ Only DNS-provider readiness and broker delivery are replaced. These tests do not
 prove ACME issuance, PostgreSQL locking, certificate publication or live TLS.
 """
 
-from datetime import timedelta
+import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -19,7 +20,7 @@ from app.exceptions import BusinessException, NotFoundException
 from app.models.tenant.domain_ssl_certificate import DomainSslCertificate
 from app.models.tenant.tenant_domain import TenantDomain
 from app.models.tenant.tenant_plan import TenantPlan
-from app.schemas.tenant.ssl import SslReplaceRequest
+from app.schemas.tenant.ssl import SslProvisionRequest, SslReplaceRequest
 from tests.route_test_helpers import make_authenticated_request
 from tests.services import test_domain_lifecycle_audit as lifecycle
 
@@ -138,6 +139,36 @@ async def test_managed_provision_reports_actual_shared_pem_and_never_enqueues(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("actor", ["admin", "tenant"])
+async def test_exact_edge_managed_domain_never_enqueues_single_domain_issuance(
+    domain_db, ssl_boundary, monkeypatch, tmp_path, actor
+):
+    domain = add_domain(domain_db)
+    path = tmp_path / "edge.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "domains": {domain.domain: {"certificate": None, "renewal": "unknown"}},
+            }
+        )
+    )
+    monkeypatch.setattr(settings, "DOMAIN_EDGE_HTTPS_STATUS_PATH", str(path))
+
+    response = await call_ssl_route(
+        actor,
+        "provision",
+        domain_db,
+        data=SslProvisionRequest(require_auto_renew=True),
+    )
+
+    assert response["data"]["status"] == "managed_wildcard"
+    ssl_boundary[0].assert_not_awaited()
+    ssl_boundary[1].send_task.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actor", ["admin", "tenant"])
 @pytest.mark.parametrize("status", ["active", "expired"])
 async def test_manual_renew_accepts_current_platform_certificate(
     domain_db, ssl_boundary, actor, status
@@ -158,6 +189,36 @@ async def test_manual_renew_accepts_current_platform_certificate(
     )
     assert old.status == "revoked"
     assert current.status == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actor", ["admin", "tenant"])
+async def test_provision_with_auto_renew_checks_schedule_and_queues(
+    domain_db, ssl_boundary, monkeypatch, actor
+):
+    domain = add_domain(domain_db)
+    schedule = AsyncMock()
+    monkeypatch.setattr(
+        "app.services.system.ssl_renewal_readiness.ensure_ssl_renewal_ready",
+        schedule,
+    )
+
+    response = await call_ssl_route(
+        actor,
+        "provision",
+        domain_db,
+        data=SslProvisionRequest(require_auto_renew=True),
+    )
+
+    assert response["data"] == {"status": "provisioning"}
+    schedule.assert_awaited_once_with(domain_db)
+    ssl_boundary[0].assert_awaited_once_with(domain_db)
+    ssl_boundary[1].send_task.assert_called_once_with(
+        "app.tasks.ssl_tasks.task_provision_ssl",
+        args=[domain.id],
+        queue="default",
+        countdown=2,
+    )
 
 
 @pytest.mark.asyncio

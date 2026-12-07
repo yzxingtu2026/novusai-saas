@@ -3,7 +3,8 @@
     "cert_not_yet_valid": "This certificate is not valid yet. Upload a currently valid certificate.",
     "cert_not_current": "Only the current active or expired platform certificate can be renewed.",
     "managed_wildcard": "This domain uses the deployment's shared wildcard certificate.",
-    "replace_required": "A current certificate exists. Use renewal or explicit replacement."
+    "replace_required": "A current certificate exists. Use renewal or explicit replacement.",
+    "renewal_schedule_unavailable": "Automatic renewal requires an enabled SSL renewal inspection schedule."
   },
   "tenant_domain": {
     "cannot_delete_default": "The default domain cannot be deleted.",

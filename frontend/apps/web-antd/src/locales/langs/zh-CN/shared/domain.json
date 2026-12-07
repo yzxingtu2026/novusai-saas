@@ -25,5 +25,19 @@
     "expiresAt": "到期时间",
     "autoRenew": "部署环境已启用自动续期。",
     "manualRenew": "自动续期未启用，平台运维人员需在到期前续期并安装部署证书。"
+  },
+  "edgeHttps": {
+    "label": "线上 HTTPS",
+    "active": "有效",
+    "expiring": "即将到期",
+    "expired": "已到期",
+    "unknown": "无法确认",
+    "issuer": "签发方",
+    "issuedAt": "生效时间",
+    "expiresAt": "到期时间",
+    "fingerprint": "SHA-256 指纹",
+    "checkedAt": "证据检查时间",
+    "renewal": "运维续签",
+    "scheduled": "已安排"
   }
 }

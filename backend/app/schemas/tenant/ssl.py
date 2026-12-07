@@ -143,7 +143,12 @@ class SslReplaceRequest(BaseSchema):
         return v
 
 
+class SslProvisionRequest(BaseSchema):
+    require_auto_renew: bool = False
+
+
 __all__ = [
+    "SslProvisionRequest",
     "SslCertificateResponse",
     "SslCertificateUploadRequest",
     "SslAutoRenewRequest",

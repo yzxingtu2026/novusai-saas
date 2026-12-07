@@ -266,6 +266,7 @@ class Settings(BaseSettings):
     SSL_AUTO_RENEW_DAYS: int = 30
     MANAGED_HTTPS_CERTIFICATE_PATH: str = ""
     MANAGED_HTTPS_AUTO_RENEW: bool = False
+    DOMAIN_EDGE_HTTPS_STATUS_PATH: str = ""
 
     # ========================================
     # 插件市场配置 / Plugin Marketplace Configuration

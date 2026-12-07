@@ -459,7 +459,11 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         return await SslCertificateService(self.db).get_cert_detail(domain_id)
 
     async def trigger_ssl_provision(
-        self, domain_id: int, *, force_replace: bool = False
+        self,
+        domain_id: int,
+        *,
+        force_replace: bool = False,
+        require_auto_renew: bool = False,
     ) -> dict:
         """Prepare, commit, then dispatch; shared HTTPS creates no domain job."""
         from app.core.managed_https import get_managed_https
@@ -470,7 +474,17 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
             raise NotFoundException(message=_("tenant_domain.not_found"))
         await self.ensure_custom_domain_entitled(domain.tenant_id, domain)
         expected_certificate_id = None
-        managed = await self._is_default_domain(domain)
+        from app.core.edge_https import is_edge_managed_exact
+
+        managed = await self._is_default_domain(domain) or is_edge_managed_exact(
+            domain.domain
+        )
+        if require_auto_renew and not managed:
+            from app.services.system.ssl_renewal_readiness import (
+                ensure_ssl_renewal_ready,
+            )
+
+            await ensure_ssl_renewal_ready(self.db)
         if force_replace and not managed:
             current = await self._get_current_ssl_certificate(domain_id)
             if not current or current.status not in {
@@ -487,9 +501,15 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
             domain_id, expected_certificate_id=expected_certificate_id
         )
         if managed:
+            from app.core.edge_https import get_edge_https
+
             return {
                 "status": "managed_wildcard",
-                "managed_https": get_managed_https(domain.domain),
+                **(
+                    {"edge_https": get_edge_https(domain.domain)}
+                    if settings.DOMAIN_EDGE_HTTPS_STATUS_PATH
+                    else {"managed_https": get_managed_https(domain.domain)}
+                ),
             }
         await self.db.commit()
         await self.dispatch_ssl_provision(
@@ -499,6 +519,7 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
 
     async def trigger_ssl_renew(self, domain_id: int) -> None:
         """Renew only the current recoverable platform-issued domain certificate."""
+        from app.core.edge_https import is_edge_managed_exact
         from app.enums.domain import SslCertStatus, SslCertType
         from app.services.system.dns_provider import ensure_dns_provider_ready
 
@@ -511,7 +532,9 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
                 message=_("ssl_certificate.domain_not_verified"),
                 code=ErrorCode.VALIDATION_ERROR,
             )
-        if await self._is_default_domain(domain):
+        if await self._is_default_domain(domain) or is_edge_managed_exact(
+            domain.domain
+        ):
             raise BusinessException(
                 message=_("ssl_certificate.managed_wildcard"),
                 code=ErrorCode.CONFLICT,
@@ -544,6 +567,7 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
         """
         校验 DNS 自动化能力并触发签发 / Validate DNS automation readiness and enqueue provisioning.
         """
+        from app.core.edge_https import is_edge_managed_exact
         from app.enums.domain import SslCertStatus
         from app.services.system.dns_provider import ensure_dns_provider_ready
 
@@ -557,7 +581,9 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
             )
         # The deployed wildcard serves managed tenant subdomains. Per-domain ACME
         # issuance would require needless DNS challenges for every new tenant.
-        if await self._is_default_domain(domain):
+        if await self._is_default_domain(domain) or is_edge_managed_exact(
+            domain.domain
+        ):
             await self.ensure_custom_domain_entitled(domain.tenant_id, domain)
             return domain
         if domain.ssl_status == DomainSslStatus.PROVISIONING.value:
@@ -601,7 +627,13 @@ class TenantDomainService(GlobalService[TenantDomain, TenantDomainRepository]):
     ) -> None:
         """Dispatch only after the caller has committed the provisioning state."""
         domain = await self.get_by_id(domain_id)
-        if not domain or await self._is_default_domain(domain):
+        from app.core.edge_https import is_edge_managed_exact
+
+        if (
+            not domain
+            or await self._is_default_domain(domain)
+            or is_edge_managed_exact(domain.domain)
+        ):
             return
         if domain.ssl_status != DomainSslStatus.PROVISIONING.value:
             return

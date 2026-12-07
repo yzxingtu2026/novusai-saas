@@ -12,7 +12,9 @@ from typing import Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from app.core.base_schema import BaseSchema
+from app.core.config import settings
 from app.core.domains import normalize_hostname, normalize_tenant_suffix
+from app.core.edge_https import get_edge_https, is_edge_managed_exact
 from app.core.i18n import _
 from app.core.managed_https import get_managed_https
 
@@ -46,6 +48,18 @@ class ManagedHttpsResponse(BaseSchema):
     auto_renew: bool = False
 
 
+class EdgeHttpsResponse(BaseSchema):
+    """Observed public certificate and operational renewal evidence."""
+
+    status: Literal["active", "expiring", "expired", "unknown"] = "unknown"
+    issuer: str | None = None
+    issued_at: datetime | None = None
+    expires_at: datetime | None = None
+    fingerprint_sha256: str | None = None
+    checked_at: datetime | None = None
+    renewal: Literal["scheduled", "unknown"] = "unknown"
+
+
 class TenantDomainResponse(BaseSchema):
     """企业域名响应 / Tenant domain response"""
 
@@ -59,6 +73,7 @@ class TenantDomainResponse(BaseSchema):
     ssl_status: str = Field(..., description="SSL 状态")
     ssl_expires_at: datetime | None = Field(None, description="SSL 到期时间")
     managed_https: ManagedHttpsResponse | None = None
+    edge_https: EdgeHttpsResponse | None = None
     verification_token: str | None = Field(None, description="验证 Token")
     verification_info: TenantDomainVerificationInfo | None = Field(
         None, description="DNS 验证记录信息"
@@ -70,10 +85,19 @@ class TenantDomainResponse(BaseSchema):
 
     @model_validator(mode="after")
     def enrich_deployment_metadata(self) -> Self:
-        if self.domain_type == "default":
+        managed = self.domain_type == "default" or is_edge_managed_exact(self.domain)
+        if self.domain_type == "default" and not settings.DOMAIN_EDGE_HTTPS_STATUS_PATH:
             self.managed_https = ManagedHttpsResponse(**get_managed_https(self.domain))
         else:
             self.managed_https = None
+        self.edge_https = (
+            EdgeHttpsResponse(**evidence)
+            if self.is_verified
+            and (evidence := get_edge_https(self.domain)) is not None
+            else None
+        )
+        if managed:
+            self.cname_target = None
         if self.remark == "tenant_domain.default_domain_remark":
             self.remark = _("tenant_domain.default_domain_remark")
         return self

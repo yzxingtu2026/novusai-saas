@@ -249,7 +249,8 @@
       "uploadHint": "上传您自己的 SSL 证书文件",
       "deleteHint": "删除证书后将回退到 HTTP 访问",
       "platformWildcard": "平台通配符 SSL 证书已覆盖",
-      "platformWildcardDesc": "默认域名由平台通配符 SSL 证书自动保护，无需单独配置"
+      "platformWildcardDesc": "默认域名由平台通配符 SSL 证书自动保护，无需单独配置",
+      "provisionAndRenew": "签发并启用自动续期"
     },
     "devHosts": {
       "title": "Dev Hosts 管理",

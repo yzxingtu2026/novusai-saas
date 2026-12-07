@@ -228,7 +228,16 @@ class SslCertificateService(
         """开关自动续期（仅 platform 类型可开启） / Toggle auto-renew (platform type only)."""
         if enabled:
             await self.ensure_domain_ssl_entitled(domain_id)
-        await self._lock_domain(domain_id)
+            from app.core.edge_https import is_edge_managed_exact
+
+            domain = await self._lock_domain(domain_id)
+            if domain.domain_type == "default" or is_edge_managed_exact(domain.domain):
+                raise BusinessException(
+                    message=_("ssl_certificate.managed_wildcard"),
+                    code=ErrorCode.CONFLICT,
+                )
+        else:
+            await self._lock_domain(domain_id)
         cert = await self.get_cert_detail(domain_id)
         if not cert:
             raise NotFoundException(message=_("ssl_certificate.not_found"))
@@ -242,6 +251,13 @@ class SslCertificateService(
                 message=_("ssl_certificate.custom_cert_no_auto_renew"),
                 code=ErrorCode.VALIDATION_ERROR,
             )
+
+        if enabled:
+            from app.services.system.ssl_renewal_readiness import (
+                ensure_ssl_renewal_ready,
+            )
+
+            await ensure_ssl_renewal_ready(self.db)
 
         result = await self.update(cert.id, {"auto_renew": enabled})
         if not result:

@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request, status
 from app.core.base_controller import TenantController
 from app.core.base_schema import PageResponse
 from app.core.deps import ActiveTenantAdmin, DbSession, QueryParams
+from app.core.edge_https import is_edge_managed_exact
 from app.core.i18n import _
 from app.core.response import success
 from app.enums.rbac import PermissionScope
@@ -32,6 +33,7 @@ from app.schemas.tenant.ssl import (
     SslAutoRenewRequest,
     SslCertificateResponse,
     SslCertificateUploadRequest,
+    SslProvisionRequest,
 )
 from app.services.system.ssl_certificate_service import SslCertificateService
 from app.services.system.tenant_domain_service import TenantDomainTenantService
@@ -94,7 +96,12 @@ class TenantDomainController(TenantController):
             domain_responses = []
             for item in items:
                 resp = TenantDomainResponse.model_validate(item, from_attributes=True)
-                resp.cname_target = cname_target
+                resp.cname_target = (
+                    cname_target
+                    if item.domain_type != "default"
+                    and not is_edge_managed_exact(item.domain)
+                    else None
+                )
                 # 未验证的域名添加验证 DNS 信息 / Add verification DNS info for unverified domains
                 if not item.is_verified and item.verification_token:
                     verification_record = await service.get_verification_record(item)
@@ -140,7 +147,12 @@ class TenantDomainController(TenantController):
 
             # 添加验证 DNS 信息 + CNAME 目标 / Add verification DNS info + CNAME target
             resp = TenantDomainResponse.model_validate(domain, from_attributes=True)
-            resp.cname_target = await service.get_cname_target(current_admin.tenant_id)
+            resp.cname_target = (
+                await service.get_cname_target(current_admin.tenant_id)
+                if domain.domain_type != "default"
+                and not is_edge_managed_exact(domain.domain)
+                else None
+            )
             if not domain.is_verified and domain.verification_token:
                 verification_record = await service.get_verification_record(domain)
                 resp.verification_info = TenantDomainVerificationInfo(
@@ -187,7 +199,12 @@ class TenantDomainController(TenantController):
 
             # 添加验证 DNS 信息 + CNAME 目标 / Add verification DNS info + CNAME target
             resp = TenantDomainResponse.model_validate(domain, from_attributes=True)
-            resp.cname_target = await service.get_cname_target(current_admin.tenant_id)
+            resp.cname_target = (
+                await service.get_cname_target(current_admin.tenant_id)
+                if domain.domain_type != "default"
+                and not is_edge_managed_exact(domain.domain)
+                else None
+            )
             if not domain.is_verified and domain.verification_token:
                 verification_record = await service.get_verification_record(domain)
                 resp.verification_info = TenantDomainVerificationInfo(
@@ -243,8 +260,15 @@ class TenantDomainController(TenantController):
 
             await db.commit()
 
+            resp = TenantDomainResponse.model_validate(domain, from_attributes=True)
+            if domain.domain_type != "default" and not is_edge_managed_exact(
+                domain.domain
+            ):
+                resp.cname_target = await service.get_cname_target(
+                    current_admin.tenant_id
+                )
             return success(
-                data=TenantDomainResponse.model_validate(domain, from_attributes=True),
+                data=resp,
                 message=_("tenant_domain.updated"),
             )
 
@@ -384,6 +408,7 @@ class TenantDomainController(TenantController):
             db: DbSession,
             domain_id: int,
             current_admin: ActiveTenantAdmin,
+            data: SslProvisionRequest | None = None,
         ):
             """手动触发 ACME SSL 证书签发（Celery 队列异步执行） / Manually trigger ACME SSL certificate provisioning (Celery queue async)"""
             service = self.get_service(db, current_admin.tenant_id)
@@ -399,7 +424,9 @@ class TenantDomainController(TenantController):
                     detail=_("ssl_certificate.domain_not_verified"),
                 )
 
-            outcome = await service.trigger_ssl_provision(domain_id)
+            outcome = await service.trigger_ssl_provision(
+                domain_id, require_auto_renew=bool(data and data.require_auto_renew)
+            )
             return success(
                 data=outcome,
                 message=_(

@@ -4,6 +4,7 @@
  */
 import type {
   DomainType,
+  EdgeHttpsInfo,
   ManagedHttpsInfo,
   SslStatus,
   SslType,
@@ -27,6 +28,7 @@ export interface TenantDomainInfo {
   verificationStatus: VerificationStatus;
   sslStatus: SslStatus;
   managedHttps?: ManagedHttpsInfo | null;
+  edgeHttps?: EdgeHttpsInfo | null;
   cnameTarget?: string;
   txtRecord?: string;
   verificationToken?: null | string;

@@ -25,6 +25,7 @@ import {
   setPrimaryDomainApi,
   verifyTenantDomainApi,
 } from '#/api/tenant/domain';
+import DomainEdgeHttps from '#/components/business/domain-edge-https.vue';
 import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
@@ -148,6 +149,7 @@ function openSslDrawer(domain: TenantDomainInfo) {
     domain: domain.domain,
     isDefault: domain.domainType === 'default',
     managedHttps: domain.managedHttps,
+    edgeHttps: domain.edgeHttps,
   });
 }
 
@@ -351,12 +353,20 @@ function onCopy(text: string) {
                 <span>HTTPS / SSL</span>
               </div>
               <div class="flex items-center gap-2">
+                <DomainEdgeHttps
+                  v-if="domain.domainType === 'default' && domain.edgeHttps"
+                  :info="domain.edgeHttps"
+                />
                 <DomainManagedHttps
-                  v-if="domain.domainType === 'default'"
+                  v-else-if="domain.domainType === 'default'"
                   :info="domain.managedHttps"
                 />
+                <DomainEdgeHttps
+                  v-if="domain.domainType !== 'default' && domain.edgeHttps"
+                  :info="domain.edgeHttps"
+                />
                 <Badge
-                  v-else
+                  v-if="domain.domainType !== 'default'"
                   :status="getSslStatusConfig(domain.sslStatus).status"
                   :text="getSslStatusConfig(domain.sslStatus).text"
                 />
