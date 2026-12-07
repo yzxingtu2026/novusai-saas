@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.core.domains import normalize_hostname
 from app.core.public_certificates import (
     certificate_covers_hostname,
+    certificate_dns_names,
     format_public_chain,
     parse_public_chain,
 )
@@ -45,6 +46,7 @@ class EdgeHttpsStatus(TypedDict):
     checked_at: datetime | None
     renewal: Literal["scheduled", "unknown"]
     has_public_certificate: bool
+    dns_names: list[str]
 
 
 @dataclass(frozen=True)
@@ -223,6 +225,7 @@ def _read_edge_https(
             "checked_at": checked,
             "renewal": "unknown",
             "has_public_certificate": False,
+            "dns_names": [],
         }, ()
 
     chain = certificate.chain
@@ -242,6 +245,7 @@ def _read_edge_https(
         "checked_at": checked,
         "renewal": "scheduled" if scheduled else "unknown",
         "has_public_certificate": bool(chain),
+        "dns_names": certificate_dns_names(chain[0]) if chain else [],
     }, chain
 
 

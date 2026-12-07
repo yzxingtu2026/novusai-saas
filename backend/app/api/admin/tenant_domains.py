@@ -5,7 +5,7 @@
 Provides tenant domain CRUD endpoints (platform admin only)
 """
 
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, Request, Response, status
 
 from app.core.base_controller import GlobalController
 from app.core.base_schema import PageResponse
@@ -35,9 +35,16 @@ from app.schemas.tenant import (
     TenantDomainUpdateRequest,
     TenantDomainVerificationInfo,
 )
-from app.schemas.tenant.ssl import SslPublicCertificateResponse
+from app.schemas.tenant.ssl import (
+    SslManagedPrivateKeyRequest,
+    SslManagedPublicCertificateResponse,
+    SslPrivateKeyRequest,
+    SslPrivateKeyResponse,
+    SslPublicCertificateResponse,
+)
 from app.services.system import TenantDomainService, TenantService
 from app.services.system.ssl_certificate_service import SslCertificateService
+from app.services.system.ssl_private_key_service import SslPrivateKeyService
 
 
 @permission_resource(
@@ -508,13 +515,17 @@ class AdminTenantDomainController(GlobalController):
         ):
             """获取域名 SSL 证书详情 / Get domain SSL certificate details"""
             await _verify_tenant_exists(db, tenant_id)
-            await _verify_domain_ownership(db, tenant_id, domain_id)
+            domain = await _verify_domain_ownership(db, tenant_id, domain_id)
 
             ssl_service = SslCertificateService(db)
             cert = await ssl_service.get_cert_detail(domain_id)
             if not cert:
                 return success(data=None, message=_("ssl_certificate.not_found"))
-            return success(data=SslCertificateResponse.from_model(cert))
+            detail = SslCertificateResponse.from_model(cert)
+            detail.can_export_private_key = await SslPrivateKeyService(db).can_export(
+                request, "admin", current_admin, domain, cert
+            )
+            return success(data=detail)
 
         @router.get("/{domain_id}/ssl/public-certificate", summary="读取 SSL 公共证书")
         @permission_action("ssl_detail", "action.tenant_domain.ssl_detail")
@@ -528,7 +539,52 @@ class AdminTenantDomainController(GlobalController):
             await _verify_tenant_exists(db, tenant_id)
             domain = await _verify_domain_ownership(db, tenant_id, domain_id)
             certificate = await SslCertificateService(db).get_public_certificate(domain)
+            fingerprint = await SslPrivateKeyService(db).managed_key_fingerprint(
+                request, current_admin, domain, certificate
+            )
+            if fingerprint:
+                return success(
+                    data=SslManagedPublicCertificateResponse(
+                        certificate=certificate,
+                        managed_private_key_fingerprint=fingerprint,
+                    )
+                )
             return success(data=SslPublicCertificateResponse(certificate=certificate))
+
+        @router.post("/{domain_id}/ssl/private-key", summary="验证后读取证书私钥")
+        @permission_action(
+            "ssl_export_private_key", "action.tenant_domain.ssl_export_private_key"
+        )
+        async def reveal_ssl_private_key(
+            request: Request,
+            response: Response,
+            db: DbSession,
+            tenant_id: int,
+            domain_id: int,
+            current_admin: ActiveAdmin,
+            data: SslPrivateKeyRequest | SslManagedPrivateKeyRequest,
+        ):
+            await _verify_tenant_exists(db, tenant_id)
+            domain = await _verify_domain_ownership(db, tenant_id, domain_id)
+            service = SslPrivateKeyService(db)
+            password = data.password.get_secret_value()
+            if isinstance(data, SslManagedPrivateKeyRequest):
+                private_key = await service.reveal_managed(
+                    request, current_admin, domain, data.fingerprint_sha256, password
+                )
+            else:
+                private_key = await service.reveal(
+                    request,
+                    "admin",
+                    current_admin,
+                    domain,
+                    data.certificate_id,
+                    password,
+                )
+            response.headers["Cache-Control"] = (
+                "private, no-store, no-cache, must-revalidate"
+            )
+            return success(data=SslPrivateKeyResponse(private_key=private_key))
 
         @router.post("/{domain_id}/ssl/provision", summary="为企业签发 SSL 证书")
         @permission_action("ssl_provision", "action.tenant_domain.ssl_provision")

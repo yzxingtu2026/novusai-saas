@@ -116,6 +116,7 @@ const mountOptions = {
   global: {
     renderStubDefaultSlot: true,
     stubs: {
+      DomainCertificateMaterial: false,
       DomainManagedHttps: false,
       AAlert: false,
       ATooltip: { inheritAttrs: false, template: '<span><slot /></span>' },

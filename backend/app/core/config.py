@@ -268,6 +268,8 @@ class Settings(BaseSettings):
     MANAGED_HTTPS_AUTO_RENEW: bool = False
     DOMAIN_EDGE_HTTPS_STATUS_PATH: str = ""
     DOMAIN_EDGE_HTTPS_MANAGED_DOMAINS: str = ""
+    # Optional API-only directory of operator-approved ingress key projections.
+    DOMAIN_EDGE_HTTPS_PRIVATE_KEY_DIR: str = ""
 
     # ========================================
     # 插件市场配置 / Plugin Marketplace Configuration

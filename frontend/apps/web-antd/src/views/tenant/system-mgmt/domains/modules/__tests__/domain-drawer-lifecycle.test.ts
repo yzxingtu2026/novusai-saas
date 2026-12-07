@@ -72,6 +72,10 @@ const mountOptions = {
     renderStubDefaultSlot: true,
     directives: { access: () => {} },
     stubs: {
+      DomainCertificateMaterial: {
+        methods: { clear() {} },
+        render: () => null,
+      },
       ASpin: {
         props: ['spinning'],
         template:

@@ -67,6 +67,7 @@ export interface EdgeHttpsInfoRaw {
   issued_at: null | string;
   expires_at: null | string;
   fingerprint_sha256: null | string;
+  dns_names?: string[];
   checked_at: null | string;
   has_public_certificate?: boolean;
   renewal: 'scheduled' | 'unknown';
@@ -78,6 +79,7 @@ export interface EdgeHttpsInfo {
   issuedAt: null | string;
   expiresAt: null | string;
   fingerprintSha256: null | string;
+  dnsNames?: string[];
   checkedAt: null | string;
   hasPublicCertificate?: boolean;
   renewal: EdgeHttpsInfoRaw['renewal'];
@@ -126,6 +128,11 @@ export interface TenantDomainInfo {
   remark?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SslPublicCertificateInfo {
+  certificate: string;
+  managed_private_key_fingerprint?: string;
 }
 
 export type TenantDomainSslDrawerData = Pick<
@@ -178,6 +185,7 @@ export function transformDomainInfo(
           issuedAt: edge.issued_at,
           expiresAt: edge.expires_at,
           fingerprintSha256: edge.fingerprint_sha256,
+          dnsNames: edge.dns_names,
           checkedAt: edge.checked_at,
           hasPublicCertificate: edge.has_public_certificate,
           renewal: edge.renewal,
@@ -220,7 +228,9 @@ export interface SslCertificateInfo {
   autoRenew: boolean;
   hasCertificate: boolean;
   hasPrivateKey: boolean;
+  canExportPrivateKey: boolean;
   hasChain: boolean;
+  dnsNames?: string[];
   lastRenewalAttempt: null | string;
   renewalError: null | string;
   createdAt: string;
@@ -241,7 +251,9 @@ export interface SslCertificateInfoRaw {
   auto_renew: boolean;
   has_certificate: boolean;
   has_private_key: boolean;
+  can_export_private_key?: boolean;
   has_chain: boolean;
+  dns_names?: string[];
   last_renewal_attempt: null | string;
   renewal_error: null | string;
   created_at: string;
@@ -265,7 +277,9 @@ export function transformSslCertInfo(
     autoRenew: raw.auto_renew,
     hasCertificate: raw.has_certificate,
     hasPrivateKey: raw.has_private_key,
+    canExportPrivateKey: raw.can_export_private_key === true,
     hasChain: raw.has_chain,
+    dnsNames: raw.dns_names,
     lastRenewalAttempt: raw.last_renewal_attempt,
     renewalError: raw.renewal_error,
     createdAt: raw.created_at,

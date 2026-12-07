@@ -29,6 +29,7 @@ import {
 
 import {
   deleteTenantSslCertApi,
+  exportTenantSslPrivateKeyApi,
   getTenantSslDetailApi,
   getTenantSslPublicCertificateApi,
   provisionTenantSslApi,
@@ -36,11 +37,12 @@ import {
   updateTenantSslAutoRenewApi,
   uploadTenantSslCertApi,
 } from '#/api/tenant/domain';
+import DomainCertificateMaterial from '#/components/business/domain-certificate-material.vue';
 import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { useDomainSslDetail } from '#/composables/use-domain-ssl-detail';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
-import { copyToClipboard, formatDate } from '#/utils/common';
+import { formatDate } from '#/utils/common';
 import {
   canCopyManagedPublicCertificate,
   getDomainSslPresentation,
@@ -51,6 +53,8 @@ import {
 
 // State / 状态
 const drawerData = ref<null | TenantDomainSslDrawerData>(null);
+const certificateMaterial =
+  ref<InstanceType<typeof DomainCertificateMaterial>>();
 const isManagedDomain = computed(
   () => !!drawerData.value && usesManagedDomainHttps(drawerData.value),
 );
@@ -88,11 +92,13 @@ function beginAction(allowed: boolean) {
   const owner = currentOwner();
   if (!owner || !allowed || actionLoading.value) return null;
   actionLoading.value = true;
+  certificateMaterial.value?.clear();
   return owner;
 }
 
 function resetView() {
   generation++;
+  certificateMaterial.value?.clear();
   drawerData.value = null;
   resetSslDetail();
   actionLoading.value = false;
@@ -124,7 +130,9 @@ const canDeleteSsl = hasAccessByCodes(['tenant_domain:ssl_delete']);
 const canToggleSslAutoRenew = hasAccessByCodes([
   'tenant_domain:ssl_auto_renew',
 ]);
-const canViewSslDetail = hasAccessByCodes(['tenant_domain:ssl_detail']);
+const canViewSslDetail = computed(() =>
+  hasAccessByCodes(['tenant_domain:ssl_detail']),
+);
 const isProvisioning = computed(
   () =>
     !isCurrentCertificate(sslDetail.value) &&
@@ -134,7 +142,7 @@ const isProvisioning = computed(
 const canRequestInitialSsl = computed(
   () =>
     !isManagedDomain.value &&
-    canViewSslDetail &&
+    canViewSslDetail.value &&
     canProvisionSsl &&
     !isProvisioning.value &&
     !loading.value &&
@@ -143,12 +151,21 @@ const canRequestInitialSsl = computed(
 );
 const canCopyPublicCertificate = computed(() => {
   const domain = drawerData.value;
-  if (!domain?.isVerified || !canViewSslDetail) return false;
+  if (!domain?.isVerified || !canViewSslDetail.value) return false;
   if (isManagedDomain.value) return canCopyManagedPublicCertificate(domain);
   return (
     isCurrentCertificate(sslDetail.value) && !!sslDetail.value?.hasCertificate
   );
 });
+const exportableCertificateId = computed(() =>
+  canViewSslDetail.value &&
+  hasAccessByCodes(['tenant_domain:ssl_export_private_key']) &&
+  drawerData.value?.isVerified &&
+  !isManagedDomain.value &&
+  sslDetail.value?.canExportPrivateKey
+    ? sslDetail.value.id
+    : undefined,
+);
 const canRenewCurrentSsl = computed(
   () =>
     !isManagedDomain.value &&
@@ -163,17 +180,19 @@ const canToggleCurrentSslAutoRenew = computed(
 );
 
 // Drawer / 抽屉
+async function showView(data?: TenantDomainSslDrawerData) {
+  resetView();
+  if (!data) return;
+  drawerData.value = data;
+  if (!isManagedDomain.value && canViewSslDetail.value) await loadSslDetail();
+}
+
 const [Drawer, drawerApi] = useVbenDrawer({
   async onOpenChange(isOpen) {
     if (disposed) return;
-    resetView();
-    if (isOpen) {
-      const data = drawerApi.getData<TenantDomainSslDrawerData>();
-      if (data) {
-        drawerData.value = data;
-        if (!isManagedDomain.value && canViewSslDetail) await loadSslDetail();
-      }
-    }
+    await showView(
+      isOpen ? drawerApi.getData<TenantDomainSslDrawerData>() : undefined,
+    );
   },
   footer: false,
 });
@@ -196,29 +215,33 @@ async function onProvision() {
   }
 }
 
-async function onCopyPublicCertificate() {
-  const owner = beginAction(canCopyPublicCertificate.value);
-  if (!owner) return;
-  try {
-    const result = await getTenantSslPublicCertificateApi(owner.domainId, {
-      showCodeMessage: false,
-      showErrorMessage: false,
-    });
-    if (!ownsView(owner)) return;
-    if (
-      !result.certificate.trim() ||
-      !(await copyToClipboard(result.certificate))
-    ) {
-      throw new Error('certificate_copy_failed');
-    }
-    if (ownsView(owner))
-      message.success($t('shared.domain.copyCertificateSuccess'));
-  } catch {
-    if (ownsView(owner))
-      message.error($t('shared.domain.copyCertificateFailed'));
-  } finally {
-    if (ownsView(owner)) actionLoading.value = false;
-  }
+async function loadPublicCertificate() {
+  const owner = currentOwner();
+  if (!owner || !canCopyPublicCertificate.value || actionLoading.value)
+    throw new Error('public_certificate_unavailable');
+  return getTenantSslPublicCertificateApi(owner.domainId, {
+    showCodeMessage: false,
+    showErrorMessage: false,
+  });
+}
+
+async function requestPrivateKey(
+  certificateId: number,
+  password: string,
+  signal: AbortSignal,
+) {
+  const owner = currentOwner();
+  if (
+    !owner ||
+    exportableCertificateId.value !== certificateId ||
+    actionLoading.value
+  )
+    throw new Error('private_key_unavailable');
+  return exportTenantSslPrivateKeyApi(
+    owner.domainId,
+    { certificate_id: certificateId, password },
+    signal,
+  );
 }
 
 /** 续期平台证书 / Renew platform cert */
@@ -308,6 +331,7 @@ async function onDelete() {
       )
         return;
       actionLoading.value = true;
+      certificateMaterial.value?.clear();
       try {
         await deleteTenantSslCertApi(owner.domainId);
         if (!ownsView(owner)) return;
@@ -337,14 +361,17 @@ function getSslStatusConfig(status?: string) {
 
 /** 打开抽屉 / Open drawer */
 function open(data: TenantDomainSslDrawerData) {
-  drawerApi.setData(data).open();
+  if (disposed) return;
+  drawerApi.setData(data);
+  if (drawerData.value) void showView(data);
+  else drawerApi.open();
 }
 
 defineExpose({ open });
 </script>
 
 <template>
-  <Drawer :title="title" class="w-[550px]">
+  <Drawer :title="title" class="w-full sm:w-[840px] sm:max-w-full">
     <Alert
       v-if="!isManagedDomain"
       type="info"
@@ -360,16 +387,6 @@ defineExpose({ open });
         </ol>
       </template>
     </Alert>
-    <div v-if="canCopyPublicCertificate" class="mb-3 flex justify-end">
-      <Button
-        size="small"
-        :loading="actionLoading"
-        @click="onCopyPublicCertificate"
-      >
-        <IconifyIcon icon="lucide:copy" class="mr-1 size-3" />
-        {{ $t('shared.domain.copyCertificate') }}
-      </Button>
-    </div>
     <Spin :spinning="loading">
       <DomainManagedHttps
         v-if="isManagedDomain"
@@ -395,7 +412,7 @@ defineExpose({ open });
           <h4 class="mb-3 text-sm font-medium">
             {{ $t('tenant.system.domain.sslStatus') }}
           </h4>
-          <Descriptions :column="1" bordered size="small">
+          <Descriptions :column="{ xs: 1, sm: 1, md: 2 }" bordered size="small">
             <Descriptions.Item :label="$t('common.status')">
               <Tag :color="getSslStatusConfig(sslDetail.status).color">
                 {{ getSslStatusConfig(sslDetail.status).text }}
@@ -455,6 +472,14 @@ defineExpose({ open });
                   }}
                 </span>
               </div>
+            </Descriptions.Item>
+            <Descriptions.Item
+              v-if="sslDetail.dnsNames?.length"
+              :label="$t('shared.domain.certificateMaterial.dnsNames')"
+            >
+              <span class="break-all font-mono">{{
+                sslDetail.dnsNames.join(', ')
+              }}</span>
             </Descriptions.Item>
             <Descriptions.Item
               v-if="sslDetail.renewalError"
@@ -547,6 +572,19 @@ defineExpose({ open });
           </div>
         </div>
       </template>
+
+      <DomainCertificateMaterial
+        v-if="drawerData && (isManagedDomain || (!loading && !loadFailed))"
+        :key="`certificate-material-${generation}`"
+        ref="certificateMaterial"
+        class="mt-4"
+        :certificate-id="exportableCertificateId"
+        :disabled="actionLoading"
+        :host-managed="isManagedDomain"
+        :load-public-certificate="loadPublicCertificate"
+        :public-certificate-available="canCopyPublicCertificate"
+        :request-private-key="requestPrivateKey"
+      />
 
       <!-- 上传自定义证书表单 -->
       <template

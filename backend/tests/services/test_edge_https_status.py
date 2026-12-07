@@ -71,10 +71,12 @@ def test_exact_evidence_precedes_default_wildcard_and_expiration_is_current(snap
     assert status["status"] == "expiring"
     assert status["renewal"] == "unknown"
     assert status["has_public_certificate"] is True
+    assert status["dns_names"] == ["acme.example.com"]
     assert pem == exact["fullchain_pem"]
     wildcard_status = get_edge_https("label.example.com", default_domain=True)
     assert wildcard_status["fingerprint_sha256"] == wildcard["fingerprint_sha256"]
     assert wildcard_status["renewal"] == "scheduled"
+    assert wildcard_status["dns_names"] == ["*.example.com"]
     assert get_edge_https("nested.label.example.com", default_domain=True) is None
     assert get_edge_https("example.com", default_domain=True) is None
     assert get_edge_https("label.example.com") is None
@@ -109,6 +111,7 @@ def test_stale_or_missing_evidence_never_releases_host_ownership(snapshot, monke
         "checked_at": None,
         "renewal": "unknown",
         "has_public_certificate": False,
+        "dns_names": [],
     }
     snapshot.unlink()
     assert is_edge_https_managed("short.example.com")
@@ -134,6 +137,7 @@ def test_unacceptable_public_pem_is_omitted_without_discarding_metadata(
     status, pem = get_edge_https_public_certificate("short.example.com")
     assert status["fingerprint_sha256"] == metadata["fingerprint_sha256"]
     assert status["has_public_certificate"] is False
+    assert status["dns_names"] == []
     assert pem is None
 
 

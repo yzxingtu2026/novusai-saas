@@ -5,7 +5,7 @@
 Provides tenant domain management CRUD, verification, primary domain setting endpoints
 """
 
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, Request, Response, status
 
 from app.core.base_controller import TenantController
 from app.core.base_schema import PageResponse
@@ -33,9 +33,12 @@ from app.schemas.tenant.ssl import (
     SslAutoRenewRequest,
     SslCertificateResponse,
     SslCertificateUploadRequest,
+    SslPrivateKeyRequest,
+    SslPrivateKeyResponse,
     SslPublicCertificateResponse,
 )
 from app.services.system.ssl_certificate_service import SslCertificateService
+from app.services.system.ssl_private_key_service import SslPrivateKeyService
 from app.services.system.tenant_domain_service import TenantDomainTenantService
 
 
@@ -379,7 +382,11 @@ class TenantDomainController(TenantController):
             cert = await ssl_service.get_cert_detail(domain_id)
             if not cert:
                 return success(data=None, message=_("ssl_certificate.not_found"))
-            return success(data=SslCertificateResponse.from_model(cert))
+            detail = SslCertificateResponse.from_model(cert)
+            detail.can_export_private_key = await SslPrivateKeyService(db).can_export(
+                request, "tenant", current_admin, domain, cert
+            )
+            return success(data=detail)
 
         @router.get("/{domain_id}/ssl/public-certificate", summary="读取 SSL 公共证书")
         @permission_action("ssl_detail", "action.tenant_domain.ssl_detail")
@@ -395,6 +402,37 @@ class TenantDomainController(TenantController):
                 raise NotFoundException(message=_("tenant_domain.not_found"))
             certificate = await SslCertificateService(db).get_public_certificate(domain)
             return success(data=SslPublicCertificateResponse(certificate=certificate))
+
+        @router.post(
+            "/{domain_id}/ssl/private-key", summary="验证后读取域名单独证书私钥"
+        )
+        @permission_action(
+            "ssl_export_private_key", "action.tenant_domain.ssl_export_private_key"
+        )
+        async def reveal_ssl_private_key(
+            request: Request,
+            response: Response,
+            db: DbSession,
+            domain_id: int,
+            current_admin: ActiveTenantAdmin,
+            data: SslPrivateKeyRequest,
+        ):
+            service = self.get_service(db, current_admin.tenant_id)
+            domain = await service.get_by_id(domain_id)
+            if not domain or domain.tenant_id != current_admin.tenant_id:
+                raise NotFoundException(message=_("tenant_domain.not_found"))
+            private_key = await SslPrivateKeyService(db).reveal(
+                request,
+                "tenant",
+                current_admin,
+                domain,
+                data.certificate_id,
+                data.password.get_secret_value(),
+            )
+            response.headers["Cache-Control"] = (
+                "private, no-store, no-cache, must-revalidate"
+            )
+            return success(data=SslPrivateKeyResponse(private_key=private_key))
 
         @router.post("/{domain_id}/ssl/provision", summary="手动触发 SSL 签发")
         @permission_action("ssl_provision", "action.tenant_domain.ssl_provision")

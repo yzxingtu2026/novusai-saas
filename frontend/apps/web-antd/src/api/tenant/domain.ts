@@ -221,6 +221,24 @@ export async function getTenantSslPublicCertificateApi(
   );
 }
 
+export async function exportTenantSslPrivateKeyApi(
+  domainId: number,
+  data: { certificate_id: number; password: string },
+  signal: AbortSignal,
+): Promise<{ private_key: string }> {
+  return requestClient.post(
+    `/tenant/domains/${domainId}/ssl/private-key`,
+    data,
+    {
+      cancelDuplicateRequest: false,
+      showCodeMessage: false,
+      showErrorMessage: false,
+      signal,
+      skipAuthRecovery: true,
+    },
+  );
+}
+
 /**
  * Manually renew SSL certificate / 手动续期 SSL 证书
  * POST /tenant/domains/{domain_id}/ssl/renew

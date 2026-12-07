@@ -7,10 +7,11 @@ Defines SSL certificate management request and response data structures.
 
 from datetime import datetime
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, SecretStr, field_validator
 
 from app.core.base_schema import BaseSchema
 from app.core.i18n import _
+from app.core.public_certificates import certificate_dns_names, parse_public_chain
 
 
 class SslCertificateResponse(BaseSchema):
@@ -31,6 +32,8 @@ class SslCertificateResponse(BaseSchema):
     has_certificate: bool = Field(False, description="是否已有证书内容")
     has_private_key: bool = Field(False, description="是否已有私钥")
     has_chain: bool = Field(False, description="是否有证书链")
+    dns_names: list[str] = Field(default_factory=list, description="证书 DNS SAN")
+    can_export_private_key: bool = False
     last_renewal_attempt: datetime | None = Field(None, description="最近续期尝试时间")
     renewal_error: str | None = Field(None, description="最近续期失败原因")
     created_at: datetime = Field(..., description="创建时间")
@@ -39,6 +42,7 @@ class SslCertificateResponse(BaseSchema):
     @classmethod
     def from_model(cls, cert) -> "SslCertificateResponse":
         """从模型实例构建响应（隐藏敏感字段） / Build response from model (hide sensitive fields)."""
+        chain = parse_public_chain(cert.certificate or "")
         return cls(
             id=cert.id,
             domain_id=cert.domain_id,
@@ -53,6 +57,7 @@ class SslCertificateResponse(BaseSchema):
             has_certificate=bool(cert.certificate),
             has_private_key=bool(cert.private_key_encrypted),
             has_chain=bool(cert.certificate_chain),
+            dns_names=certificate_dns_names(chain[0]) if chain else [],
             last_renewal_attempt=cert.last_renewal_attempt,
             renewal_error=cert.renewal_error,
             created_at=cert.created_at,
@@ -65,6 +70,38 @@ class SslPublicCertificateResponse(BaseSchema):
 
     model_config = ConfigDict(str_strip_whitespace=False)
     certificate: str
+
+
+class SslManagedPublicCertificateResponse(SslPublicCertificateResponse):
+    """Advertise an available ingress key to a direct platform super admin."""
+
+    managed_private_key_fingerprint: str
+
+
+class SslPrivateKeyRequest(BaseSchema):
+    """Verify the current administrator for the exact certificate being shown."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+    certificate_id: int = Field(gt=0, strict=True)
+    password: SecretStr
+
+
+class SslManagedPrivateKeyRequest(BaseSchema):
+    """Platform-only step-up request bound to the observed ingress certificate."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+    fingerprint_sha256: str = Field(strict=True, pattern=r"^[0-9a-f]{64}$")
+    password: SecretStr
+
+
+class SslPrivateKeyResponse(BaseSchema):
+    """Key material returned only after step-up and a committed audit event."""
+
+    model_config = ConfigDict(str_strip_whitespace=False)
+
+    private_key: str = Field(repr=False)
 
 
 class SslCertificateUploadRequest(BaseSchema):
@@ -153,6 +190,10 @@ class SslReplaceRequest(BaseSchema):
 __all__ = [
     "SslCertificateResponse",
     "SslPublicCertificateResponse",
+    "SslManagedPublicCertificateResponse",
+    "SslPrivateKeyRequest",
+    "SslManagedPrivateKeyRequest",
+    "SslPrivateKeyResponse",
     "SslCertificateUploadRequest",
     "SslAutoRenewRequest",
     "SslReplaceRequest",

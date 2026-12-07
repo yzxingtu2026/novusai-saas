@@ -32,3 +32,22 @@ python3 -I -B deploy/publish_edge_https_status.py \
 ## 应用托管域名
 
 普通自定义域名按页面返回的 TXT 记录完成归属验证，CNAME 作为接入建议。具备签发权限的管理员可申请平台证书并启用自动续期。启用需要可用的 DNS 提供方和续期调度。已存在的有效或过期平台证书可继续使用手动续期和自动续期开关。签发排队、证书入库和公网 HTTPS 生效分别核验。
+
+## 证书与私钥
+
+企业端和平台端的证书详情在桌面左侧显示私钥，右侧显示公开 PEM，窄屏上下排列。打开详情时按权限读取并展示公开证书，可复制或重试。证书覆盖域名来自叶证书的 DNS SAN。
+
+对于应用管理的已验证自定义域名，正在使用的证书必须只覆盖当前域名，且私钥与证书匹配。平台超级管理员，或拥有 `tenant_domain:ssl_detail` 和 `tenant_domain:ssl_export_private_key` 套餐权限的企业所有者，可在自己的 HTTPS 会话中再次输入密码后查看和复制。
+
+`POST /api/admin/tenants/{tenant_id}/domains/{id}/ssl/private-key` 和 `POST /api/tenant/domains/{id}/ssl/private-key` 接收 `{certificate_id, password}`。通过限速、身份验证、当前证书校验，并提交审计后返回 `data.private_key`。响应禁用缓存。密码与私钥不会写入审计。复制、主动隐藏、切换域名、关闭详情、离开页面或等待 30 秒均会清空显示内容。
+
+入口托管的现网证书可由部署运维逐域开启平台端查看。宿主定期运行
+`deploy/publish_edge_https_private_keys.py --config <root-only-json> --status <public-status-json> --output <private-directory>`。
+配置字段为 `api_gid` 和 `scopes`，每个获准的 exact 或通配 scope 填写实际生效的
+`fullchain` 与 `private_key` 绝对路径。输出目录属主为 root、组为 API 运行组，0750。
+仅 API 服务只读挂载此目录，设置 `DOMAIN_EDGE_HTTPS_PRIVATE_KEY_DIR`。公开状态的文件和现有续期任务独立维护。
+
+平台 `GET …/ssl/public-certificate` 对直接登录的超级管理员返回可用的
+`managed_private_key_fingerprint`。超管重新输入密码后可通过相同 POST 提交
+`{fingerprint_sha256, password}`。以近期可信快照中的当前叶证书为准，轮换后旧指纹失效，
+输出任务原子替换匹配的密钥文件。
