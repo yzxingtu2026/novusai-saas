@@ -230,7 +230,12 @@ defineExpose({ open });
             class="mb-4"
           />
 
-          <Descriptions :column="1" bordered size="small">
+          <Alert
+            v-if="!guideData.cnameTarget"
+            :message="$t('shared.domain.dnsCnameUnavailable')"
+            type="info"
+          />
+          <Descriptions v-else :column="1" bordered size="small">
             <Descriptions.Item
               :label="$t('admin.tenant.domain.dnsGuide.recordType')"
             >
@@ -255,18 +260,18 @@ defineExpose({ open });
               </div>
             </Descriptions.Item>
             <Descriptions.Item
-              :label="$t('admin.tenant.domain.dnsGuide.recordValue')"
+              :label="$t('shared.domain.dnsSuggestedCnameLabel')"
             >
               <div class="flex items-center justify-between gap-2">
                 <code
                   class="break-all rounded bg-accent px-2 py-1 text-xs text-foreground"
                 >
-                  {{ guideData.cnameTarget || '-' }}
+                  {{ guideData.cnameTarget }}
                 </code>
                 <Button
                   type="link"
                   size="small"
-                  @click="onCopy(guideData.cnameTarget || '')"
+                  @click="onCopy(guideData.cnameTarget)"
                 >
                   <IconifyIcon icon="lucide:copy" class="size-4" />
                 </Button>

@@ -25,11 +25,11 @@ import {
   setPrimaryDomainApi,
   verifyTenantDomainApi,
 } from '#/api/tenant/domain';
-import DomainEdgeHttps from '#/components/business/domain-edge-https.vue';
 import DomainManagedHttps from '#/components/business/domain-managed-https.vue';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
 import { copyToClipboard, formatDate } from '#/utils/common';
+import { usesManagedDomainHttps } from '#/utils/domain-presentation';
 
 import {
   getDomainTypeConfig,
@@ -139,17 +139,26 @@ function openAddDrawer(defaults?: { domain?: string; remark?: string }) {
 }
 
 function openDnsGuideModal(domain: TenantDomainInfo) {
+  if (usesManagedDomainHttps(domain)) return;
   dnsGuideModalRef.value?.open(buildDnsGuideData(domain));
 }
 
 function openSslDrawer(domain: TenantDomainInfo) {
-  if (domain.verificationStatus !== 'verified') return;
+  if (
+    !canViewDomainSslDetail ||
+    (domain.verificationStatus !== 'verified' &&
+      !usesManagedDomainHttps(domain))
+  )
+    return;
   sslDrawerRef.value?.open({
     domainId: domain.id,
     domain: domain.domain,
-    isDefault: domain.domainType === 'default',
+    domainType: domain.domainType,
+    isVerified: domain.isVerified,
     managedHttps: domain.managedHttps,
     edgeHttps: domain.edgeHttps,
+    edgeHttpsManaged: domain.edgeHttpsManaged,
+    sslStatus: domain.sslStatus,
   });
 }
 
@@ -317,7 +326,7 @@ function onCopy(text: string) {
           <div class="flex-1 space-y-4 text-sm">
             <!-- CNAME -->
             <div
-              v-if="domain.cnameTarget"
+              v-if="!usesManagedDomainHttps(domain) && domain.cnameTarget"
               class="group/item flex items-center justify-between gap-4"
             >
               <div class="flex items-center text-muted-foreground">
@@ -325,26 +334,26 @@ function onCopy(text: string) {
                   icon="lucide:globe"
                   class="mr-2 size-4 opacity-70"
                 />
-                <span>CNAME</span>
+                <span>{{ $t('shared.domain.dnsSuggestedCname') }}</span>
               </div>
-              <div class="flex min-w-0 items-center gap-2">
-                <div
-                  class="max-w-[200px] cursor-pointer truncate rounded bg-muted/50 px-2 py-0.5 font-mono text-xs text-foreground transition-colors hover:text-primary"
-                  @click="onCopy(domain.cnameTarget)"
-                  :title="domain.cnameTarget"
-                >
+              <Button
+                type="link"
+                size="small"
+                class="min-w-0 !p-0"
+                :title="domain.cnameTarget"
+                @click="onCopy(domain.cnameTarget)"
+              >
+                <span class="max-w-36 truncate font-mono text-xs sm:max-w-52">
                   {{ domain.cnameTarget }}
-                </div>
-                <IconifyIcon
-                  icon="lucide:copy"
-                  class="size-3.5 cursor-pointer text-muted-foreground hover:text-primary"
-                  @click="onCopy(domain.cnameTarget)"
-                />
-              </div>
+                </span>
+                <IconifyIcon icon="lucide:copy" class="size-3 shrink-0" />
+              </Button>
             </div>
 
             <!-- SSL -->
-            <div class="flex items-center justify-between gap-4">
+            <div
+              class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2"
+            >
               <div class="flex items-center text-muted-foreground">
                 <IconifyIcon
                   icon="lucide:shield-check"
@@ -352,28 +361,22 @@ function onCopy(text: string) {
                 />
                 <span>HTTPS / SSL</span>
               </div>
-              <div class="flex items-center gap-2">
-                <DomainEdgeHttps
-                  v-if="domain.domainType === 'default' && domain.edgeHttps"
-                  :info="domain.edgeHttps"
-                />
+              <div class="flex min-w-0 flex-wrap items-start gap-2">
                 <DomainManagedHttps
-                  v-else-if="domain.domainType === 'default'"
+                  v-if="usesManagedDomainHttps(domain)"
                   :info="domain.managedHttps"
-                />
-                <DomainEdgeHttps
-                  v-if="domain.domainType !== 'default' && domain.edgeHttps"
-                  :info="domain.edgeHttps"
+                  :edge="domain.edgeHttps"
                 />
                 <Badge
-                  v-if="domain.domainType !== 'default'"
+                  v-else
                   :status="getSslStatusConfig(domain.sslStatus).status"
                   :text="getSslStatusConfig(domain.sslStatus).text"
                 />
                 <Button
                   v-if="
                     canViewDomainSslDetail &&
-                    domain.verificationStatus === 'verified'
+                    (domain.verificationStatus === 'verified' ||
+                      usesManagedDomainHttps(domain))
                   "
                   type="link"
                   size="small"
@@ -382,7 +385,7 @@ function onCopy(text: string) {
                 >
                   <IconifyIcon icon="lucide:settings" class="size-3" />
                   {{
-                    domain.domainType === 'default'
+                    usesManagedDomainHttps(domain)
                       ? $t('shared.domain.managedHttps.details')
                       : $t('shared.domain.managedHttps.setup')
                   }}
@@ -425,7 +428,10 @@ function onCopy(text: string) {
           <div class="mt-6 flex items-center justify-end gap-3 pt-4">
             <!-- DNS Guide -->
             <Button
-              v-if="domain.verificationStatus !== 'verified'"
+              v-if="
+                !usesManagedDomainHttps(domain) &&
+                domain.verificationStatus !== 'verified'
+              "
               size="small"
               class="rounded-md"
               @click="onOpenDnsGuide(domain)"

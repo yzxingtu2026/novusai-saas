@@ -3,8 +3,10 @@
     "cert_not_yet_valid": "此证书尚未生效，请上传当前有效的证书。",
     "cert_not_current": "仅当前有效或已过期的平台签发证书可续期。",
     "managed_wildcard": "此域名使用部署环境的共享泛域名证书。",
-    "replace_required": "已有当前证书，请使用续期或明确的替换操作。",
-    "renewal_schedule_unavailable": "启用自动续期前需配置并启用 SSL 续期巡检任务。"
+    "edge_managed": "此域名的 HTTPS 证书和续签由服务器统一管理。",
+    "public_certificate_unavailable": "此域名当前没有可复制的公开证书。",
+    "renewal_schedule_not_ready": "请先启用平台的 SSL 证书续期检查任务，再开启自动续期。",
+    "replace_required": "已有当前证书，请使用续期或明确的替换操作。"
   },
   "tenant_domain": {
     "cannot_delete_default": "不能删除默认域名。",

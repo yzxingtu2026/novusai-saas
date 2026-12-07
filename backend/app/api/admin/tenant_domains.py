@@ -10,7 +10,6 @@ from fastapi import HTTPException, Request, status
 from app.core.base_controller import GlobalController
 from app.core.base_schema import PageResponse
 from app.core.deps import ActiveAdmin, DbSession, QueryParams
-from app.core.edge_https import is_edge_managed_exact
 from app.core.i18n import _
 from app.core.response import success
 from app.enums.rbac import PermissionScope
@@ -36,7 +35,7 @@ from app.schemas.tenant import (
     TenantDomainUpdateRequest,
     TenantDomainVerificationInfo,
 )
-from app.schemas.tenant.ssl import SslProvisionRequest
+from app.schemas.tenant.ssl import SslPublicCertificateResponse
 from app.services.system import TenantDomainService, TenantService
 from app.services.system.ssl_certificate_service import SslCertificateService
 
@@ -111,12 +110,7 @@ class AdminTenantDomainController(GlobalController):
             domain_responses = []
             for item in items:
                 resp = TenantDomainResponse.model_validate(item, from_attributes=True)
-                resp.cname_target = (
-                    cname_target
-                    if item.domain_type != "default"
-                    and not is_edge_managed_exact(item.domain)
-                    else None
-                )
+                resp.set_cname_target(cname_target)
                 # 未验证的域名添加验证 DNS 信息 / Add verification DNS info for unverified domains
                 if not item.is_verified and item.verification_token:
                     verification_record = await service.get_verification_record(item)
@@ -170,12 +164,7 @@ class AdminTenantDomainController(GlobalController):
 
             # 添加验证 DNS 信息 + CNAME 目标 / Add verification DNS info + CNAME target
             resp = TenantDomainResponse.model_validate(domain, from_attributes=True)
-            resp.cname_target = (
-                await service.get_cname_target(tenant_id)
-                if domain.domain_type != "default"
-                and not is_edge_managed_exact(domain.domain)
-                else None
-            )
+            resp.set_cname_target(await service.get_cname_target(tenant_id))
             if not domain.is_verified and domain.verification_token:
                 verification_record = await service.get_verification_record(domain)
                 resp.verification_info = TenantDomainVerificationInfo(
@@ -216,12 +205,7 @@ class AdminTenantDomainController(GlobalController):
 
             # 添加验证 DNS 信息 + CNAME 目标 / Add verification DNS info + CNAME target
             resp = TenantDomainResponse.model_validate(domain, from_attributes=True)
-            resp.cname_target = (
-                await service.get_cname_target(tenant_id)
-                if domain.domain_type != "default"
-                and not is_edge_managed_exact(domain.domain)
-                else None
-            )
+            resp.set_cname_target(await service.get_cname_target(tenant_id))
             if not domain.is_verified and domain.verification_token:
                 verification_record = await service.get_verification_record(domain)
                 resp.verification_info = TenantDomainVerificationInfo(
@@ -277,13 +261,8 @@ class AdminTenantDomainController(GlobalController):
 
             await db.commit()
 
-            resp = TenantDomainResponse.model_validate(domain, from_attributes=True)
-            if domain.domain_type != "default" and not is_edge_managed_exact(
-                domain.domain
-            ):
-                resp.cname_target = await service.get_cname_target(tenant_id)
             return success(
-                data=resp,
+                data=TenantDomainResponse.model_validate(domain, from_attributes=True),
                 message=_("tenant_domain.updated"),
             )
 
@@ -354,9 +333,7 @@ class AdminTenantDomainController(GlobalController):
             # 执行 DNS TXT 记录验证 / Execute DNS TXT record verification
             domain = await service.verify_domain(domain_id)
             await db.commit()
-            auto_provisioned = await service.maybe_auto_start_ssl_after_verify(
-                domain_id
-            )
+            auto_provisioned = await service.maybe_auto_start_ssl_after_verify(domain)
             if auto_provisioned:
                 await db.commit()
                 await service.dispatch_ssl_provision(domain_id)
@@ -539,6 +516,20 @@ class AdminTenantDomainController(GlobalController):
                 return success(data=None, message=_("ssl_certificate.not_found"))
             return success(data=SslCertificateResponse.from_model(cert))
 
+        @router.get("/{domain_id}/ssl/public-certificate", summary="读取 SSL 公共证书")
+        @permission_action("ssl_detail", "action.tenant_domain.ssl_detail")
+        async def get_ssl_public_certificate(
+            request: Request,
+            db: DbSession,
+            tenant_id: int,
+            domain_id: int,
+            current_admin: ActiveAdmin,
+        ):
+            await _verify_tenant_exists(db, tenant_id)
+            domain = await _verify_domain_ownership(db, tenant_id, domain_id)
+            certificate = await SslCertificateService(db).get_public_certificate(domain)
+            return success(data=SslPublicCertificateResponse(certificate=certificate))
+
         @router.post("/{domain_id}/ssl/provision", summary="为企业签发 SSL 证书")
         @permission_action("ssl_provision", "action.tenant_domain.ssl_provision")
         async def provision_ssl(
@@ -547,7 +538,7 @@ class AdminTenantDomainController(GlobalController):
             tenant_id: int,
             domain_id: int,
             current_admin: ActiveAdmin,
-            data: SslProvisionRequest | None = None,
+            require_auto_renew: bool = False,
         ):
             """
             手动触发 ACME SSL 证书签发（通过 Celery 队列异步执行）/ Manually trigger ACME SSL provisioning (async via Celery).
@@ -568,7 +559,7 @@ class AdminTenantDomainController(GlobalController):
                 )
 
             outcome = await service.trigger_ssl_provision(
-                domain_id, require_auto_renew=bool(data and data.require_auto_renew)
+                domain_id, require_auto_renew=require_auto_renew
             )
             return success(
                 data=outcome,

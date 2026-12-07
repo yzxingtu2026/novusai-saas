@@ -12,6 +12,37 @@
   "publicationUnconfirmed": "HTTPS publication status is not recorded",
   "publicationInstallStep": "After issuance, upload or renewal, ask a platform operator to publish the current certificate and domain route to the site's reverse proxy. Changing automatic renewal only saves the certificate renewal preference.",
   "publicationVerifyStep": "After publication, verify this domain over HTTPS, including the certificate hostname and chain. This screen does not confirm that the current certificate has been installed.",
+  "dnsSuggestedCname": "Suggested CNAME",
+  "dnsSuggestedCnameLabel": "Suggested CNAME target",
+  "dnsCnameUnavailable": "No CNAME target is available. You can continue with TXT verification.",
+  "edgeHttps": {
+    "label": "Site HTTPS",
+    "active": "Certificate valid",
+    "expiring": "Certificate expiring",
+    "expired": "Certificate expired",
+    "unknown": "Live certificate unconfirmed",
+    "issuer": "Issuer",
+    "issuedAt": "Valid from",
+    "expiresAt": "Expires",
+    "checkedAt": "Last checked",
+    "fingerprint": "SHA-256 fingerprint",
+    "renewalScheduled": "Automatic renewal scheduled",
+    "renewalUnknown": "Automatic renewal unconfirmed",
+    "managedNote": "The platform manages this site's HTTPS certificate.",
+    "legacyPem": "Deployment certificate file"
+  },
+  "copyCertificate": "Copy certificate",
+  "copyCertificateSuccess": "Public certificate copied",
+  "copyCertificateFailed": "Could not copy the public certificate. Try again.",
+  "certificateRenewal": {
+    "label": "Automatic renewal",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "manual": "An administrator replaces uploaded certificates",
+    "provision": "Issue certificate and enable automatic renewal",
+    "provisionRequested": "Certificate issuance requested. Automatic renewal will apply once the certificate is issued.",
+    "provisioning": "Issuing certificate"
+  },
   "managedHttps": {
     "label": "Managed wildcard HTTPS",
     "active": "Active",
@@ -25,19 +56,5 @@
     "expiresAt": "Expires at",
     "autoRenew": "Deployment automatic renewal is enabled.",
     "manualRenew": "Automatic renewal is disabled. A platform operator must renew and install the deployment certificate before expiry."
-  },
-  "edgeHttps": {
-    "label": "Live HTTPS",
-    "active": "Active",
-    "expiring": "Expiring soon",
-    "expired": "Expired",
-    "unknown": "Unable to confirm",
-    "issuer": "Issuer",
-    "issuedAt": "Issued at",
-    "expiresAt": "Expires at",
-    "fingerprint": "SHA-256 fingerprint",
-    "checkedAt": "Evidence checked at",
-    "renewal": "Operations renewal",
-    "scheduled": "Scheduled"
   }
 }

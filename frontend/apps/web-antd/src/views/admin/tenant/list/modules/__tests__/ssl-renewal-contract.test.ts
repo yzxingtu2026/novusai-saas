@@ -18,6 +18,8 @@ const fixtures = vi.hoisted(() => ({
   deniedPermissions: new Set<string>(),
   transport: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   success: vi.fn(),
+  error: vi.fn(),
+  copy: vi.fn(),
 }));
 
 vi.mock('#/utils/request', () => ({ requestClient: fixtures.transport }));
@@ -31,7 +33,10 @@ vi.mock('#/utils', () => ({
       !codes.some((code) => fixtures.deniedPermissions.has(code)),
   }),
 }));
-vi.mock('#/utils/common', () => ({ formatDate: (date: string) => date }));
+vi.mock('#/utils/common', () => ({
+  formatDate: (date: string) => date,
+  copyToClipboard: fixtures.copy,
+}));
 vi.mock('@vben/icons', () => ({ IconifyIcon: { template: '<i />' } }));
 vi.mock('@vben/common-ui', () => ({
   useVbenDrawer: (options: typeof fixtures.drawer) => {
@@ -44,7 +49,7 @@ vi.mock('@vben/common-ui', () => ({
 }));
 vi.mock('ant-design-vue', async (importOriginal) => ({
   ...(await importOriginal<typeof import('ant-design-vue')>()),
-  message: { success: fixtures.success },
+  message: { success: fixtures.success, error: fixtures.error },
 }));
 vi.mock('../DomainsDnsGuideModal.vue', () => ({ default: {} }));
 vi.mock(
@@ -150,10 +155,12 @@ beforeEach(() => {
     domainId: 42,
     tenantId: 8,
     domain: 'custom.example.com',
-    isDefault: false,
+    domainType: 'custom',
+    isVerified: true,
   };
   fixtures.transport.get.mockResolvedValue(certificate('active'));
   fixtures.transport.post.mockResolvedValue(undefined);
+  fixtures.copy.mockResolvedValue(true);
 });
 
 for (const surface of surfaces) {
@@ -235,9 +242,7 @@ for (const surface of surfaces) {
       await flushPromises();
       expect(wrapper.text()).toContain('Test CA');
       expect(wrapper.text()).toContain(
-        surface.name === 'admin'
-          ? 'admin.tenant.domain.ssl.autoRenew.disabled'
-          : 'tenant.system.domain.ssl.autoRenewDisabled',
+        'shared.domain.certificateRenewal.disabled',
       );
       expect(
         wrapper.findAll('button').map((button) => button.text()),
@@ -245,31 +250,6 @@ for (const surface of surfaces) {
       expect(wrapper.find('[data-switch]').exists()).toBe(false);
       expect(fixtures.transport.post.mock.calls).toEqual([]);
       expect(fixtures.transport.put.mock.calls).toEqual([]);
-      wrapper.unmount();
-    });
-
-    it('issues a new certificate with auto-renewal requested in one action', async () => {
-      fixtures.transport.get.mockResolvedValue(null);
-      const wrapper = shallowMount(surface.SslDrawer, mountOptions);
-      await fixtures.drawer.onOpenChange(true);
-      await flushPromises();
-      const label =
-        surface.name === 'admin'
-          ? 'admin.tenant.domain.ssl.provisionAndRenew'
-          : 'tenant.system.domain.ssl.provisionAndRenew';
-      const action = wrapper
-        .findAll('button')
-        .find((button) => button.text() === label);
-      expect(action?.exists()).toBe(true);
-      await action?.trigger('click');
-      await flushPromises();
-      expect(fixtures.transport.post.mock.calls).toEqual([
-        [
-          `${surface.prefix}/ssl/provision`,
-          { require_auto_renew: true },
-          undefined,
-        ],
-      ]);
       wrapper.unmount();
     });
 
@@ -282,13 +262,19 @@ for (const surface of surfaces) {
         wrapper.findAll('button').map((button) => button.text()),
       ).not.toContain(surface.renewLabel);
       expect(wrapper.find('[data-switch]').exists()).toBe(false);
+      expect(wrapper.text()).toContain(
+        'shared.domain.certificateRenewal.manual',
+      );
+      expect(wrapper.text()).not.toContain(
+        'shared.domain.certificateRenewal.provision',
+      );
       wrapper.unmount();
     });
 
     it('default shared HTTPS never loads or modifies a per-domain certificate', async () => {
       fixtures.drawerData = {
         ...fixtures.drawerData,
-        isDefault: true,
+        domainType: 'default',
         managedHttps,
       };
       const wrapper = shallowMount(surface.SslDrawer, mountOptions);
@@ -296,12 +282,212 @@ for (const surface of surfaces) {
       await flushPromises();
       expect(wrapper.text()).toContain('shared.domain.managedHttps.expired');
       expect(wrapper.text()).toContain(
-        'shared.domain.managedHttps.manualRenew',
+        'shared.domain.edgeHttps.renewalUnknown',
       );
-      expect(wrapper.findAll('button')).toHaveLength(0);
+      expect(wrapper.findAll('button').map((button) => button.text())).toEqual(
+        [],
+      );
       expect(fixtures.transport.get.mock.calls).toEqual([]);
       expect(fixtures.transport.post.mock.calls).toEqual([]);
       expect(fixtures.transport.put.mock.calls).toEqual([]);
+      wrapper.unmount();
+    });
+
+    it('queues first issuance with automatic renewal and shows the queued state', async () => {
+      fixtures.transport.get.mockResolvedValue(null);
+      const wrapper = shallowMount(surface.SslDrawer, mountOptions);
+      await fixtures.drawer.onOpenChange(true);
+      await flushPromises();
+
+      const issue = wrapper
+        .findAll('button')
+        .find(
+          (button) =>
+            button.text() === 'shared.domain.certificateRenewal.provision',
+        );
+      if (!issue) throw new Error('Missing automatic issuance action');
+      await issue.trigger('click');
+      await flushPromises();
+
+      expect(fixtures.transport.post.mock.calls).toEqual([
+        [
+          `${surface.prefix}/ssl/provision`,
+          {},
+          { params: { require_auto_renew: true } },
+        ],
+      ]);
+      expect(wrapper.text()).toContain(
+        'shared.domain.certificateRenewal.provisioning',
+      );
+      expect(wrapper.text()).not.toContain(
+        'shared.domain.certificateRenewal.provisionRequested',
+      );
+      expect(fixtures.success.mock.calls).toEqual([
+        ['shared.domain.certificateRenewal.provisionRequested'],
+      ]);
+      wrapper.unmount();
+    });
+
+    it('opening an exact edge hostname displays live metadata without querying app SSL', async () => {
+      fixtures.drawerData = {
+        ...fixtures.drawerData,
+        domainType: 'custom',
+        edgeHttpsManaged: true,
+        edgeHttps: {
+          status: 'expiring',
+          issuer: 'Ingress CA',
+          issuedAt: '2026-12-01T00:00:00Z',
+          expiresAt: '2026-12-25T00:00:00Z',
+          checkedAt: '2026-12-08T10:00:00Z',
+          fingerprintSha256: 'f'.repeat(64),
+          renewal: 'scheduled',
+          hasPublicCertificate: true,
+        },
+      };
+      const wrapper = shallowMount(surface.SslDrawer, mountOptions);
+      await fixtures.drawer.onOpenChange(true);
+      await flushPromises();
+      expect(wrapper.text()).toContain('Ingress CA');
+      expect(wrapper.text()).toContain('2026-12-08T10:00:00Z');
+      expect(wrapper.text()).toContain(
+        'shared.domain.edgeHttps.renewalScheduled',
+      );
+      expect(wrapper.text()).toContain('f'.repeat(64));
+      expect(wrapper.findAll('button').map((button) => button.text())).toEqual([
+        'shared.domain.copyCertificate',
+      ]);
+      expect(fixtures.transport.get.mock.calls).toEqual([]);
+      wrapper.unmount();
+    });
+
+    it('an unverified ingress-managed host shows unknown status without certificate access', async () => {
+      fixtures.drawerData = {
+        ...fixtures.drawerData,
+        edgeHttpsManaged: true,
+        edgeHttps: null,
+        isVerified: false,
+      };
+      const wrapper = shallowMount(surface.SslDrawer, mountOptions);
+      await fixtures.drawer.onOpenChange(true);
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('shared.domain.edgeHttps.unknown');
+      expect(wrapper.findAll('button').map((button) => button.text())).toEqual(
+        [],
+      );
+      expect(fixtures.transport.get.mock.calls).toEqual([]);
+      wrapper.unmount();
+    });
+
+    it('the domain details prefer public edge evidence over stored certificate metadata', async () => {
+      fixtures.transport.get.mockResolvedValue({
+        ...defaultDomainRaw,
+        domain_type: 'custom',
+        domain: 'edge.example.com',
+        ssl_status: 'failed',
+        cname_target: 'edge.example.com',
+        edge_https: {
+          status: 'active',
+          issuer: 'Ingress CA',
+          issued_at: '2026-12-01T00:00:00Z',
+          expires_at: '2027-02-25T00:00:00Z',
+          checked_at: '2026-12-08T10:00:00Z',
+          fingerprint_sha256: 'f'.repeat(64),
+          renewal: 'scheduled',
+          has_public_certificate: true,
+        },
+      });
+      const wrapper = shallowMount(surface.DetailDrawer, mountOptions);
+      await fixtures.drawer.onOpenChange(true);
+      await flushPromises();
+      expect(wrapper.text()).toContain('Ingress CA');
+      expect(wrapper.text()).toContain('2027-02-25T00:00:00Z');
+      expect(wrapper.text()).not.toContain('2030-01-01');
+      expect(wrapper.text()).toContain(
+        'shared.domain.edgeHttps.renewalScheduled',
+      );
+      wrapper.unmount();
+    });
+
+    it('copies only the on-demand public PEM and reports a clipboard failure', async () => {
+      const certificatePem = [
+        '-----BEGIN CERTIFICATE-----',
+        'fixture',
+        '-----END CERTIFICATE-----',
+        '',
+      ].join('\n');
+      const wrapper = shallowMount(surface.SslDrawer, mountOptions);
+      await fixtures.drawer.onOpenChange(true);
+      await flushPromises();
+      expect(fixtures.transport.get.mock.calls).toEqual([
+        [`${surface.prefix}/ssl`, undefined],
+      ]);
+      const copyButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'shared.domain.copyCertificate');
+      if (!copyButton)
+        throw new Error('Missing public certificate copy action');
+
+      fixtures.transport.get.mockResolvedValueOnce({
+        certificate: certificatePem,
+      });
+      await copyButton.trigger('click');
+      await flushPromises();
+      expect(fixtures.transport.get.mock.calls[1]).toEqual([
+        `${surface.prefix}/ssl/public-certificate`,
+        { showCodeMessage: false, showErrorMessage: false },
+      ]);
+      expect(fixtures.copy.mock.calls).toEqual([[certificatePem]]);
+      expect(fixtures.success.mock.calls).toEqual([
+        ['shared.domain.copyCertificateSuccess'],
+      ]);
+
+      fixtures.transport.get.mockResolvedValueOnce({
+        certificate: certificatePem,
+      });
+      fixtures.copy.mockResolvedValueOnce(false);
+      await copyButton.trigger('click');
+      await flushPromises();
+      expect(fixtures.error.mock.calls).toEqual([
+        ['shared.domain.copyCertificateFailed'],
+      ]);
+      wrapper.unmount();
+    });
+
+    it('does not copy a response that returns after the drawer is closed', async () => {
+      const wrapper = shallowMount(surface.SslDrawer, mountOptions);
+      await fixtures.drawer.onOpenChange(true);
+      await flushPromises();
+      const copyButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'shared.domain.copyCertificate');
+      if (!copyButton)
+        throw new Error('Missing public certificate copy action');
+      let complete: (value: { certificate: string }) => void = () => {};
+      const pending = new Promise<{ certificate: string }>((resolve) => {
+        complete = resolve;
+      });
+      fixtures.transport.get.mockReturnValueOnce(pending);
+      await copyButton.trigger('click');
+      await fixtures.drawer.onOpenChange(false);
+      complete({ certificate: 'fixture' });
+      await flushPromises();
+
+      expect(fixtures.copy.mock.calls).toEqual([]);
+      expect(fixtures.success.mock.calls).toEqual([]);
+      expect(fixtures.error.mock.calls).toEqual([]);
+      wrapper.unmount();
+    });
+
+    it('excludes historical certificates from the copy action', async () => {
+      fixtures.transport.get.mockResolvedValue(certificate('revoked'));
+      const wrapper = shallowMount(surface.SslDrawer, mountOptions);
+      await fixtures.drawer.onOpenChange(true);
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('shared.domain.copyCertificate');
+      expect(fixtures.transport.get.mock.calls).toEqual([
+        [`${surface.prefix}/ssl`, undefined],
+      ]);
       wrapper.unmount();
     });
 

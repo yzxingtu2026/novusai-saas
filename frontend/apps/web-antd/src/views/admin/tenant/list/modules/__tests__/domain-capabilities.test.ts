@@ -19,7 +19,9 @@ const fixtures = vi.hoisted(() => ({
     getTenantDomainsApi: vi.fn(),
     getTenantDevHostsStatusApi: vi.fn(),
     getSslDetailApi: vi.fn(),
+    getSslPublicCertificateApi: vi.fn(),
     getTenantSslDetailApi: vi.fn(),
+    getTenantSslPublicCertificateApi: vi.fn(),
   },
 }));
 
@@ -163,7 +165,7 @@ describe('domain DevHosts capability', () => {
     expect(fixtures.api.getTenantDevHostsStatusApi.mock.calls).toEqual([]);
     expect(wrapper.text()).not.toContain('devHosts');
     expect(wrapper.text()).not.toContain('/etc/hosts');
-    expect(wrapper.text()).toContain('shared.domain.managedHttps.label');
+    expect(wrapper.text()).toContain('shared.domain.edgeHttps.label');
     expect(wrapper.text()).toContain('shared.domain.managedHttps.details');
     wrapper.unmount();
   });
@@ -251,16 +253,66 @@ describe('default and custom domain HTTPS entries', () => {
   });
 
   it.each([
+    ['admin', DomainsModal, 'admin.tenant.domain.dnsGuide.title'],
+    ['tenant', TenantDomains, 'tenant.system.domain.dnsGuide'],
+  ] as const)(
+    '%s shows CNAME instructions only for a normal custom domain',
+    async (name, Component, dnsLabel) => {
+      vi.stubEnv('DEV', false);
+      fixtures.api.getTenantDomainsApi.mockResolvedValue({
+        items: [
+          {
+            ...defaultDomain,
+            cnameTarget: 'unused-default.example.com',
+            verificationStatus: 'pending',
+          },
+          {
+            ...defaultDomain,
+            id: 43,
+            domain: 'edge.example.com',
+            domainType: 'custom',
+            cnameTarget: 'unused-edge.example.com',
+            verificationStatus: 'pending',
+            isVerified: false,
+            edgeHttps: null,
+            edgeHttpsManaged: true,
+          },
+          {
+            ...defaultDomain,
+            id: 44,
+            domain: 'custom.example.com',
+            domainType: 'custom',
+            cnameTarget: 'suggested.example.com',
+            verificationStatus: 'pending',
+          },
+        ],
+        total: 3,
+      });
+      const wrapper = shallowMount(Component, mountOptions);
+      if (name === 'admin') await fixtures.modal.onOpenChange(true);
+      await flushPromises();
+      expect(wrapper.text()).toContain('shared.domain.edgeHttps.unknown');
+      expect(wrapper.text()).toContain('shared.domain.dnsSuggestedCname');
+      expect(wrapper.text()).toContain('suggested.example.com');
+      expect(wrapper.text()).not.toContain('unused-default.example.com');
+      expect(wrapper.text()).not.toContain('unused-edge.example.com');
+      expect(wrapper.text().split(dnsLabel)).toHaveLength(2);
+      wrapper.unmount();
+    },
+  );
+
+  it.each([
     ['admin', AdminSslDrawer],
     ['tenant', TenantSslDrawer],
   ] as const)(
-    '%s default drawer shows managed expiry/manual renewal without a DB cert query',
+    '%s default drawer shows legacy PEM and unconfirmed renewal without a DB cert query',
     async (_name, Component) => {
       fixtures.drawerData = {
         domainId: 42,
         tenantId: 8,
         domain: defaultDomain.domain,
-        isDefault: true,
+        domainType: 'default',
+        isVerified: true,
         managedHttps,
       };
       const wrapper = shallowMount(Component, mountOptions);
@@ -271,7 +323,7 @@ describe('default and custom domain HTTPS entries', () => {
       );
       expect(wrapper.text()).toContain(managedHttps.expiresAt);
       expect(wrapper.text()).toContain(
-        'shared.domain.managedHttps.manualRenew',
+        'shared.domain.edgeHttps.renewalUnknown',
       );
       expect(wrapper.text()).not.toContain('actions.provision');
       expect(wrapper.text()).not.toContain('certificateDeploymentHint');
@@ -291,7 +343,8 @@ describe('default and custom domain HTTPS entries', () => {
         domainId: 43,
         tenantId: 8,
         domain: 'custom.example.com',
-        isDefault: false,
+        domainType: 'custom',
+        isVerified: true,
       };
       const wrapper = shallowMount(Component, mountOptions);
       await fixtures.drawer.onOpenChange(true);
@@ -300,9 +353,7 @@ describe('default and custom domain HTTPS entries', () => {
         'shared.domain.certificateDeploymentHint',
       );
       expect(wrapper.text()).toContain(
-        name === 'admin'
-          ? 'admin.tenant.domain.ssl.actions.provision'
-          : 'tenant.system.domain.ssl.provision',
+        'shared.domain.certificateRenewal.provision',
       );
       expect(wrapper.findComponent(DomainManagedHttps).exists()).toBe(false);
       expect(

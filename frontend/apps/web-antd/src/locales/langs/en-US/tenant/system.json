@@ -312,8 +312,7 @@
       "deleteConfirm": "Are you sure you want to delete this domain's SSL certificate?",
       "deleteSuccess": "Certificate deleted",
       "platformWildcard": "Platform Wildcard SSL Certificate Active",
-      "platformWildcardDesc": "Default domains are automatically protected by the platform wildcard SSL certificate, no separate configuration needed",
-      "provisionAndRenew": "Issue and enable auto-renewal"
+      "platformWildcardDesc": "Default domains are automatically protected by the platform wildcard SSL certificate, no separate configuration needed"
     },
     "messages": {
       "addSuccess": "Domain added successfully",

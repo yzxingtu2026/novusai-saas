@@ -12,9 +12,8 @@ from typing import Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from app.core.base_schema import BaseSchema
-from app.core.config import settings
+from app.core.domain_edge_https import EdgeHttpsStatus, get_edge_https
 from app.core.domains import normalize_hostname, normalize_tenant_suffix
-from app.core.edge_https import get_edge_https, is_edge_managed_exact
 from app.core.i18n import _
 from app.core.managed_https import get_managed_https
 
@@ -46,18 +45,7 @@ class ManagedHttpsResponse(BaseSchema):
     status: Literal["active", "expiring", "expired", "unconfigured"] = "unconfigured"
     expires_at: datetime | None = None
     auto_renew: bool = False
-
-
-class EdgeHttpsResponse(BaseSchema):
-    """Observed public certificate and operational renewal evidence."""
-
-    status: Literal["active", "expiring", "expired", "unknown"] = "unknown"
-    issuer: str | None = None
-    issued_at: datetime | None = None
-    expires_at: datetime | None = None
-    fingerprint_sha256: str | None = None
-    checked_at: datetime | None = None
-    renewal: Literal["scheduled", "unknown"] = "unknown"
+    has_public_certificate: bool = False
 
 
 class TenantDomainResponse(BaseSchema):
@@ -73,7 +61,8 @@ class TenantDomainResponse(BaseSchema):
     ssl_status: str = Field(..., description="SSL 状态")
     ssl_expires_at: datetime | None = Field(None, description="SSL 到期时间")
     managed_https: ManagedHttpsResponse | None = None
-    edge_https: EdgeHttpsResponse | None = None
+    edge_https: EdgeHttpsStatus | None = None
+    edge_https_managed: bool = False
     verification_token: str | None = Field(None, description="验证 Token")
     verification_info: TenantDomainVerificationInfo | None = Field(
         None, description="DNS 验证记录信息"
@@ -85,22 +74,37 @@ class TenantDomainResponse(BaseSchema):
 
     @model_validator(mode="after")
     def enrich_deployment_metadata(self) -> Self:
-        managed = self.domain_type == "default" or is_edge_managed_exact(self.domain)
-        if self.domain_type == "default" and not settings.DOMAIN_EDGE_HTTPS_STATUS_PATH:
-            self.managed_https = ManagedHttpsResponse(**get_managed_https(self.domain))
+        default_domain = self.domain_type == "default"
+        edge = get_edge_https(self.domain, default_domain=default_domain)
+        self.edge_https_managed = edge is not None
+        self.edge_https = edge if self.is_verified else None
+        if default_domain:
+            self.managed_https = ManagedHttpsResponse(
+                **get_managed_https(
+                    self.domain,
+                    fingerprint_sha256=edge["fingerprint_sha256"] if edge else None,
+                )
+            )
+            if not self.is_verified:
+                self.managed_https.has_public_certificate = False
+            if self.edge_https and self.managed_https.has_public_certificate:
+                self.edge_https["has_public_certificate"] = True
         else:
             self.managed_https = None
-        self.edge_https = (
-            EdgeHttpsResponse(**evidence)
-            if self.is_verified
-            and (evidence := get_edge_https(self.domain)) is not None
-            else None
-        )
-        if managed:
-            self.cname_target = None
+        self.set_cname_target(self.cname_target)
         if self.remark == "tenant_domain.default_domain_remark":
             self.remark = _("tenant_domain.default_domain_remark")
         return self
+
+    def set_cname_target(self, target: str | None) -> None:
+        self.cname_target = (
+            target
+            if target
+            and self.domain_type != "default"
+            and not self.edge_https_managed
+            and target != self.domain
+            else None
+        )
 
 
 class DevHostsRuntimeInfo(BaseSchema):

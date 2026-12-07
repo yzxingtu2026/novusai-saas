@@ -4,25 +4,32 @@ Only DNS-provider readiness and broker delivery are replaced. These tests do not
 prove ACME issuance, PostgreSQL locking, certificate publication or live TLS.
 """
 
-import json
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import event
 
 from app.core.base_model import utc_now
 from app.core.config import settings
 from app.core.i18n import _
 from app.enums.error_code import ErrorCode
 from app.exceptions import BusinessException, NotFoundException
+from app.models.system.task_definition import TaskDefinition
 from app.models.tenant.domain_ssl_certificate import DomainSslCertificate
 from app.models.tenant.tenant_domain import TenantDomain
 from app.models.tenant.tenant_plan import TenantPlan
-from app.schemas.tenant.ssl import SslProvisionRequest, SslReplaceRequest
+from app.schemas.tenant.domain import TenantDomainResponse
+from app.schemas.tenant.ssl import (
+    SslAutoRenewRequest,
+    SslCertificateUploadRequest,
+    SslReplaceRequest,
+)
 from tests.route_test_helpers import make_authenticated_request
 from tests.services import test_domain_lifecycle_audit as lifecycle
+from tests.services.test_edge_https_status import certificate_metadata, write_snapshot
 
 pytestmark = pytest.mark.behavioral
 domain_db = lifecycle.domain_db
@@ -72,19 +79,33 @@ def add_cert(db, domain, *, cert_id=41, status="active", cert_type="platform"):
 
 
 async def call_ssl_route(
-    actor, action, db, *, tenant_id=1, domain_id=1, permissions=("*",), data=None
+    actor,
+    action,
+    db,
+    *,
+    tenant_id=1,
+    domain_id=1,
+    permissions=("*",),
+    data=None,
+    require_auto_renew=None,
 ):
+    suffix = f"/{action}" if action else ""
     if actor == "admin":
         from app.api.admin.tenant_domains import router
 
-        path = f"/tenants/{{tenant_id}}/domains/{{domain_id}}/ssl/{action}"
+        path = f"/tenants/{{tenant_id}}/domains/{{domain_id}}/ssl{suffix}"
     else:
         from app.api.tenant.domains import router
 
-        path = f"/domains/{{domain_id}}/ssl/{action}"
+        path = f"/domains/{{domain_id}}/ssl{suffix}"
     endpoint = next(route.endpoint for route in router.routes if route.path == path)
+    method = {
+        "": "GET",
+        "public-certificate": "GET",
+        "auto-renew": "PUT",
+    }.get(action, "POST")
     args = {
-        "request": make_authenticated_request(*permissions, method="POST"),
+        "request": make_authenticated_request(*permissions, method=method),
         "db": db,
         "domain_id": domain_id,
         "current_admin": SimpleNamespace(id=1, tenant_id=tenant_id),
@@ -93,7 +114,242 @@ async def call_ssl_route(
         args["tenant_id"] = tenant_id
     if data is not None:
         args["data"] = data
+    if require_auto_renew is not None:
+        args["require_auto_renew"] = require_auto_renew
     return await endpoint(**args)
+
+
+@pytest.fixture
+def renewal_db(domain_db):
+    TaskDefinition.__table__.create(bind=domain_db.session.bind)
+    return domain_db
+
+
+def set_renewal_schedule(db, **overrides):
+    values = {
+        "code": "task.task_check_ssl_renewals.77a21f23",
+        "name": "SSL inspection",
+        "handler_path": "app.tasks.ssl_tasks.task_check_ssl_renewals",
+        "is_system_builtin": True,
+        "is_enabled": True,
+        "is_deleted": False,
+        "default_schedule_type": "cron",
+        "default_cron_expression": "0 2 * * *",
+        **overrides,
+    }
+    db.session.add(TaskDefinition(**values))
+    db.session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actor", ["admin", "tenant"])
+async def test_issuance_and_renewal_opt_in_require_a_usable_schedule(
+    renewal_db, ssl_boundary, actor
+):
+    domain = add_domain(renewal_db)
+    current_domain = add_domain(renewal_db, domain_id=2, ssl_status="active")
+    current = add_cert(renewal_db, current_domain)
+    set_renewal_schedule(renewal_db, default_cron_expression="0 99 * * *")
+    with pytest.raises(BusinessException) as provision:
+        await call_ssl_route(actor, "provision", renewal_db, require_auto_renew=True)
+    with pytest.raises(BusinessException) as toggle:
+        await call_ssl_route(
+            actor,
+            "auto-renew",
+            renewal_db,
+            domain_id=2,
+            data=SslAutoRenewRequest(auto_renew=True),
+        )
+
+    assert (
+        provision.value.message
+        == toggle.value.message
+        == _("ssl_certificate.renewal_schedule_not_ready")
+    )
+    assert domain.ssl_status == "none"
+    assert current.auto_renew is False
+    ssl_boundary[1].send_task.assert_not_called()
+
+    definition = renewal_db.session.get(TaskDefinition, 1)
+    definition.default_cron_expression = "0 2 * * *"
+    renewal_db.session.commit()
+    enabled = await call_ssl_route(
+        actor,
+        "auto-renew",
+        renewal_db,
+        domain_id=2,
+        data=SslAutoRenewRequest(auto_renew=True),
+    )
+    queued = await call_ssl_route(
+        actor, "provision", renewal_db, require_auto_renew=True
+    )
+    assert enabled["data"]["auto_renew"] is True
+    assert current.auto_renew is True
+    assert queued["data"] == {"status": "provisioning"}
+    ssl_boundary[1].send_task.assert_called_once_with(
+        "app.tasks.ssl_tasks.task_provision_ssl",
+        args=[domain.id],
+        queue="default",
+        countdown=2,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actor", ["admin", "tenant"])
+async def test_edge_owner_blocks_per_domain_writes_with_missing_snapshot(
+    domain_db, ssl_boundary, monkeypatch, tmp_path, actor
+):
+    domain = add_domain(domain_db)
+    cert = add_cert(domain_db, domain)
+    monkeypatch.setattr(settings, "DOMAIN_EDGE_HTTPS_MANAGED_DOMAINS", domain.domain)
+    monkeypatch.setattr(
+        settings, "DOMAIN_EDGE_HTTPS_STATUS_PATH", str(tmp_path / "gone")
+    )
+    pem, key = certificate(names=[domain.domain])
+    actions = [
+        ("provision", None),
+        ("renew", None),
+        ("upload", SslCertificateUploadRequest(certificate=pem, private_key=key)),
+        ("auto-renew", SslAutoRenewRequest(auto_renew=False)),
+        ("auto-renew", SslAutoRenewRequest(auto_renew=True)),
+    ]
+    if actor == "admin":
+        actions.append(("replace", SslReplaceRequest(mode="platform")))
+    for action, data in actions:
+        with pytest.raises(BusinessException) as exc:
+            await call_ssl_route(actor, action, domain_db, data=data)
+        assert exc.value.status_code == 409
+        assert exc.value.message == _("ssl_certificate.edge_managed")
+
+    assert domain.ssl_status == "none"
+    assert (cert.status, cert.auto_renew) == ("active", False)
+    ssl_boundary[0].assert_not_awaited()
+    ssl_boundary[1].send_task.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actor", ["admin", "tenant"])
+async def test_same_tenant_with_ssl_detail_permission_can_read_edge_public_chain(
+    domain_db, monkeypatch, tmp_path, actor
+):
+    domain = add_domain(domain_db)
+    leaf, key = certificate_metadata([domain.domain])
+    intermediate, _issuer_key = certificate_metadata(["issuer.example.com"])
+    leaf["fullchain_pem"] += intermediate["fullchain_pem"]
+    snapshot = tmp_path / "edge.json"
+    write_snapshot(
+        snapshot, {domain.domain: {"certificate": leaf, "renewal": "scheduled"}}
+    )
+    monkeypatch.setattr(settings, "DOMAIN_EDGE_HTTPS_STATUS_PATH", str(snapshot))
+    with pytest.raises(HTTPException) as permission:
+        await call_ssl_route(
+            actor, "public-certificate", domain_db, permissions=("tenant_domain:read",)
+        )
+    assert permission.value.detail == _("rbac.permission_denied")
+    result = await call_ssl_route(
+        actor,
+        "public-certificate",
+        domain_db,
+        permissions=("tenant_domain:ssl_detail",),
+    )
+    assert result["data"] == {"certificate": leaf["fullchain_pem"]}
+    assert key not in str(result)
+    detail = await call_ssl_route(actor, "", domain_db)
+    assert detail["data"] is None
+
+    domain.tenant_id = 2
+    domain_db.session.commit()
+    with pytest.raises((NotFoundException, HTTPException)) as outside_tenant:
+        await call_ssl_route(
+            actor,
+            "public-certificate",
+            domain_db,
+            permissions=("tenant_domain:ssl_detail",),
+        )
+    assert outside_tenant.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_default_domain_can_copy_covered_legacy_public_pem(
+    domain_db, monkeypatch, tmp_path
+):
+    domain = add_domain(domain_db, managed=True)
+    pem, key = certificate(names=["*.e2.dakkii.cn"])
+    path = tmp_path / "legacy.pem"
+    path.write_text(pem, encoding="utf-8")
+    monkeypatch.setattr(settings, "MANAGED_HTTPS_CERTIFICATE_PATH", str(path))
+    monkeypatch.setattr(settings, "DOMAIN_EDGE_HTTPS_STATUS_PATH", "")
+    result = await call_ssl_route("tenant", "public-certificate", domain_db)
+    assert result["data"] == {"certificate": pem}
+    assert key not in str(result)
+    domain.domain = "further.e2.dakkii.cn"
+    domain.is_verified = False
+    domain_db.session.commit()
+    with pytest.raises(NotFoundException):
+        await call_ssl_route("tenant", "public-certificate", domain_db)
+
+
+@pytest.mark.asyncio
+async def test_default_copy_fallback_requires_the_fingerprint_of_fresh_edge_evidence(
+    domain_db, monkeypatch, tmp_path
+):
+    domain = add_domain(domain_db, managed=True)
+    metadata, _ = certificate_metadata(["*.e2.dakkii.cn"])
+    pem = metadata.pop("fullchain_pem")
+    path = tmp_path / "legacy.pem"
+    path.write_text(pem, encoding="utf-8")
+    monkeypatch.setattr(settings, "MANAGED_HTTPS_CERTIFICATE_PATH", str(path))
+    snapshot = tmp_path / "edge.json"
+    monkeypatch.setattr(settings, "DOMAIN_EDGE_HTTPS_STATUS_PATH", str(snapshot))
+    entries = {"*.e2.dakkii.cn": {"certificate": metadata, "renewal": "scheduled"}}
+    write_snapshot(snapshot, entries)
+
+    matching = TenantDomainResponse.model_validate(domain)
+    assert matching.edge_https["has_public_certificate"]
+    result = await call_ssl_route("tenant", "public-certificate", domain_db)
+    assert result["data"] == {"certificate": pem}
+
+    metadata["fingerprint_sha256"] = "0" * 64
+    write_snapshot(snapshot, entries)
+    nonmatching = TenantDomainResponse.model_validate(domain)
+    assert nonmatching.edge_https["has_public_certificate"] is False
+    with pytest.raises(NotFoundException):
+        await call_ssl_route("tenant", "public-certificate", domain_db)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cert_status", ["active", "expired"])
+async def test_application_copy_reads_only_public_database_columns(
+    domain_db, cert_status
+):
+    domain = add_domain(domain_db)
+    record = add_cert(domain_db, domain, status=cert_status)
+    pem, key = certificate(names=[domain.domain])
+    chain, _ = certificate(names=["issuer.example.com"])
+    record.certificate = pem
+    record.certificate_chain = chain
+    record.private_key_encrypted = "encrypted-fixture-private-material"
+    domain_db.session.commit()
+
+    statements = []
+    engine = domain_db.session.bind
+
+    def record_statement(_connection, _cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record_statement)
+    try:
+        result = await call_ssl_route("tenant", "public-certificate", domain_db)
+    finally:
+        event.remove(engine, "before_cursor_execute", record_statement)
+    assert result["data"] == {"certificate": pem + chain}
+    assert any("domain_ssl_certificates.certificate_chain" in sql for sql in statements)
+    assert all("private_key_encrypted" not in sql for sql in statements)
+
+    record.certificate_chain += key
+    domain_db.session.commit()
+    with pytest.raises(NotFoundException):
+        await call_ssl_route("tenant", "public-certificate", domain_db)
 
 
 @pytest.mark.asyncio
@@ -139,36 +395,6 @@ async def test_managed_provision_reports_actual_shared_pem_and_never_enqueues(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("actor", ["admin", "tenant"])
-async def test_exact_edge_managed_domain_never_enqueues_single_domain_issuance(
-    domain_db, ssl_boundary, monkeypatch, tmp_path, actor
-):
-    domain = add_domain(domain_db)
-    path = tmp_path / "edge.json"
-    path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "checked_at": datetime.now(timezone.utc).isoformat(),
-                "domains": {domain.domain: {"certificate": None, "renewal": "unknown"}},
-            }
-        )
-    )
-    monkeypatch.setattr(settings, "DOMAIN_EDGE_HTTPS_STATUS_PATH", str(path))
-
-    response = await call_ssl_route(
-        actor,
-        "provision",
-        domain_db,
-        data=SslProvisionRequest(require_auto_renew=True),
-    )
-
-    assert response["data"]["status"] == "managed_wildcard"
-    ssl_boundary[0].assert_not_awaited()
-    ssl_boundary[1].send_task.assert_not_called()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("actor", ["admin", "tenant"])
 @pytest.mark.parametrize("status", ["active", "expired"])
 async def test_manual_renew_accepts_current_platform_certificate(
     domain_db, ssl_boundary, actor, status
@@ -189,36 +415,6 @@ async def test_manual_renew_accepts_current_platform_certificate(
     )
     assert old.status == "revoked"
     assert current.status == status
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("actor", ["admin", "tenant"])
-async def test_provision_with_auto_renew_checks_schedule_and_queues(
-    domain_db, ssl_boundary, monkeypatch, actor
-):
-    domain = add_domain(domain_db)
-    schedule = AsyncMock()
-    monkeypatch.setattr(
-        "app.services.system.ssl_renewal_readiness.ensure_ssl_renewal_ready",
-        schedule,
-    )
-
-    response = await call_ssl_route(
-        actor,
-        "provision",
-        domain_db,
-        data=SslProvisionRequest(require_auto_renew=True),
-    )
-
-    assert response["data"] == {"status": "provisioning"}
-    schedule.assert_awaited_once_with(domain_db)
-    ssl_boundary[0].assert_awaited_once_with(domain_db)
-    ssl_boundary[1].send_task.assert_called_once_with(
-        "app.tasks.ssl_tasks.task_provision_ssl",
-        args=[domain.id],
-        queue="default",
-        countdown=2,
-    )
 
 
 @pytest.mark.asyncio

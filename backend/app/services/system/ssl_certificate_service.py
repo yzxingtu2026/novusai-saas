@@ -17,8 +17,18 @@ from cryptography.x509.oid import NameOID
 from app.core.base_model import utc_now
 from app.core.base_service import GlobalService
 from app.core.config import settings
+from app.core.domain_edge_https import (
+    get_edge_https_public_certificate,
+    is_edge_https_managed,
+)
 from app.core.domains import normalize_hostname
 from app.core.i18n import _
+from app.core.managed_https import get_managed_https_public_certificate
+from app.core.public_certificates import (
+    certificate_covers_hostname,
+    format_public_chain,
+    parse_public_chain,
+)
 from app.enums import ErrorCode
 from app.enums.domain import DomainSslStatus, SslCertStatus, SslCertType
 from app.exceptions import BusinessException, NotFoundException
@@ -60,8 +70,11 @@ class SslCertificateService(
             host = normalize_hostname(domain.domain)
             if (
                 host in platform_hosts
-                or host == suffix.removeprefix(".")
-                or host.endswith(suffix)
+                or (
+                    suffix
+                    and (host == suffix.removeprefix(".") or host.endswith(suffix))
+                )
+                or is_edge_https_managed(host)
             ):
                 continue
             try:
@@ -107,6 +120,42 @@ class SslCertificateService(
         if not cert:
             cert = await self.repo.get_cert_by_domain(domain_id)
         return cert
+
+    async def get_public_certificate(self, domain: TenantDomain) -> str:
+        """Read public material for an already authorized domain."""
+        from app.services.system.tenant_domain_service import TenantDomainService
+
+        if not domain.is_verified:
+            raise NotFoundException(
+                message=_("ssl_certificate.public_certificate_unavailable")
+            )
+
+        is_default = await TenantDomainService(self.db)._is_default_domain(domain)
+        edge, pem = get_edge_https_public_certificate(
+            domain.domain, default_domain=is_default
+        )
+        if pem:
+            return pem
+        if is_default:
+            pem = get_managed_https_public_certificate(
+                domain.domain,
+                fingerprint_sha256=edge["fingerprint_sha256"] if edge else None,
+            )
+            if pem:
+                return pem
+        elif edge is None:
+            current = await self.repo.get_current_public_chain(
+                domain.id, domain.tenant_id
+            )
+            if current:
+                chain = parse_public_chain("\n".join(part for part in current if part))
+                if chain and certificate_covers_hostname(
+                    chain[0], domain.domain, allow_legacy_cn=True
+                ):
+                    return format_public_chain(chain)
+        raise NotFoundException(
+            message=_("ssl_certificate.public_certificate_unavailable")
+        )
 
     # ==================== 上传自定义证书 ==================== / ==================== Upload custom certificate ====================
 
@@ -157,6 +206,7 @@ class SslCertificateService(
         """
         await self._lock_domain(domain_id)
         domain = await self.ensure_domain_ssl_entitled(domain_id, tenant_id)
+        await self._ensure_application_manages_ssl(domain)
 
         # 套餐配额检查（仅企业端需要） / Plan quota check (tenant side only)
         if check_quota:
@@ -226,18 +276,10 @@ class SslCertificateService(
         self, domain_id: int, enabled: bool
     ) -> DomainSslCertificate:
         """开关自动续期（仅 platform 类型可开启） / Toggle auto-renew (platform type only)."""
+        domain = await self._lock_domain(domain_id)
+        await self._ensure_application_manages_ssl(domain)
         if enabled:
             await self.ensure_domain_ssl_entitled(domain_id)
-            from app.core.edge_https import is_edge_managed_exact
-
-            domain = await self._lock_domain(domain_id)
-            if domain.domain_type == "default" or is_edge_managed_exact(domain.domain):
-                raise BusinessException(
-                    message=_("ssl_certificate.managed_wildcard"),
-                    code=ErrorCode.CONFLICT,
-                )
-        else:
-            await self._lock_domain(domain_id)
         cert = await self.get_cert_detail(domain_id)
         if not cert:
             raise NotFoundException(message=_("ssl_certificate.not_found"))
@@ -251,13 +293,14 @@ class SslCertificateService(
                 message=_("ssl_certificate.custom_cert_no_auto_renew"),
                 code=ErrorCode.VALIDATION_ERROR,
             )
-
         if enabled:
-            from app.services.system.ssl_renewal_readiness import (
-                ensure_ssl_renewal_ready,
+            from app.services.system.dns_provider import ensure_dns_provider_ready
+            from app.services.system.ssl_renewal_readiness_service import (
+                ensure_ssl_renewal_schedule_ready,
             )
 
-            await ensure_ssl_renewal_ready(self.db)
+            await ensure_dns_provider_ready(self.db)
+            await ensure_ssl_renewal_schedule_ready(self.db)
 
         result = await self.update(cert.id, {"auto_renew": enabled})
         if not result:
@@ -282,6 +325,12 @@ class SslCertificateService(
         """存储 ACME 签发的平台证书（由 Celery 任务调用） / Store ACME-issued platform cert (Celery)."""
         await self._lock_domain(domain_id)
         domain = await self.ensure_domain_ssl_entitled(domain_id, tenant_id)
+        from app.services.system.tenant_domain_service import TenantDomainService
+
+        if is_edge_https_managed(domain.domain) or await TenantDomainService(
+            self.db
+        )._is_default_domain(domain):
+            return None
         if expected_domain is not None and normalize_hostname(
             domain.domain
         ) != normalize_hostname(expected_domain):
@@ -351,7 +400,9 @@ class SslCertificateService(
         expected_certificate_id: int | None = None,
     ) -> None:
         """标记签发失败 / Mark provision failed."""
-        await self._lock_domain(domain_id)
+        domain = await self._lock_domain(domain_id)
+        if is_edge_https_managed(domain.domain):
+            return
         current = await self.get_cert_detail(domain_id)
         if expected_certificate_id is not None and (
             not current or current.id != expected_certificate_id
@@ -462,6 +513,11 @@ class SslCertificateService(
             domain.tenant_id, domain
         )
         return domain
+
+    async def _ensure_application_manages_ssl(self, domain: TenantDomain) -> None:
+        from app.services.system.tenant_domain_service import TenantDomainService
+
+        await TenantDomainService(self.db).ensure_application_ssl_domain(domain)
 
     async def _get_domain(self, domain_id: int) -> TenantDomain:
         """获取域名实例 / Get domain instance."""
@@ -598,28 +654,8 @@ class SslCertificateService(
     def _validate_domain_in_cert(cert_pem: str, domain: str) -> None:
         """验证证书是否包含指定域名（检查 SAN 和 CN） / Validate domain in cert (SAN and CN)."""
         cert = x509.load_pem_x509_certificate(cert_pem.encode())
-
-        host = normalize_hostname(domain)
-
-        def matches(name: str) -> bool:
-            try:
-                if name.startswith("*."):
-                    suffix = "." + normalize_hostname(name[2:])
-                    label = host.removesuffix(suffix)
-                    return host.endswith(suffix) and bool(label) and "." not in label
-                return normalize_hostname(name) == host
-            except ValueError:
-                return False
-
         # SAN is authoritative when present; CN is only a legacy fallback.
-        try:
-            san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
-            dns_names = san.value.get_values_for_type(x509.DNSName)
-        except x509.ExtensionNotFound:
-            dns_names = [
-                attr.value for attr in cert.subject if attr.oid == NameOID.COMMON_NAME
-            ]
-        if any(matches(name) for name in dns_names):
+        if certificate_covers_hostname(cert, domain, allow_legacy_cn=True):
             return
 
         raise BusinessException(

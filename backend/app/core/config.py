@@ -267,6 +267,7 @@ class Settings(BaseSettings):
     MANAGED_HTTPS_CERTIFICATE_PATH: str = ""
     MANAGED_HTTPS_AUTO_RENEW: bool = False
     DOMAIN_EDGE_HTTPS_STATUS_PATH: str = ""
+    DOMAIN_EDGE_HTTPS_MANAGED_DOMAINS: str = ""
 
     # ========================================
     # 插件市场配置 / Plugin Marketplace Configuration
