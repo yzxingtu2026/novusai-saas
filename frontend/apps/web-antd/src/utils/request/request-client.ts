@@ -196,7 +196,12 @@ export class RequestClient {
       this.pendingMap.delete(key);
     }
     const controller = new AbortController();
-    config.signal = controller.signal;
+    const callerSignal = config.signal;
+    config.signal =
+      callerSignal instanceof AbortSignal &&
+      typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([callerSignal, controller.signal])
+        : (callerSignal ?? controller.signal);
     this.pendingMap.set(key, controller);
   }
 
@@ -689,6 +694,7 @@ export class RequestClient {
 
     return this.post<T>(url, formData, {
       ...config,
+      cancelDuplicateRequest: config?.cancelDuplicateRequest ?? false,
       headers: {
         'Content-Type': 'multipart/form-data',
         ...config?.headers,
@@ -704,7 +710,7 @@ export class RequestClient {
               });
             }
           }
-        : undefined,
+        : config?.onUploadProgress,
     });
   }
 

@@ -16,7 +16,7 @@
 import type { ConfigItemMeta } from '#/types/config';
 import type { StorageDriverInfo } from '#/types/storage';
 
-import { onActivated, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { IconifyIcon } from '@vben/icons';
@@ -34,6 +34,7 @@ import {
   StorageCredentialForm,
   StorageDriverSelector,
 } from '#/components/business/storage-config';
+import { splitStorageOptions } from '#/components/business/storage-config/options';
 import StorageSwitchImpactModal from '#/components/business/storage-migration/StorageSwitchImpactModal.vue';
 import { $t } from '#/locales';
 
@@ -55,10 +56,17 @@ const credentials = ref({
   options: {} as Record<string, unknown>,
 });
 const credentialsVersion = ref(0);
+const savedCredentials = ref<null | typeof credentials.value>(null);
+const savedCredentialKeys = ref<string[]>([]);
 
 // Impact analysis modal / 影响分析弹窗
 const impactModalRef = ref<InstanceType<typeof StorageSwitchImpactModal>>();
 const originalDriver = ref<string | undefined>(undefined);
+const storedCredentialKeys = computed(() =>
+  selectedDriver.value === originalDriver.value
+    ? savedCredentialKeys.value
+    : [],
+);
 
 // General storage params (rendered by ConfigForm) / 通用存储参数
 const generalConfigs = ref<ConfigItemMeta[]>([]);
@@ -95,11 +103,16 @@ async function loadData() {
     const rootPath = configMap.get('platform_storage_root_path');
     const baseUrl = configMap.get('platform_storage_base_url');
     const options = configMap.get('platform_storage_options');
-    credentials.value = {
+    const saved = splitStorageOptions(
+      options?.value as Record<string, unknown>,
+    );
+    savedCredentialKeys.value = saved.storedCredentialKeys;
+    savedCredentials.value = {
       root_path: (rootPath?.value as string) || '',
       base_url: (baseUrl?.value as string) || '',
-      options: (options?.value as Record<string, unknown>) || {},
+      options: saved.editable,
     };
+    credentials.value = savedCredentials.value;
     credentialsVersion.value++;
 
     // General params (exclude driver/credential keys + deprecated global switch, rest for ConfigForm) / 通用参数
@@ -117,6 +130,16 @@ async function loadData() {
   } finally {
     loading.value = false;
   }
+}
+
+function onDriverChange(driver: string | undefined) {
+  if (driver === selectedDriver.value) return;
+  selectedDriver.value = driver;
+  credentials.value =
+    driver === originalDriver.value && savedCredentials.value
+      ? savedCredentials.value
+      : { root_path: '', base_url: '', options: {} };
+  credentialsVersion.value++;
 }
 
 /** Save all config (show impact analysis on driver change) / 保存全部配置 */
@@ -244,7 +267,8 @@ defineExpose({ onSave, saving });
           {{ $t('shared.storage.selectDriver') }}
         </div>
         <StorageDriverSelector
-          v-model:value="selectedDriver"
+          :value="selectedDriver"
+          @update:value="onDriverChange"
           :drivers="drivers"
           :show-local="true"
         />
@@ -257,6 +281,7 @@ defineExpose({ onSave, saving });
           :key="credentialsVersion"
           v-model:value="credentials"
           :driver="selectedDriver || null"
+          :stored-credential-keys="storedCredentialKeys"
         />
         <!-- Test connection / 测试连接 -->
         <div class="flex gap-3">

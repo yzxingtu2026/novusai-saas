@@ -163,6 +163,9 @@ export interface ApiRequestOptions {
    * 用于取消请求的 AbortSignal
    */
   signal?: AbortSignal;
+
+  /** Optional request timeout in milliseconds. */
+  timeout?: number;
 }
 
 /**

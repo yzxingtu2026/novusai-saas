@@ -10,6 +10,7 @@ import type {
 import type { ApiRequestOptions } from '#/utils/request';
 
 import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
+import { FILE_UPLOAD_TIMEOUT_MS } from '#/constants/upload';
 import { downloadBlob } from '#/utils/download';
 import { computeFileHash } from '#/utils/file-hash';
 import { requestClient } from '#/utils/request';
@@ -82,6 +83,7 @@ async function uploadAttachmentApi(
     uploadData,
     {
       ...options,
+      timeout: options?.timeout ?? FILE_UPLOAD_TIMEOUT_MS,
       onUploadProgress: onProgress
         ? (progressEvent) => {
             const percent = progressEvent.total

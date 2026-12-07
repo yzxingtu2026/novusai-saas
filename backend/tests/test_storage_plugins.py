@@ -325,6 +325,122 @@ def test_qiniu_bucket_visibility_must_match_attachment_visibility():
         private_bucket_driver._validate_visibility(StorageVisibility.PUBLIC)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_private", [False, True])
+async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private):
+    from app.storage.base import StorageConfig, StorageVisibility
+
+    module = _load_plugin_driver_module("qiniu-kodo")
+    calls = []
+
+    def put_stream(
+        up_token, key, input_stream, file_name, data_size, *, params, mime_type
+    ):
+        calls.append(
+            (
+                up_token,
+                key,
+                input_stream.read(),
+                file_name,
+                data_size,
+                params,
+                mime_type,
+            )
+        )
+        return {"key": key}, SimpleNamespace(status_code=200)
+
+    auth = SimpleNamespace(
+        upload_token=lambda bucket, key, ttl: (bucket, key, ttl),
+        private_download_url=lambda url, *, expires: f"{url}?signed=fixture-{expires}",
+    )
+    monkeypatch.setattr(
+        module,
+        "qiniu",
+        SimpleNamespace(
+            Auth=lambda *_: auth,
+            BucketManager=lambda _: object(),
+            put_stream=put_stream,
+        ),
+    )
+    driver = module.KodoStorageDriver(
+        StorageConfig(
+            driver="qiniu-kodo",
+            root_path="fixture-bucket",
+            base_url="https://download.example.invalid",
+            options={
+                "access_key": "fixture-ak",
+                "bucket": "obsolete-option-bucket",
+                "secret_key": "fixture-sk",
+                "prefix": "objects",
+                "is_private": is_private,
+            },
+        )
+    )
+    visibility = StorageVisibility.PRIVATE if is_private else StorageVisibility.PUBLIC
+    result = await driver.put(
+        "tests/probe.txt", io.BytesIO(b"probe"), "text/plain", visibility=visibility
+    )
+    assert calls == [
+        (
+            ("fixture-bucket", "objects/tests/probe.txt", 3600),
+            "objects/tests/probe.txt",
+            b"probe",
+            "probe.txt",
+            5,
+            {"x:visibility": visibility.value},
+            "text/plain",
+        )
+    ]
+    assert result.size == 5
+    assert result.url == "https://download.example.invalid/objects/tests/probe.txt" + (
+        "?signed=fixture-3600" if is_private else ""
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        "https://s3.cn-east-1.qiniucs.com",
+        "https://fixture.s3.cn-east-1.qiniucs.com",
+    ],
+)
+async def test_qiniu_rejects_invalid_download_domain_before_sending(monkeypatch, url):
+    from app.exceptions import StorageConfigError
+    from app.storage.base import StorageConfig
+
+    module = _load_plugin_driver_module("qiniu-kodo")
+    put_stream = MagicMock()
+    monkeypatch.setattr(
+        module,
+        "qiniu",
+        SimpleNamespace(
+            Auth=MagicMock(),
+            BucketManager=MagicMock(),
+            put_stream=put_stream,
+        ),
+    )
+    driver = module.KodoStorageDriver(
+        StorageConfig(
+            driver="qiniu-kodo",
+            root_path="fixture-bucket",
+            base_url=url,
+            options={
+                "access_key": "fixture-ak",
+                "secret_key": "fixture-sk",
+                "is_private": True,
+            },
+        )
+    )
+    with pytest.raises(StorageConfigError) as failure:
+        await driver.put("fixture.txt", io.BytesIO(b"fixture"))
+    assert failure.value.data["reason"] == (
+        "qiniu_s3_base_url" if url else "qiniu_base_url_required"
+    )
+    put_stream.assert_not_called()
+
+
 def test_qiniu_private_bucket_does_not_store_direct_base_url():
     """Private Qiniu buckets should not persist a direct base_url for unsafe CDN fallback. / 七牛私有桶不应落库直连 base_url，避免错误 CDN 回退。"""
     from app.storage.base import StorageConfig

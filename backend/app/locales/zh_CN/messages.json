@@ -2914,6 +2914,14 @@
             "file_upload": {"name": "文件上传", "desc": "是否允许用户上传文件"}
         },
         "storage": {
+            "test_invalid_config": "存储配置无法使用，请核对驱动、存储桶、访问域名和凭据。",
+            "test_connection_failed": "存储连接测试失败，请核对凭据、对象读写权限及网络。",
+            "test_cleanup_failed": "测试对象未确认删除，请核对对象删除权限后重试。",
+            "qiniu_base_url_required": "请在访问域名中填写七牛云该空间已绑定的 HTTPS 下载域名。",
+            "qiniu_s3_base_url": "请在访问域名中填写七牛云空间已绑定的 HTTPS 下载域名。S3 API 端点请填写在 S3 兼容驱动的服务端点字段。",
+            "qiniu_credentials_required": "请输入七牛云 Access Key 和 Secret Key。",
+            "qiniu_upload_failed": "七牛云上传失败，请检查存储桶权限和网络连接。",
+            "qiniu_download_failed": "七牛云下载失败，请检查绑定的下载域名和存储桶权限。",
             "test_file_not_found": "存储连接测试失败：测试文件写入后未找到",
             "self_config_not_enabled": "企业自主存储配置未开启，请联系平台管理员",
             "local_not_allowed_for_tenant": "企业不能使用本地存储驱动",

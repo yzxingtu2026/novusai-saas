@@ -76,6 +76,8 @@ SENSITIVE_FIELDS = {
     "storage_state",
     "token",
     "access_token",
+    "access_key_id",
+    "secret_id",
     "refresh_token",
     "sign",
     "signature",

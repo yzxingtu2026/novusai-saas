@@ -101,6 +101,13 @@ def test_sanitize_body_redacts_normalized_fields_recursively() -> None:
     original = {
         "apiKey": "fixture-api-key",
         "safe": "visible",
+        "storage_options": {
+            "access_key": "fixture-access",
+            "access_key_id": "fixture-access-id",
+            "secret_id": "fixture-secret-id",
+            "secret_key": "fixture-secret",
+            "is_private": False,
+        },
         "nested": [
             {
                 "Authorization": "Bearer fixture-token",
@@ -119,6 +126,13 @@ def test_sanitize_body_redacts_normalized_fields_recursively() -> None:
     assert sanitize_body(original) == {
         "apiKey": "***",
         "safe": "visible",
+        "storage_options": {
+            "access_key": "***",
+            "access_key_id": "***",
+            "secret_id": "***",
+            "secret_key": "***",
+            "is_private": False,
+        },
         "nested": [
             {
                 "Authorization": "***",

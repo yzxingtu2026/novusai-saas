@@ -85,6 +85,11 @@ export const PLATFORM_DENIED_EXTENSIONS = new Set([
 /** Default max file size in MB (synced with backend platform_storage_max_file_size_mb) / 默认最大文件大小(MB) */
 export const PLATFORM_MAX_FILE_SIZE_MB = 100;
 
+/** Storage requests can finish cloud writes after the browser sends the bytes. */
+export const FILE_UPLOAD_TIMEOUT_MS = 120_000;
+export const FILE_UPLOAD_FINALIZE_TIMEOUT_MS = 240_000;
+export const STORAGE_CONNECTION_TEST_TIMEOUT_MS = 120_000;
+
 // ============ AI Chat Specific / AI 对话上传 ============
 
 /**

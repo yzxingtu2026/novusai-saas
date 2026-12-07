@@ -20,6 +20,8 @@
     "tencent_cos": "Tencent Cloud COS"
   },
   "field": {
+    "credentialConfigured": "Configured. Leave blank to keep the current credential.",
+    "qiniuDownloadDomainHint": "Enter the HTTPS download domain bound to the Qiniu bucket. S3 API endpoints are for the S3-compatible driver.",
     "bucket": "Bucket",
     "baseUrl": "Base URL",
     "accessKeyId": "Access Key ID",

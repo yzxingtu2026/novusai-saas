@@ -18,7 +18,9 @@ Storage credentials are configured in **Platform Settings → Storage**, not in 
 | `access_key` | Qiniu AccessKey |
 | `secret_key` | Qiniu SecretKey |
 | `bucket` | Kodo Bucket name |
-| `domain` | Bucket domain (e.g. `cdn.example.com`) |
+| `base_url` | Download domain bound to the bucket, for example `https://cdn.example.com` |
+
+For the native Qiniu driver, enter the bucket's bound download domain in Base URL. The Qiniu S3 API address belongs in the S3-compatible driver's Endpoint URL field. Match the Private Bucket switch to the bucket's access policy. Saved credentials are indicated in the form and can be left blank to keep them for the same storage configuration.
 
 ## Architecture
 

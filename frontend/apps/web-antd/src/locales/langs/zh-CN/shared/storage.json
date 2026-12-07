@@ -20,6 +20,8 @@
     "tencent_cos": "腾讯云 COS"
   },
   "field": {
+    "credentialConfigured": "已配置，留空保留现有凭据",
+    "qiniuDownloadDomainHint": "填写七牛云空间已绑定的 HTTPS 下载域名。S3 API 端点适用于 S3 兼容驱动。",
     "bucket": "存储桶 / Bucket",
     "baseUrl": "访问域名 (Base URL)",
     "accessKeyId": "Access Key ID",

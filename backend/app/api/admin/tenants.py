@@ -399,6 +399,7 @@ class AdminTenantController(GlobalController):
                 root_path=root_path,
                 base_url=base_url,
                 config=config,
+                tenant_id=tenant_id,
             )
             return success(data=result)
 

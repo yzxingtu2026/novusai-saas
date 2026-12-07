@@ -19,6 +19,10 @@ import {
   transformAttachmentInfo,
   transformStorageQuota,
 } from '#/api/shared/attachment-transform';
+import {
+  FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
+  FILE_UPLOAD_TIMEOUT_MS,
+} from '#/constants/upload';
 import { downloadBlob } from '#/utils/download';
 import { computeFileHash } from '#/utils/file-hash';
 import { requestClient } from '#/utils/request';
@@ -233,6 +237,7 @@ async function uploadAttachmentApi(
     uploadData,
     {
       ...options,
+      timeout: options?.timeout ?? FILE_UPLOAD_TIMEOUT_MS,
       onUploadProgress: onProgress
         ? (progressEvent) => {
             const percent = progressEvent.total
@@ -290,6 +295,7 @@ export async function uploadChunkApi(
     formData,
     {
       ...options,
+      timeout: options?.timeout ?? FILE_UPLOAD_TIMEOUT_MS,
       onUploadProgress: onProgress
         ? (progressEvent) => {
             const percent = progressEvent.total
@@ -314,7 +320,11 @@ export async function completeChunkUploadApi(
   return requestClient.post<UploadAttachmentResponse>(
     `${API_PREFIX}/chunk/${uploadId}/complete`,
     {},
-    options,
+    {
+      ...options,
+      cancelDuplicateRequest: false,
+      timeout: options?.timeout ?? FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
+    },
   );
 }
 
@@ -391,7 +401,12 @@ export async function batchUploadAttachmentsApi(
   return requestClient.post<BatchUploadResponse>(
     `${API_PREFIX}/batch-upload`,
     formData,
-    { ...options, headers: { 'Content-Type': 'multipart/form-data' } },
+    {
+      ...options,
+      headers: { 'Content-Type': 'multipart/form-data' },
+      cancelDuplicateRequest: false,
+      timeout: options?.timeout ?? FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
+    },
   );
 }
 

@@ -1,0 +1,241 @@
+// @vitest-environment happy-dom
+// Test type: behavioral
+import { flushPromises, mount } from '@vue/test-utils';
+
+import { Button, Switch } from 'ant-design-vue';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import TenantStorage from '../index.vue';
+
+const api = vi.hoisted(() => ({
+  drivers: vi.fn(),
+  status: vi.fn(),
+  save: vi.fn(),
+  probe: vi.fn(),
+}));
+
+vi.mock('#/api/tenant/configs', () => ({
+  getTenantStorageDriversApi: api.drivers,
+  getTenantStorageStatusApi: api.status,
+  saveTenantStorageConfigApi: api.save,
+  testTenantStorageConnectionApi: api.probe,
+}));
+
+vi.mock('#/components/business/storage-config', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('#/components/business/storage-config')
+  >()),
+  StorageDriverSelector: {
+    name: 'StorageDriverSelector',
+    emits: ['update:value'],
+    template: '<div />',
+  },
+}));
+
+vi.mock('#/locales', () => ({ $t: (key: string) => key }));
+vi.mock('@vben/icons', () => ({ IconifyIcon: { template: '<i />' } }));
+
+const initialCredentials = {
+  root_path: 'fixture-bucket',
+  base_url: '',
+};
+
+describe('tenant storage save', () => {
+  beforeEach(() => {
+    api.drivers.mockResolvedValue([]);
+    api.status.mockResolvedValue({
+      can_self_config: true,
+      effective_driver: 's3',
+      effective_mode: 'custom',
+      tenant_storage_base_url: '',
+      tenant_storage_driver: 's3',
+      tenant_storage_options: {
+        access_key_id: '****',
+        nested: { token: '****' },
+        region: 'fixture-region',
+        secret_access_key: '****',
+      },
+      tenant_storage_root_path: initialCredentials.root_path,
+    });
+    api.save.mockReset().mockResolvedValue(undefined);
+    api.probe.mockReset().mockResolvedValue({ success: true });
+  });
+
+  async function openStorage() {
+    const wrapper = mount(TenantStorage);
+    await flushPromises();
+    return wrapper;
+  }
+
+  async function saveStorage(wrapper: Awaited<ReturnType<typeof openStorage>>) {
+    const button = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.save');
+    if (!button) throw new Error('Missing tenant storage save action');
+    await button.trigger('click');
+    await flushPromises();
+    expect(api.save).toHaveBeenCalledTimes(1);
+    return api.save.mock.calls[0]?.[0];
+  }
+
+  it('restores non-secret fields and keeps saved credentials blank', async () => {
+    const wrapper = await openStorage();
+    const form = wrapper.getComponent({ name: 'StorageCredentialForm' });
+    expect(form.props('value').options).toEqual({ region: 'fixture-region' });
+    expect(form.props('storedCredentialKeys')).toEqual([
+      'access_key_id',
+      'secret_access_key',
+    ]);
+    expect(await saveStorage(wrapper)).not.toHaveProperty(
+      'tenant_storage_options',
+    );
+    wrapper.unmount();
+  });
+
+  it('submits only the edited values for the same driver', async () => {
+    const wrapper = await openStorage();
+    wrapper
+      .getComponent({ name: 'StorageCredentialForm' })
+      .vm.$emit('update:value', {
+        ...initialCredentials,
+        options: { secret_access_key: 'fictional-new-input' },
+      });
+    await flushPromises();
+    expect(await saveStorage(wrapper)).toMatchObject({
+      tenant_storage_driver: 's3',
+      tenant_storage_options: { secret_access_key: 'fictional-new-input' },
+    });
+    wrapper.unmount();
+  });
+
+  it('reopens a saved Qiniu form and retains each credential when left blank', async () => {
+    const qiniuBucket = 'fixture-qiniu-bucket';
+    const downloadDomain = 'https://downloads.example.invalid';
+    api.status
+      .mockResolvedValueOnce({
+        can_self_config: true,
+        effective_driver: 'local',
+        effective_mode: 'platform',
+      })
+      .mockResolvedValue({
+        can_self_config: true,
+        effective_driver: 'qiniu-kodo',
+        effective_mode: 'custom',
+        tenant_storage_base_url: downloadDomain,
+        tenant_storage_driver: 'qiniu-kodo',
+        tenant_storage_options: {
+          access_key: '****',
+          is_private: true,
+          prefix: 'fixture-prefix',
+          secret_key: '****',
+        },
+        tenant_storage_root_path: qiniuBucket,
+      });
+
+    const wrapper = await openStorage();
+    wrapper
+      .getComponent({ name: 'StorageDriverSelector' })
+      .vm.$emit('update:value', 'qiniu-kodo');
+    await flushPromises();
+    const form = wrapper.getComponent({ name: 'StorageCredentialForm' });
+    const [bucket, domain, accessKey, secretKey, prefix] =
+      form.findAll('input');
+    if (!bucket || !domain || !accessKey || !secretKey || !prefix) {
+      throw new Error('Missing Qiniu configuration inputs');
+    }
+    await bucket.setValue(qiniuBucket);
+    await domain.setValue(downloadDomain);
+    await accessKey.setValue('fixture-access-key');
+    await secretKey.setValue('fixture-secret-key');
+    await prefix.setValue('fixture-prefix');
+    form.getComponent(Switch).vm.$emit('update:checked', true);
+    await flushPromises();
+
+    expect(await saveStorage(wrapper)).toMatchObject({
+      tenant_storage_driver: 'qiniu-kodo',
+      tenant_storage_options: {
+        access_key: 'fixture-access-key',
+        is_private: true,
+        prefix: 'fixture-prefix',
+        secret_key: 'fixture-secret-key',
+      },
+    });
+
+    const reopened = wrapper.getComponent({ name: 'StorageCredentialForm' });
+    const [reopenedAk, reopenedSk, reopenedPrefix] = reopened
+      .findAll('input')
+      .slice(2);
+    if (!reopenedAk || !reopenedSk || !reopenedPrefix) {
+      throw new Error('Missing saved Qiniu configuration inputs');
+    }
+    expect(reopenedAk.element.value).toBe('');
+    expect(reopenedSk.element.value).toBe('');
+    expect(reopenedPrefix.element.value).toBe('fixture-prefix');
+    expect(reopened.getComponent(Switch).props('checked')).toBe(true);
+    expect(
+      reopened.text().split('shared.storage.field.credentialConfigured'),
+    ).toHaveLength(3);
+
+    const probeButton = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.testConnection');
+    if (!probeButton) throw new Error('Missing storage probe action');
+    await probeButton.trigger('click');
+    await flushPromises();
+    expect(api.probe).toHaveBeenCalledExactlyOnceWith({
+      driver: 'qiniu-kodo',
+      root_path: qiniuBucket,
+      base_url: downloadDomain,
+      config: { is_private: true, prefix: 'fixture-prefix' },
+    });
+
+    api.save.mockClear();
+    await reopenedSk.setValue('fixture-rotated-secret');
+    await reopenedPrefix.setValue('');
+    reopened.getComponent(Switch).vm.$emit('update:checked', false);
+    expect(await saveStorage(wrapper)).toMatchObject({
+      tenant_storage_options: {
+        is_private: false,
+        prefix: '',
+        secret_key: 'fixture-rotated-secret',
+      },
+    });
+    wrapper.unmount();
+  });
+
+  it('discards the previous driver draft and sends only the new driver values', async () => {
+    const wrapper = await openStorage();
+    wrapper
+      .getComponent({ name: 'StorageCredentialForm' })
+      .vm.$emit('update:value', {
+        ...initialCredentials,
+        options: { access_key_id: 'fictional-previous-draft' },
+      });
+    wrapper
+      .getComponent({ name: 'StorageDriverSelector' })
+      .vm.$emit('update:value', 'qiniu-kodo');
+    await flushPromises();
+
+    const form = wrapper.getComponent({ name: 'StorageCredentialForm' });
+    expect(form.props('value')).toEqual({
+      root_path: '',
+      base_url: '',
+      options: {},
+    });
+    form.vm.$emit('update:value', {
+      ...initialCredentials,
+      options: { secret_key: 'fictional-different-driver-input' },
+    });
+    await flushPromises();
+    expect(await saveStorage(wrapper)).toMatchObject({
+      tenant_storage_driver: 'qiniu-kodo',
+      tenant_storage_options: {
+        secret_key: 'fictional-different-driver-input',
+      },
+    });
+    expect(api.save.mock.calls[0]?.[0].tenant_storage_options).toEqual({
+      secret_key: 'fictional-different-driver-input',
+    });
+    wrapper.unmount();
+  });
+});

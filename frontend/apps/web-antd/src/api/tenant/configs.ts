@@ -6,6 +6,7 @@ import type {
 import type { StorageDriverInfo, TenantStorageStatus } from '#/types/storage';
 import type { ApiRequestOptions } from '#/utils/request';
 
+import { STORAGE_CONNECTION_TEST_TIMEOUT_MS } from '#/constants/upload';
 import { requestClient } from '#/utils/request';
 
 /** Get tenant config group list / 获取企业配置分组列表 */
@@ -55,7 +56,11 @@ export async function testTenantStorageConnectionApi(
   return await requestClient.post<{ errors?: string[]; success: boolean }>(
     '/tenant/configs/storage/test-connection',
     data,
-    options,
+    {
+      ...options,
+      cancelDuplicateRequest: false,
+      timeout: options?.timeout ?? STORAGE_CONNECTION_TEST_TIMEOUT_MS,
+    },
   );
 }
 

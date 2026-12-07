@@ -202,7 +202,10 @@ async def test_tenant_admin_workflow_exposes_activity_in_platform_list() -> None
 @pytest.mark.asyncio
 async def test_tenant_storage_admin_service_rejects_local_admin_override() -> None:
     service = TenantStorageAdminService.__new__(TenantStorageAdminService)
-    service._db = SimpleNamespace(commit=AsyncMock())
+    service._db = SimpleNamespace(
+        commit=AsyncMock(),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+    )
     service._config_service = SimpleNamespace(set_tenant_config=AsyncMock())
 
     with pytest.raises(BusinessException) as exc_info:
@@ -223,7 +226,10 @@ async def test_tenant_storage_admin_service_rejects_local_admin_override() -> No
 @pytest.mark.asyncio
 async def test_tenant_storage_admin_service_persists_and_commits() -> None:
     service = TenantStorageAdminService.__new__(TenantStorageAdminService)
-    service._db = SimpleNamespace(commit=AsyncMock())
+    service._db = SimpleNamespace(
+        commit=AsyncMock(),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+    )
     service._config_service = SimpleNamespace(set_tenant_config=AsyncMock())
 
     await service.update_tenant_storage_config(
@@ -236,7 +242,10 @@ async def test_tenant_storage_admin_service_persists_and_commits() -> None:
         },
     )
 
-    assert service._config_service.set_tenant_config.await_count == 4
+    assert service._config_service.set_tenant_config.await_count == 5
+    service._config_service.set_tenant_config.assert_any_await(
+        tenant_id=12, key="tenant_storage_options", value={}
+    )
     service._db.commit.assert_awaited_once_with()
 
 
