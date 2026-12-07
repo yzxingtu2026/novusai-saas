@@ -40,6 +40,7 @@ import {
   StorageCredentialForm,
   StorageDriverSelector,
 } from '#/components/business/storage-config';
+import { splitStorageOptions } from '#/components/business/storage-config/options';
 import { $t } from '#/locales';
 import { showRequestError } from '#/utils/error-helpers';
 
@@ -59,6 +60,15 @@ const credentials = ref({
   options: {} as Record<string, unknown>,
 });
 const credentialsVersion = ref(0);
+const savedStorageOptions = computed(() => {
+  const current = status.value;
+  const saved =
+    current?.effective_mode === 'custom' &&
+    current.tenant_storage_driver === selectedDriver.value
+      ? current.tenant_storage_options
+      : undefined;
+  return splitStorageOptions(saved);
+});
 
 /** Whether self-config is allowed (both mode 3 switches are on) / 是否可以自主配置（模式 3 的两个开关都打开） */
 const canSelfConfig = computed(() => status.value?.can_self_config ?? false);
@@ -128,7 +138,7 @@ async function loadData() {
     let driversData: StorageDriverInfo[] = [];
     try {
       driversData = await getTenantStorageDriversApi();
-    } catch (error) {
+    } catch (error: unknown) {
       console.error(
         '[TenantStorage] getTenantStorageDriversApi failed:',
         error,
@@ -139,10 +149,6 @@ async function loadData() {
     const statusData = await getTenantStorageStatusApi();
     status.value = statusData;
 
-    // Custom mode: backfill non-sensitive fields (driver/bucket/domain), but start secrets from blank
-    // custom 模式回填非敏感字段（驱动/Bucket/域名），但密钥从空白开始
-    // Backend returns desensitized options (e.g. AK****CD), cannot backfill to password inputs
-    // 后端返回的 options 是脱敏的（如 AK****CD），不能回填到密码输入框
     if (
       statusData.effective_mode === 'custom' &&
       statusData.tenant_storage_driver
@@ -151,7 +157,7 @@ async function loadData() {
       credentials.value = {
         root_path: statusData.tenant_storage_root_path || '',
         base_url: statusData.tenant_storage_base_url || '',
-        options: {}, // Don't backfill secrets, start from blank / 密钥不回填，从空白开始
+        options: savedStorageOptions.value.editable,
       };
     } else {
       // Non-custom mode (platform/admin_override): display-only, no form backfill needed / 非 custom 模式（platform/admin_override）: 仅用于状态展示，不需要回填表单
@@ -162,6 +168,22 @@ async function loadData() {
   } finally {
     loading.value = false;
   }
+}
+
+function onDriverChange(driver: string | undefined) {
+  if (driver === selectedDriver.value) return;
+  selectedDriver.value = driver;
+  const saved =
+    status.value?.effective_mode === 'custom' &&
+    status.value.tenant_storage_driver === driver
+      ? status.value
+      : null;
+  credentials.value = {
+    root_path: saved?.tenant_storage_root_path || '',
+    base_url: saved?.tenant_storage_base_url || '',
+    options: savedStorageOptions.value.editable,
+  };
+  credentialsVersion.value++;
 }
 
 /** Save custom storage config / 保存自定义存储配置 */
@@ -189,10 +211,6 @@ async function onSave() {
   }
   saving.value = true;
   try {
-    // Build save data: skip empty options to avoid overwriting backend secrets
-    // 构建保存数据：如果 options 为空对象则不发送，避免覆盖后端已有的密钥
-    // (loadData doesn't backfill desensitized options, so don't overwrite if tenant didn't re-enter secrets)
-    // （因为 loadData 时不回填脱敏的 options，如果企业没重新填写密钥就不应覆盖）
     const saveData: Record<string, unknown> = {
       tenant_storage_mode: 'custom',
       tenant_storage_driver: selectedDriver.value,
@@ -200,7 +218,11 @@ async function onSave() {
       tenant_storage_base_url: credentials.value.base_url,
     };
     const opts = credentials.value.options;
-    if (opts && Object.keys(opts).length > 0) {
+    if (
+      Object.entries(opts).some(
+        ([key, value]) => value !== savedStorageOptions.value.editable[key],
+      )
+    ) {
       saveData.tenant_storage_options = opts;
     }
     await saveTenantStorageConfigApi(saveData, { showSuccessMessage: true });
@@ -246,7 +268,7 @@ async function onTestConnection() {
         message: messageText,
       };
     }
-  } catch (error) {
+  } catch (error: unknown) {
     showRequestError(error, 'shared.storage.testFailed');
     return {
       success: false,
@@ -396,9 +418,10 @@ onActivated(() => {
             {{ $t('shared.storage.selectDriver') }}
           </div>
           <StorageDriverSelector
-            v-model:value="selectedDriver"
+            :value="selectedDriver"
             :drivers="drivers"
             :show-local="false"
+            @update:value="onDriverChange"
           />
         </div>
 
@@ -409,6 +432,7 @@ onActivated(() => {
           :key="credentialsVersion"
           v-model:value="credentials"
           :driver="selectedDriver || null"
+          :stored-credential-keys="savedStorageOptions.storedCredentialKeys"
         />
       </Card>
     </div>

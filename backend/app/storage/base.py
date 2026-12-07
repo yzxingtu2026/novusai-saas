@@ -103,6 +103,10 @@ class StorageDriver(StorageLoggerMixin):
         """
         self.config = config
 
+    def get_probe_visibility(self) -> StorageVisibility:
+        """Choose the visibility of a synthetic connection-test object."""
+        return StorageVisibility.PRIVATE
+
     async def put(
         self,
         path: str,

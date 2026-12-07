@@ -10,6 +10,7 @@ import type {
 import type { StorageDriverInfo } from '#/types/storage';
 import type { ApiRequestOptions } from '#/utils/request';
 
+import { STORAGE_CONNECTION_TEST_TIMEOUT_MS } from '#/constants/upload';
 import { requestClient } from '#/utils/request';
 
 export interface DnsReadinessIssue {
@@ -94,7 +95,11 @@ export async function testStorageConnectionApi(
   return await requestClient.post<{ errors?: string[]; success: boolean }>(
     '/admin/configs/storage/test-connection',
     data,
-    options,
+    {
+      ...options,
+      cancelDuplicateRequest: false,
+      timeout: options?.timeout ?? STORAGE_CONNECTION_TEST_TIMEOUT_MS,
+    },
   );
 }
 
@@ -143,6 +148,10 @@ export async function testTenantStorageConnectionApi(
   return await requestClient.post<{ errors?: string[]; success: boolean }>(
     `/admin/tenants/${tenantId}/storage-config/test`,
     data,
-    options,
+    {
+      ...options,
+      cancelDuplicateRequest: false,
+      timeout: options?.timeout ?? STORAGE_CONNECTION_TEST_TIMEOUT_MS,
+    },
   );
 }

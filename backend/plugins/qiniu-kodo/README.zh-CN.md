@@ -18,7 +18,9 @@
 | `access_key` | 七牛 AccessKey |
 | `secret_key` | 七牛 SecretKey |
 | `bucket` | Kodo 存储桶名称 |
-| `domain` | 存储桶域名（如 `cdn.example.com`） |
+| `base_url` | 七牛控制台中绑定该桶的下载域名，例如 `https://cdn.example.com` |
+
+用七牛原生驱动时，在「Base URL」填写已绑定到存储桶的下载域名。七牛的 S3 API 地址用于 S3 兼容驱动的 Endpoint URL。私有空间开关应与七牛桶的访问控制一致。重新进入配置页可看到已配置的凭据提示，留空会继续使用当前配置对应的已保存密钥。
 
 ## 架构
 

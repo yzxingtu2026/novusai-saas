@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import io
-import uuid
 from collections.abc import Iterable
 from typing import Any
 
@@ -12,7 +10,6 @@ from app.captcha.registry import registry as captcha_registry
 from app.configs.registry import config_registry
 from app.configs.service import ConfigService
 from app.core.i18n import _, get_locale
-from app.core.response import build_inline_error_result
 from app.enums.config import ConfigScope
 from app.enums.error_code import ErrorCode
 from app.exceptions import BusinessException, NotFoundException
@@ -22,11 +19,30 @@ from app.schemas.system.config import (
     ConfigItemResponse,
     DisplayRuleSchema,
 )
+from app.services.common.storage_credentials import (
+    invalid_storage_parameter,
+    mask_storage_options,
+    merge_storage_options,
+    read_storage_settings,
+    redact_storage_item,
+    validate_qiniu_storage_options,
+)
 from app.services.system.plugin_read_model_service import PluginReadModelService
+from app.services.system.storage_connection_probe_service import (
+    StorageConnectionProbeService,
+)
 from app.services.tenant.tenant_role_option_service import TenantRoleOptionService
 
 _CAPTCHA_PROVIDER_CONFIG_KEYS = {"captcha_provider", "tenant_captcha_provider"}
-_SENSITIVE_KEYWORDS = {"secret", "key", "password", "token"}
+_STORAGE_GROUP = "tenant_storage"
+_STORAGE_GRANT = "tenant_storage_self_config_enabled"
+_STORAGE_CONNECTION_KEYS = {
+    "tenant_storage_mode",
+    "tenant_storage_driver",
+    "tenant_storage_root_path",
+    "tenant_storage_base_url",
+    "tenant_storage_options",
+}
 
 
 def _to_manifest_locale(locale: str) -> str:
@@ -126,25 +142,6 @@ def _inject_captcha_provider_options(
                 }
             )
         break
-
-
-def _mask_sensitive_options(options: dict[str, Any] | None) -> dict[str, Any]:
-    if not options:
-        return {}
-    masked: dict[str, Any] = {}
-    for key, value in options.items():
-        if not isinstance(value, str) or not value:
-            masked[key] = value
-            continue
-        key_lower = key.lower()
-        is_sensitive = any(word in key_lower for word in _SENSITIVE_KEYWORDS)
-        if is_sensitive and len(value) > 4:
-            masked[key] = f"{value[:2]}{'*' * min(len(value) - 4, 8)}{value[-2:]}"
-        elif is_sensitive:
-            masked[key] = "****"
-        else:
-            masked[key] = value
-    return masked
 
 
 class TenantConfigWorkflowService:
@@ -280,6 +277,13 @@ class TenantConfigWorkflowService:
                 message=_("config.group_not_found"),
                 code=ErrorCode.CONFIG_GROUP_NOT_FOUND,
             )
+        if group_code == _STORAGE_GROUP:
+            target_group = {
+                **target_group,
+                "configs": [
+                    redact_storage_item(config) for config in target_group["configs"]
+                ],
+            }
         return self._build_group_response(target_group)
 
     async def update_group_configs(
@@ -298,6 +302,9 @@ class TenantConfigWorkflowService:
                 code=ErrorCode.CONFIG_INVALID_KEYS,
             )
 
+        if group_code == _STORAGE_GROUP:
+            configs = await self._prepare_storage_update(configs, tenant_id=tenant_id)
+
         for key, value in configs.items():
             await self._config_service.set_tenant_config(
                 tenant_id=tenant_id,
@@ -310,38 +317,15 @@ class TenantConfigWorkflowService:
     async def get_storage_status(self, tenant_id: int) -> dict[str, Any]:
         from app.services.common.storage_config_resolver import StorageConfigResolver
 
-        resolver = StorageConfigResolver(self._db)
-        effective_mode = await resolver.get_storage_mode(tenant_id)
-
-        tenant_self_config_enabled = await self._config_service.get_tenant_config(
-            tenant_id,
-            "tenant_storage_self_config_enabled",
-            default=False,
-        )
-        tenant_mode = await self._config_service.get_tenant_config(
-            tenant_id,
-            "tenant_storage_mode",
-            default="platform",
-        )
-        tenant_driver = await self._config_service.get_tenant_config(
-            tenant_id,
-            "tenant_storage_driver",
-            default=None,
-        )
-        tenant_root_path = await self._config_service.get_tenant_config(
-            tenant_id,
-            "tenant_storage_root_path",
-            default="",
-        )
-        tenant_base_url = await self._config_service.get_tenant_config(
-            tenant_id,
-            "tenant_storage_base_url",
-            default="",
-        )
-        tenant_options = await self._config_service.get_tenant_config(
-            tenant_id,
-            "tenant_storage_options",
-            default={},
+        current = await self._read_storage_settings(tenant_id)
+        tenant_self_config_enabled = current[_STORAGE_GRANT]
+        tenant_mode = current["tenant_storage_mode"]
+        tenant_driver = current["tenant_storage_driver"]
+        tenant_root_path = current["tenant_storage_root_path"]
+        tenant_base_url = current["tenant_storage_base_url"]
+        tenant_options = current["tenant_storage_options"]
+        effective_mode = StorageConfigResolver.get_effective_storage_mode(
+            tenant_mode, tenant_self_config_enabled, tenant_driver
         )
 
         if effective_mode == "platform":
@@ -365,7 +349,7 @@ class TenantConfigWorkflowService:
             )
             response_data["tenant_storage_root_path"] = str(tenant_root_path)
             response_data["tenant_storage_base_url"] = str(tenant_base_url)
-            response_data["tenant_storage_options"] = _mask_sensitive_options(
+            response_data["tenant_storage_options"] = mask_storage_options(
                 tenant_options or {}
             )
         else:
@@ -376,32 +360,52 @@ class TenantConfigWorkflowService:
 
         return response_data
 
-    async def save_storage_config(
-        self, *, data: dict[str, Any], tenant_id: int
-    ) -> None:
-        tenant_enabled = await self._config_service.get_tenant_config(
-            tenant_id,
-            "tenant_storage_self_config_enabled",
-            default=False,
+    async def _read_storage_settings(
+        self, tenant_id: int, *, for_update: bool = False
+    ) -> dict[str, Any]:
+        return await read_storage_settings(
+            self._db,
+            tenant_id=tenant_id,
+            group_code=_STORAGE_GROUP,
+            keys=_STORAGE_CONNECTION_KEYS | {_STORAGE_GRANT},
+            for_update=for_update,
         )
-        if not tenant_enabled:
+
+    async def _prepare_storage_update(
+        self, data: dict[str, Any], *, tenant_id: int
+    ) -> dict[str, Any]:
+        if _STORAGE_GRANT in data:
+            raise BusinessException(
+                message=_("config.storage.self_config_not_enabled"),
+                code=ErrorCode.FORBIDDEN,
+            )
+        if not _STORAGE_CONNECTION_KEYS.intersection(data):
+            return dict(data)
+
+        current = await self._read_storage_settings(tenant_id, for_update=True)
+        if not current[_STORAGE_GRANT]:
             raise BusinessException(
                 message=_("config.storage.self_config_not_enabled"),
                 code=ErrorCode.FORBIDDEN,
             )
 
-        driver = data.get("tenant_storage_driver")
-        if not driver:
-            raise BusinessException(
-                message=_("error.common.invalid_parameter"),
-                code=ErrorCode.INVALID_PARAMETER,
-            )
-        root_path = data.get("tenant_storage_root_path", "")
-        if not root_path or not str(root_path).strip():
-            raise BusinessException(
-                message=_("error.common.invalid_parameter"),
-                code=ErrorCode.INVALID_PARAMETER,
-            )
+        updated = {**current, **data}
+        mode = updated["tenant_storage_mode"]
+        if not isinstance(mode, str) or mode not in {"platform", "custom"}:
+            raise invalid_storage_parameter()
+        driver = updated["tenant_storage_driver"]
+        root_path = updated["tenant_storage_root_path"]
+        if "tenant_storage_driver" in data and (
+            not isinstance(driver, str) or not driver
+        ):
+            raise invalid_storage_parameter()
+        if mode == "custom" and (
+            not isinstance(driver, str)
+            or not driver
+            or not isinstance(root_path, str)
+            or not root_path.strip()
+        ):
+            raise invalid_storage_parameter()
         if driver == "local":
             raise BusinessException(
                 message=_("config.storage.local_not_allowed_for_tenant"),
@@ -412,25 +416,52 @@ class TenantConfigWorkflowService:
             "platform_storage_allowed_custom_drivers",
             default=["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"],
         )
-        if isinstance(allowed, list) and driver not in allowed:
+        if (mode == "custom" or "tenant_storage_driver" in data) and (
+            not isinstance(allowed, list) or driver not in allowed
+        ):
             raise BusinessException(
                 message=_("config.storage.driver_not_allowed"),
                 code=ErrorCode.INVALID_PARAMETER,
             )
 
-        config_map = {
-            "tenant_storage_mode": "tenant_storage_mode",
-            "tenant_storage_driver": "tenant_storage_driver",
-            "tenant_storage_root_path": "tenant_storage_root_path",
-            "tenant_storage_base_url": "tenant_storage_base_url",
-            "tenant_storage_options": "tenant_storage_options",
-        }
-        for field, config_key in config_map.items():
-            if field in data:
+        prepared = dict(data)
+        same_custom_driver = (
+            current["tenant_storage_mode"] == mode == "custom"
+            and current["tenant_storage_driver"] == driver
+        )
+        if "tenant_storage_options" in prepared:
+            options = prepared["tenant_storage_options"]
+            if not isinstance(options, dict):
+                raise invalid_storage_parameter()
+            prepared["tenant_storage_options"] = merge_storage_options(
+                current["tenant_storage_options"] if same_custom_driver else None,
+                options,
+            )
+        elif mode == "custom" and not same_custom_driver:
+            # Platform-assigned or other-driver credentials are not tenant input.
+            prepared["tenant_storage_options"] = {}
+        if mode == "custom":
+            validate_qiniu_storage_options(
+                driver,
+                updated["tenant_storage_base_url"],
+                prepared.get(
+                    "tenant_storage_options", current["tenant_storage_options"]
+                ),
+            )
+        return prepared
+
+    async def save_storage_config(
+        self, *, data: dict[str, Any], tenant_id: int
+    ) -> None:
+        # The dedicated endpoint is a custom-storage command; omitted fields
+        # retain the existing same-driver custom configuration.
+        prepared = await self._prepare_storage_update(
+            {**data, "tenant_storage_mode": "custom"}, tenant_id=tenant_id
+        )
+        for key, value in prepared.items():
+            if key in _STORAGE_CONNECTION_KEYS:
                 await self._config_service.set_tenant_config(
-                    tenant_id=tenant_id,
-                    key=config_key,
-                    value=data[field],
+                    tenant_id=tenant_id, key=key, value=value
                 )
 
         await self._db.commit()
@@ -444,15 +475,8 @@ class TenantConfigWorkflowService:
         root_path: str,
         tenant_id: int,
     ) -> dict[str, Any]:
-        from app.storage import storage_manager
-        from app.storage.base import StorageConfig
-
-        tenant_enabled = await self._config_service.get_tenant_config(
-            tenant_id,
-            "tenant_storage_self_config_enabled",
-            default=False,
-        )
-        if not tenant_enabled:
+        current = await self._read_storage_settings(tenant_id)
+        if not current[_STORAGE_GRANT]:
             raise BusinessException(
                 message=_("config.storage.self_config_not_enabled"),
                 code=ErrorCode.FORBIDDEN,
@@ -467,37 +491,26 @@ class TenantConfigWorkflowService:
             "platform_storage_allowed_custom_drivers",
             default=["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"],
         )
-        if isinstance(allowed, list) and driver not in allowed:
+        if not isinstance(allowed, list) or driver not in allowed:
             raise BusinessException(
                 message=_("config.storage.driver_not_allowed"),
                 code=ErrorCode.INVALID_PARAMETER,
             )
 
-        try:
-            storage_config = StorageConfig(
-                driver=driver,
-                root_path=root_path or config.get("bucket", "test"),
-                base_url=base_url or None,
-                options=config,
-            )
-            driver_instance = storage_manager.get_driver(storage_config)
-            test_key = f".novusai-test/{uuid.uuid4().hex[:8]}.txt"
-            test_content = io.BytesIO(b"NovusAI tenant storage test")
-            await driver_instance.put(test_key, test_content, mime_type="text/plain")
-            exists = await driver_instance.exists(test_key)
-            if not exists:
-                return build_inline_error_result(
-                    _("config.storage.test_file_not_found")
-                )
-            await driver_instance.delete(test_key)
-            return {"success": True}
-        except BusinessException:
-            raise
-        except Exception as exc:
-            return build_inline_error_result(
-                exc,
-                fallback_message=_("common.server_error"),
-            )
+        saved_options = current["tenant_storage_options"]
+        reusable_options = (
+            saved_options
+            if current["tenant_storage_mode"] == "custom"
+            and current["tenant_storage_driver"] == driver
+            and isinstance(saved_options, dict)
+            else {}
+        )
+        return await StorageConnectionProbeService.test(
+            driver=driver,
+            root_path=root_path,
+            base_url=base_url,
+            options=merge_storage_options(reusable_options, config),
+        )
 
     async def list_storage_drivers(self) -> list[dict[str, Any]]:
         from app.storage import storage_manager

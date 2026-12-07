@@ -142,23 +142,26 @@ class StorageConfigResolver:
             default="platform",
         )
         mode = str(mode)
-
+        tenant_enabled = False
+        driver = None
         if mode == "custom":
             tenant_enabled = await self._config_service.get_tenant_config(
                 tenant_id, "tenant_storage_self_config_enabled", default=False
             )
-            if tenant_enabled:
-                return "custom"
-            return "platform"
-
         if mode == "admin_override":
             driver = await self._config_service.get_tenant_config(
                 tenant_id, "tenant_storage_driver", default=None
             )
-            if driver:
-                return "admin_override"
-            return "platform"
+        return self.get_effective_storage_mode(mode, tenant_enabled, driver)
 
+    @staticmethod
+    def get_effective_storage_mode(
+        mode: object, tenant_enabled: object, driver: object
+    ) -> str:
+        if mode == "custom" and tenant_enabled:
+            return "custom"
+        if mode == "admin_override" and driver:
+            return "admin_override"
         return "platform"
 
     async def resolve_platform_config(self) -> StorageConfig:

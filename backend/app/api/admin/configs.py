@@ -18,7 +18,7 @@ from app.configs.service import ConfigService
 from app.core.base_controller import GlobalController
 from app.core.deps import ActiveAdmin, DbSession
 from app.core.i18n import _
-from app.core.response import build_inline_error_result, success
+from app.core.response import success
 from app.enums.config import ConfigScope
 from app.enums.error_code import ErrorCode
 from app.enums.rbac import PermissionScope
@@ -34,6 +34,10 @@ from app.schemas.system.config import (
     ConfigGroupResponse,
     ConfigItemResponse,
     DisplayRuleSchema,
+)
+from app.services.common.storage_credentials import redact_storage_item
+from app.services.system.platform_storage_config_service import (
+    PlatformStorageConfigService,
 )
 
 
@@ -222,6 +226,8 @@ class AdminConfigController(GlobalController):
             )
 
             # 转换响应 / Convert response
+            if group_code == "platform_storage":
+                raw_configs = [redact_storage_item(config) for config in raw_configs]
             configs = [_translate_config_item(c) for c in raw_configs]
 
             return success(
@@ -303,6 +309,9 @@ class AdminConfigController(GlobalController):
 
                 await validate_platform_ssl_config_patch(configs)
 
+            if group_code == "platform_storage":
+                configs = await PlatformStorageConfigService(db).prepare_update(configs)
+
             # 更新配置 / Update configs
             config_service = ConfigService(db)
             for key, value in configs.items():
@@ -328,6 +337,8 @@ class AdminConfigController(GlobalController):
                 unavailable_label_key="config.platform.captcha_provider.unavailable_option",
             )
 
+            if group_code == "platform_storage":
+                raw_configs = [redact_storage_item(config) for config in raw_configs]
             configs = (
                 [_translate_config_item(c) for c in raw_configs] if target_group else []
             )
@@ -367,6 +378,7 @@ class AdminConfigController(GlobalController):
         @action_update("action.platform_config.update")
         async def test_storage_connection(
             request: Request,
+            db: DbSession,
             current_admin: ActiveAdmin,
             driver: str = Body(..., embed=True),
             root_path: str = Body("", embed=True),
@@ -381,45 +393,14 @@ class AdminConfigController(GlobalController):
 
             权限 / Permission: platform_config:update
             """
-            import io
-            import uuid
-
-            from app.storage import storage_manager
-            from app.storage.base import StorageConfig
-
-            try:
-                sc = StorageConfig(
+            return success(
+                data=await PlatformStorageConfigService(db).test_connection(
                     driver=driver,
-                    root_path=root_path or config.get("bucket", "test"),
-                    base_url=base_url or None,
+                    root_path=root_path,
+                    base_url=base_url,
                     options=config,
                 )
-                drv = storage_manager.get_driver(sc)
-
-                test_key = f".novusai-test/{uuid.uuid4().hex[:8]}.txt"
-                test_content = io.BytesIO(b"NovusAI storage connection test")
-
-                await drv.put(
-                    test_key,
-                    test_content,
-                    mime_type="text/plain",
-                )
-                exists = await drv.exists(test_key)
-                if not exists:
-                    return success(
-                        data=build_inline_error_result(
-                            _("config.storage.test_file_not_found"),
-                        )
-                    )
-                await drv.delete(test_key)
-                return success(data={"success": True})
-            except Exception as e:
-                return success(
-                    data=build_inline_error_result(
-                        e,
-                        fallback_message=_("common.server_error"),
-                    )
-                )
+            )
 
         @router.get("/storage/drivers", summary="获取可用存储驱动列表")
         @action_read("action.platform_config.read")

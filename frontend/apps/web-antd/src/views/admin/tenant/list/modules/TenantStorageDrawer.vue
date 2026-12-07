@@ -12,7 +12,7 @@
  */
 import type { StorageDriverInfo } from '#/types/storage';
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
@@ -38,6 +38,7 @@ import {
   StorageCredentialForm,
   StorageDriverSelector,
 } from '#/components/business/storage-config';
+import { splitStorageOptions } from '#/components/business/storage-config/options';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
 
@@ -60,6 +61,12 @@ const credentials = ref({
   options: {} as Record<string, unknown>,
 });
 const credentialsVersion = ref(0);
+const storedDriver = ref<string>();
+const savedCredentials = ref<null | typeof credentials.value>(null);
+const savedCredentialKeys = ref<string[]>([]);
+const storedCredentialKeys = computed(() =>
+  selectedDriver.value === storedDriver.value ? savedCredentialKeys.value : [],
+);
 const { hasAccessByCodes } = useAccess();
 const canReadPlatformStorageDrivers = hasAccessByCodes([
   'platform_config:read',
@@ -94,7 +101,10 @@ async function loadData() {
     storageMode.value =
       (configData.tenant_storage_mode as string) || 'platform';
     const savedDriver =
-      (configData.tenant_storage_driver as string) || undefined;
+      storageMode.value === 'admin_override'
+        ? (configData.tenant_storage_driver as string) || undefined
+        : undefined;
+    storedDriver.value = savedDriver;
 
     // If saved driver's plugin is not available, clear selection / 插件不可用时清空已选驱动
     const driverInfo = driversData.find(
@@ -103,16 +113,36 @@ async function loadData() {
     selectedDriver.value =
       driverInfo && driverInfo.is_available ? savedDriver : undefined;
 
-    credentials.value = {
-      root_path: (configData.tenant_storage_root_path as string) || '',
-      base_url: (configData.tenant_storage_base_url as string) || '',
-      options:
-        (configData.tenant_storage_options as Record<string, unknown>) || {},
+    const saved = splitStorageOptions(
+      savedDriver
+        ? (configData.tenant_storage_options as Record<string, unknown>)
+        : undefined,
+    );
+    savedCredentialKeys.value = saved.storedCredentialKeys;
+    savedCredentials.value = {
+      root_path: savedDriver
+        ? (configData.tenant_storage_root_path as string) || ''
+        : '',
+      base_url: savedDriver
+        ? (configData.tenant_storage_base_url as string) || ''
+        : '',
+      options: saved.editable,
     };
+    credentials.value = savedCredentials.value;
     credentialsVersion.value++;
   } finally {
     loading.value = false;
   }
+}
+
+function onDriverChange(driver: string | undefined) {
+  if (driver === selectedDriver.value) return;
+  selectedDriver.value = driver;
+  credentials.value =
+    driver === storedDriver.value && savedCredentials.value
+      ? savedCredentials.value
+      : { root_path: '', base_url: '', options: {} };
+  credentialsVersion.value++;
 }
 
 async function onSave() {
@@ -137,22 +167,14 @@ async function onSave() {
       tenantId.value,
       {
         tenant_storage_mode: storageMode.value,
-        tenant_storage_driver:
-          storageMode.value === 'admin_override'
-            ? selectedDriver.value || null
-            : null,
-        tenant_storage_root_path:
-          storageMode.value === 'admin_override'
-            ? credentials.value.root_path
-            : '',
-        tenant_storage_base_url:
-          storageMode.value === 'admin_override'
-            ? credentials.value.base_url
-            : '',
-        tenant_storage_options:
-          storageMode.value === 'admin_override'
-            ? credentials.value.options
-            : {},
+        ...(storageMode.value === 'admin_override'
+          ? {
+              tenant_storage_driver: selectedDriver.value,
+              tenant_storage_root_path: credentials.value.root_path,
+              tenant_storage_base_url: credentials.value.base_url,
+              tenant_storage_options: credentials.value.options,
+            }
+          : {}),
         tenant_storage_self_config_enabled: isSelfConfig,
       },
       { showSuccessMessage: true },
@@ -238,7 +260,8 @@ defineExpose({ open });
         <template v-if="storageMode === 'admin_override'">
           <FormItem :label="$t('shared.storage.selectDriver')">
             <StorageDriverSelector
-              v-model:value="selectedDriver"
+              :value="selectedDriver"
+              @update:value="onDriverChange"
               :drivers="drivers"
               :show-local="false"
             />
@@ -248,6 +271,7 @@ defineExpose({ open });
             :key="credentialsVersion"
             v-model:value="credentials"
             :driver="selectedDriver || null"
+            :stored-credential-keys="storedCredentialKeys"
           />
 
           <!-- 测试连接 -->

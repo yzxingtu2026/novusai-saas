@@ -10,7 +10,7 @@
  * Shared between admin and tenant storage config pages.
  * 管理端和企业端存储配置页面共用。
  */
-import { computed, nextTick, reactive, watch } from 'vue';
+import { computed, reactive, watch } from 'vue';
 
 import { Form, FormItem, Input, InputPassword, Switch } from 'ant-design-vue';
 
@@ -22,10 +22,12 @@ const props = withDefaults(
   defineProps<{
     disabled?: boolean;
     driver: null | string;
+    storedCredentialKeys?: string[];
     value?: CredentialValue;
   }>(),
   {
     disabled: false,
+    storedCredentialKeys: () => [],
     value: () => ({ root_path: '', base_url: '', options: {} }),
   },
 );
@@ -43,7 +45,6 @@ interface CredentialValue {
 type CredentialFieldValue = boolean | number | string | undefined;
 
 const formState = reactive<Record<string, CredentialFieldValue>>({});
-let isSyncingFromProps = false;
 
 function getTextFieldValue(key: string): number | string | undefined {
   const value = formState[key];
@@ -52,6 +53,32 @@ function getTextFieldValue(key: string): number | string | undefined {
 
 function setCredentialFieldValue(key: string, value: CredentialFieldValue) {
   formState[key] = value;
+  const { root_path, base_url, ...rest } = formState;
+  const options = Object.fromEntries(
+    Object.entries(rest).filter(([fieldKey, optionValue]) => {
+      const field = fieldsByDriver.value.find((item) => item.key === fieldKey);
+      return (
+        field &&
+        optionValue !== undefined &&
+        (optionValue !== '' || field.type === 'text')
+      );
+    }),
+  );
+  emit('update:value', {
+    root_path: (root_path as string) || '',
+    base_url: (base_url as string) || '',
+    options,
+  });
+}
+
+function getFieldHint(key: string) {
+  if (props.storedCredentialKeys.includes(key)) {
+    return $t('shared.storage.field.credentialConfigured');
+  }
+  if (props.driver === 'qiniu-kodo' && key === 'base_url') {
+    return $t('shared.storage.field.qiniuDownloadDomainHint');
+  }
+  return undefined;
 }
 
 // Sync external props.value → internal formState / 同步外部 props.value → 内部 formState
@@ -59,7 +86,6 @@ watch(
   () => props.value,
   (val) => {
     if (!val) return;
-    isSyncingFromProps = true;
     // Clean up old keys in formState that no longer belong to new value, prevent stale state / 先清理 formState 中不再属于新值的旧 key，防止脏状态残留
     const newKeys = new Set([
       'base_url',
@@ -84,38 +110,14 @@ watch(
         formState[k] = v;
       }
     });
-    nextTick(() => {
-      isSyncingFromProps = false;
-    });
   },
   { immediate: true, deep: true },
-);
-
-// Auto emit when user edits fields (driven by v-model formState changes) / 用户编辑字段时自动向外 emit（由 v-model 驱动 formState 变化）
-watch(
-  formState,
-  () => {
-    if (isSyncingFromProps) return;
-    const { root_path, base_url, ...rest } = formState;
-    const options: Record<string, unknown> = {};
-    Object.keys(rest).forEach((k) => {
-      if (rest[k] !== undefined && rest[k] !== '') {
-        options[k] = rest[k];
-      }
-    });
-    emit('update:value', {
-      root_path: (root_path as string) || '',
-      base_url: (base_url as string) || '',
-      options,
-    });
-  },
-  { deep: true },
 );
 
 interface FieldDef {
   key: string;
   label: string;
-  type: 'boolean' | 'password' | 'text';
+  type: 'access-key' | 'boolean' | 'password' | 'text';
   required?: boolean;
   placeholder?: string;
 }
@@ -136,6 +138,7 @@ const fieldsByDriver = computed<FieldDef[]>(() => {
       key: 'base_url',
       label: 'shared.storage.field.baseUrl',
       type: 'text',
+      required: d === 'qiniu-kodo',
       placeholder: 'https://cdn.example.com',
     },
   ];
@@ -146,7 +149,7 @@ const fieldsByDriver = computed<FieldDef[]>(() => {
       {
         key: 'access_key_id',
         label: 'shared.storage.field.accessKeyId',
-        type: 'text',
+        type: 'access-key',
         required: true,
       },
       {
@@ -181,7 +184,7 @@ const fieldsByDriver = computed<FieldDef[]>(() => {
       {
         key: 'access_key_id',
         label: 'shared.storage.field.accessKeyId',
-        type: 'text',
+        type: 'access-key',
         required: true,
       },
       {
@@ -216,7 +219,7 @@ const fieldsByDriver = computed<FieldDef[]>(() => {
       {
         key: 'access_key',
         label: 'shared.storage.field.accessKeyId',
-        type: 'text',
+        type: 'access-key',
         required: true,
       },
       {
@@ -244,7 +247,7 @@ const fieldsByDriver = computed<FieldDef[]>(() => {
       {
         key: 'secret_id',
         label: 'shared.storage.field.secretId',
-        type: 'text',
+        type: 'access-key',
         required: true,
       },
       {
@@ -275,15 +278,11 @@ const fieldsByDriver = computed<FieldDef[]>(() => {
 watch(
   () => props.driver,
   () => {
-    isSyncingFromProps = true;
     const validKeys = new Set(fieldsByDriver.value.map((f) => f.key));
     Object.keys(formState).forEach((key) => {
       if (!validKeys.has(key)) {
         delete formState[key];
       }
-    });
-    nextTick(() => {
-      isSyncingFromProps = false;
     });
   },
 );
@@ -292,7 +291,11 @@ watch(
 <template>
   <Form layout="vertical" :disabled="disabled" autocomplete="off">
     <template v-for="field in fieldsByDriver" :key="field.key">
-      <FormItem :label="$t(field.label)" :required="field.required">
+      <FormItem
+        :label="$t(field.label)"
+        :required="field.required"
+        :extra="getFieldHint(field.key)"
+      >
         <Switch
           v-if="field.type === 'boolean'"
           :checked="Boolean(formState[field.key])"

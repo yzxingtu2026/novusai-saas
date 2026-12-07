@@ -24,6 +24,7 @@ from app.storage.base import (
     StorageVisibility,
     UploadResult,
 )
+from app.storage.qiniu_download_domain import qiniu_download_url_error
 
 if TYPE_CHECKING:
     from app.utils.image import ImageProcessParams
@@ -93,7 +94,7 @@ class KodoStorageDriver(StorageDriver):
         super().__init__(config)
         sdk = _require_qiniu_sdk()
         options = config.options or {}
-        self.bucket_name = options.get("bucket") or config.root_path
+        self.bucket_name = config.root_path or options.get("bucket")
         ak = options.get("access_key")
         sk = options.get("secret_key")
         missing = []
@@ -117,6 +118,11 @@ class KodoStorageDriver(StorageDriver):
     def _key(self, path: str) -> str:
         clean = path.lstrip("/")
         return f"{self.prefix}/{clean}" if self.prefix else clean
+
+    def get_probe_visibility(self) -> StorageVisibility:
+        return (
+            StorageVisibility.PRIVATE if self.is_private else StorageVisibility.PUBLIC
+        )
 
     def _validate_visibility(self, visibility: StorageVisibility) -> None:
         if self.is_private and visibility != StorageVisibility.PRIVATE:
@@ -143,6 +149,7 @@ class KodoStorageDriver(StorageDriver):
         metadata: dict | None = None,
     ) -> UploadResult:
         self._validate_visibility(visibility)
+        url = await self.get_url(path, visibility=visibility)
         key = self._key(path)
         final_mime_type = (
             mime_type or mimetypes.guess_type(path)[0] or "application/octet-stream"
@@ -168,13 +175,15 @@ class KodoStorageDriver(StorageDriver):
                     token,
                     key,
                     tmp,
-                    size,
+                    file_name=path.rsplit("/", 1)[-1],
+                    data_size=size,
                     params=upload_params,
                     mime_type=final_mime_type,
                 )
             if info.status_code != 200:
                 raise StorageError(
-                    message=f"Qiniu upload failed: {info.error} (status={info.status_code})",
+                    message=_("config.storage.qiniu_upload_failed"),
+                    data={"provider_status": info.status_code},
                 )
             return size, file_hash
 
@@ -182,7 +191,7 @@ class KodoStorageDriver(StorageDriver):
         self.logger.debug("put {} ({} bytes)", path, size)
         return UploadResult(
             path=path,
-            url=await self.get_url(path, visibility=visibility),
+            url=url,
             size=size,
             hash=file_hash,
             mime_type=final_mime_type,
@@ -202,9 +211,14 @@ class KodoStorageDriver(StorageDriver):
         except (StorageNotFoundError, StorageError):
             raise
         except httpx.HTTPStatusError as exc:
-            raise StorageError(message=str(exc)) from exc
-        except httpx.RequestError as exc:
-            raise StorageError(message=str(exc)) from exc
+            raise StorageError(
+                message=_("config.storage.qiniu_download_failed"),
+                data={"provider_status": exc.response.status_code},
+            ) from None
+        except httpx.RequestError:
+            raise StorageError(
+                message=_("config.storage.qiniu_download_failed")
+            ) from None
 
     async def delete(self, path: str) -> bool:
         key = self._key(path)
@@ -227,10 +241,23 @@ class KodoStorageDriver(StorageDriver):
         key = self._key(path)
 
         def _exists() -> bool:
-            ret, info = self.bucket_manager.stat(self.bucket_name, key)
-            return info.status_code == 200
+            _, info = self.bucket_manager.stat(self.bucket_name, key)
+            if info.status_code == 612:
+                return False
+            if info.status_code != 200:
+                raise StorageError(data={"provider_status": info.status_code})
+            return True
 
         return await anyio.to_thread.run_sync(_exists)
+
+    def _require_download_base_url(self) -> str:
+        base_url = self.base_url or ""
+        if reason := qiniu_download_url_error(base_url):
+            raise StorageConfigError(
+                message=_(f"config.storage.{reason}"),
+                data={"reason": reason},
+            )
+        return base_url
 
     async def get_url(
         self,
@@ -239,11 +266,7 @@ class KodoStorageDriver(StorageDriver):
         visibility: StorageVisibility | None = None,
     ) -> str:
         key = self._key(path)
-        if not self.base_url:
-            raise StorageConfigError(
-                message="Qiniu Kodo base_url is required for URL generation",
-            )
-        base = f"{self.base_url}/{key}"
+        base = f"{self._require_download_base_url()}/{key}"
         if self.is_private or (visibility and visibility == StorageVisibility.PRIVATE):
             return self.auth.private_download_url(base, expires=expires)
         return base
@@ -360,12 +383,8 @@ class KodoStorageDriver(StorageDriver):
             return await self.get_url(path, expires=expires, visibility=visibility)
 
         key = self._key(path)
-        if not self.base_url:
-            raise StorageConfigError(
-                message="Qiniu Kodo base_url is required for image processing",
-            )
         process_str = self._build_kodo_process_params(params)
-        base = f"{self.base_url}/{key}?{process_str}"
+        base = f"{self._require_download_base_url()}/{key}?{process_str}"
         if self.is_private or (visibility and visibility == StorageVisibility.PRIVATE):
             return self.auth.private_download_url(base, expires=expires)
         return base

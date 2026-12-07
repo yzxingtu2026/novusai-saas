@@ -138,4 +138,5 @@ def test_storage_routes_delegate_to_service(monkeypatch) -> None:
         root_path="bucket",
         base_url="",
         config={"region": "us-east-1"},
+        tenant_id=7,
     )
