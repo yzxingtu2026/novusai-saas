@@ -102,7 +102,7 @@ const { Grid, FormDrawer, gridApi, onRefresh } = useCrudPage<AIProviderInfo>({
   nameField: 'name',
   defaultSort: 'sort_order',
   rowHeight: 84,
-  recycleBin: true,
+  recycleBin: { globalModule: 'ai_providers' },
   createPermission: 'ai_provider:create',
 });
 

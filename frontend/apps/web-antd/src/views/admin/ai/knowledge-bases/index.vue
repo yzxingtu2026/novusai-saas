@@ -238,6 +238,8 @@ function onDetailSuccess() {
     <RecycleBinDrawer
       ref="recycleBinRef"
       resource="/admin/ai/knowledge-bases"
+      permission="ai_knowledge_base:recycle_bin"
+      global-module="knowledge_bases"
       @restored="loadList"
     />
 

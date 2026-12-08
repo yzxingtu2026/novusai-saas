@@ -4,6 +4,10 @@
 
 from typing import Any
 
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
+
 from app.core.base_service import GlobalService, TenantService
 from app.core.i18n import _
 from app.core.logging import LogManager
@@ -20,6 +24,50 @@ from app.services.ai.retired_skill_guard import (
 )
 
 logger = LogManager.get_logger("ai")
+_STORAGE_CLEANUP_KEY = "pending_skill_package_storage_cleanup"
+
+
+def _clean_committed_storage(session: Session) -> None:
+    transaction = session.get_nested_transaction() or session.get_transaction()
+    pending = session.info[_STORAGE_CLEANUP_KEY]
+    package_ids = pending.pop(transaction, set())
+    if transaction is not None and transaction.parent is not None:
+        pending.setdefault(transaction.parent, set()).update(package_ids)
+        return
+    if not package_ids:
+        return
+
+    from app.ai.skills.packaging import cleanup_skill_storage
+
+    for package_id in package_ids:
+        try:
+            cleanup_skill_storage(package_id)
+        except (OSError, ValueError) as exc:
+            logger.error(
+                "Committed skill package storage cleanup failed: package_id={} error_type={}",
+                package_id,
+                type(exc).__name__,
+            )
+
+
+def _discard_ended_transaction(
+    session: Session, transaction: SessionTransaction
+) -> None:
+    session.info[_STORAGE_CLEANUP_KEY].pop(transaction, None)
+
+
+def _schedule_storage_cleanup(db: AsyncSession, package_id: int) -> None:
+    """Retain package files until the root transaction commits its row deletion."""
+    session = db.sync_session
+    transaction = session.get_nested_transaction() or session.get_transaction()
+    if transaction is None:
+        raise RuntimeError("Skill package storage cleanup requires an open transaction")
+    if _STORAGE_CLEANUP_KEY not in session.info:
+        session.info[_STORAGE_CLEANUP_KEY] = {}
+        event.listen(session, "after_commit", _clean_committed_storage)
+        event.listen(session, "after_transaction_end", _discard_ended_transaction)
+    pending = session.info[_STORAGE_CLEANUP_KEY]
+    pending.setdefault(transaction, set()).add(package_id)
 
 
 def _ensure_not_retired_online_search_package(data: dict[str, Any]) -> None:
@@ -176,12 +224,8 @@ class SkillPackageService(TenantService[SkillPackage, SkillPackageRepository]):
         """恢复后：级联恢复技能包下的技能 / After restore: cascade restore skills."""
         await self.repo.cascade_restore_skills(instance.id)
 
-    async def _before_permanent_delete(self, id: int) -> None:
-        """永久删除前：清理磁盘存储文件 + 残留绑定 / Before permanent delete: cleanup storage and bindings."""
-        await super()._before_permanent_delete(id)
-        from app.ai.skills.packaging import cleanup_skill_storage
-
-        cleanup_skill_storage(id)
+    async def _after_permanent_delete(self, id: int) -> None:
+        _schedule_storage_cleanup(self.db, id)
 
     async def get_with_skill_count(self, package_id: int) -> dict | None:
         """获取技能包详情及其技能数量 / Get package detail with skill count."""
@@ -314,12 +358,8 @@ class AdminSkillPackageService(
         """恢复后：级联恢复技能包下的技能 / After restore: cascade restore skills."""
         await self.repo.cascade_restore_skills(instance.id)
 
-    async def _before_permanent_delete(self, id: int) -> None:
-        """永久删除前：清理磁盘存储文件 + 残留绑定 / Before permanent delete: cleanup storage and bindings."""
-        await super()._before_permanent_delete(id)
-        from app.ai.skills.packaging import cleanup_skill_storage
-
-        cleanup_skill_storage(id)
+    async def _after_permanent_delete(self, id: int) -> None:
+        _schedule_storage_cleanup(self.db, id)
 
     async def get_with_skill_count(self, package_id: int) -> dict | None:
         """获取技能包详情及其技能数量 / Get package detail with skill count."""

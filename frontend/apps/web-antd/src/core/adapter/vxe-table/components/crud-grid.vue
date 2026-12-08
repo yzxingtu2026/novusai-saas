@@ -231,6 +231,8 @@ function handleRefresh() {
           <Badge :count="props.recycleBinCount" :offset="[-4, 4]" size="small">
             <button
               class="ml-2 flex size-8 items-center justify-center rounded-lg border border-border/60 bg-background text-muted-foreground transition-all hover:border-destructive/30 hover:text-destructive"
+              :aria-label="$t('common.recycleBin.title')"
+              type="button"
               @click="props.onRecycleBin"
             >
               <IconifyIcon icon="lucide:trash-2" class="size-3.5" />

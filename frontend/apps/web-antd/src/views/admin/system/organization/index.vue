@@ -10,6 +10,7 @@ import { Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
 
 import {
+  Badge,
   Button,
   Card,
   Empty,
@@ -20,6 +21,7 @@ import {
   Tooltip,
 } from 'ant-design-vue';
 
+import { RecycleBinDrawer } from '#/adapter/vxe-table/components';
 import {
   deleteOrganizationNodeApi,
   getOrganizationNodeDetailApi,
@@ -36,11 +38,18 @@ import { OrgTreeNode, useOrgTree } from '#/components/business/org-tree';
 import { NODE_TYPE_CONFIG } from '#/components/business/org-tree/types';
 import { PermissionPreview } from '#/components/business/permission-preview';
 import { $t } from '#/locales';
+import { useAccess } from '#/utils/access';
 import IdentityTrigger from '#/views/_shared/identity/IdentityTrigger.vue';
 
 import { createAdminIdentityModel } from '../../_shared/identity';
 
 defineOptions({ name: 'SystemOrganization' });
+
+const { hasAccessByCodes } = useAccess();
+const canUseRecycleBin = computed(() =>
+  hasAccessByCodes(['organization:recycle_bin']),
+);
+const recycleBin = ref<InstanceType<typeof RecycleBinDrawer> | null>(null);
 
 const {
   treeData,
@@ -204,6 +213,7 @@ async function handleDeleteNode(node: OrgNodeInfo | OrgTreeNodeData) {
     await deleteOrganizationNodeApi(node.id);
     message.success($t('admin.system.organization.messages.deleteSuccess'));
     removeNode(node.id);
+    void recycleBin.value?.refreshCount();
     if (selectedNode.value?.id === node.id) {
       selectedNode.value = null;
       selectedNodeDetail.value = null;
@@ -249,6 +259,13 @@ onMounted(async () => {
 
 <template>
   <Page auto-content-height>
+    <RecycleBinDrawer
+      ref="recycleBin"
+      resource="/admin/organization"
+      global-module="admin_org_nodes"
+      permission="organization:recycle_bin"
+      @restored="refreshTree"
+    />
     <div
       class="flex h-full flex-col gap-2 overflow-hidden md:flex-row lg:gap-4"
     >
@@ -306,6 +323,23 @@ onMounted(async () => {
                     />
                   </template>
                 </Button>
+              </Tooltip>
+              <Tooltip
+                v-if="canUseRecycleBin"
+                :title="$t('common.recycleBin.title')"
+              >
+                <Badge :count="recycleBin?.deletedCount" size="small">
+                  <Button
+                    type="text"
+                    size="small"
+                    :aria-label="$t('common.recycleBin.title')"
+                    @click="recycleBin?.open()"
+                  >
+                    <template #icon>
+                      <IconifyIcon icon="lucide:archive-restore" />
+                    </template>
+                  </Button>
+                </Badge>
               </Tooltip>
               <Button
                 type="primary"

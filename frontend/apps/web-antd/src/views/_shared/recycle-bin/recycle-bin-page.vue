@@ -9,12 +9,22 @@ import type {
   RecycleBinModuleSummary,
 } from '#/api/shared/recycle-bin';
 
-import { computed, nextTick, onMounted, ref, toRaw } from 'vue';
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onDeactivated,
+  onMounted,
+  ref,
+  toRaw,
+  watch,
+} from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
 
 import {
+  Alert,
   Button,
   Card,
   Empty,
@@ -30,6 +40,7 @@ import { useGridSearchFormOptions, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { useExportModal } from '#/core/adapter/vxe-table/components';
 import CrudGrid from '#/core/adapter/vxe-table/components/crud-grid.vue';
 import { $t } from '#/locales';
+import { useAccess } from '#/utils/access';
 import { formatDate, formatRelativeTime } from '#/utils/common';
 import { formatFileSize } from '#/utils/file';
 
@@ -43,6 +54,7 @@ defineOptions({ name: 'SharedRecycleBinPage' });
 
 const props = withDefaults(defineProps<Props>(), {
   moduleAdapters: () => ({}),
+  preferredModule: undefined,
   showCleanup: false,
   tenantFieldSchema: null,
 });
@@ -51,11 +63,17 @@ interface Props {
   api: RecycleBinPageApi;
   i18nPrefix: string;
   moduleAdapters?: Record<string, RecycleBinModuleAdapter>;
+  preferredModule?: string;
   showCleanup?: boolean;
   tenantFieldSchema?: ((fieldName: string) => VbenFormSchema) | null;
 }
 
+const { hasAccessByCodes } = useAccess();
+const canManage = computed(() => hasAccessByCodes(['recycle_bin:delete']));
 const configFetching = ref(true);
+const overviewLoading = ref(false);
+const overviewLoadFailed = ref(false);
+const listLoadFailed = ref(false);
 const summary = ref<RecycleBinModuleSummary[]>([]);
 const moduleMeta = ref<Record<string, RecycleBinModuleMeta>>({});
 const activeListModule = ref('');
@@ -192,7 +210,7 @@ async function syncSubmissionAndReload(page?: Record<string, unknown>) {
 
 function handleActionClick(e: OnActionClickParams<RecycleBinItem>) {
   const moduleCode = activeListModule.value;
-  if (!moduleCode) return;
+  if (!moduleCode || !canManage.value) return;
   if (e.code === 'restore') {
     void handleRestore(e.row, moduleCode);
     return;
@@ -206,11 +224,9 @@ async function handleRestore(row: RecycleBinItem, moduleCode: string) {
   try {
     await props.api.restore(moduleCode, row.id);
     message.success($t('common.recycleBin.restoreSuccess'));
-    await refreshSummaryOnly();
-    await patchModuleSelectOptions();
-    await gridApi.query();
+    await refreshOverview();
   } catch {
-    //
+    // Mutation errors are handled by the request client.
   }
 }
 
@@ -225,31 +241,28 @@ function handlePermanentDelete(row: RecycleBinItem, moduleCode: string) {
     }),
     okType: 'danger',
     onOk: async () => {
+      if (!canManage.value) return;
       await props.api.permanentDelete(moduleCode, row.id);
       message.success($t('common.recycleBin.deleteSuccess'));
-      await refreshSummaryOnly();
-      await patchModuleSelectOptions();
-      await gridApi.query();
+      await refreshOverview();
     },
   });
 }
 
 async function handleCleanup() {
-  if (!props.api.triggerCleanup) return;
+  if (!canManage.value || !props.api.triggerCleanup) return;
   try {
     await props.api.triggerCleanup();
     message.success($t(`${props.i18nPrefix}.cleanupTriggered`));
-    await refreshSummaryOnly();
-    await patchModuleSelectOptions();
-    await gridApi.query();
+    await refreshOverview();
   } catch {
-    //
+    // Mutation errors are handled by the request client.
   }
 }
 
 function handleClearModule() {
   const moduleCode = activeListModule.value;
-  if (!moduleCode) return;
+  if (!moduleCode || !canManage.value) return;
   Modal.confirm({
     title: $t(`${props.i18nPrefix}.clearModule`),
     content: $t(`${props.i18nPrefix}.clearModuleConfirm`, {
@@ -257,12 +270,11 @@ function handleClearModule() {
     }),
     okType: 'danger',
     onOk: async () => {
+      if (!canManage.value) return;
       const result = await props.api.clearModule(moduleCode);
       const count = result?.count ?? 0;
       message.success($t(`${props.i18nPrefix}.clearModuleSuccess`, { count }));
-      await refreshSummaryOnly();
-      await patchModuleSelectOptions();
-      await syncSubmissionAndReload();
+      await refreshOverview();
     },
   });
 }
@@ -271,18 +283,25 @@ function onModuleFieldChange(moduleCode: string) {
   void applyModuleChange(moduleCode);
 }
 
-async function applyModuleChange(moduleCode: string) {
-  if (!moduleCode || syncingModule.value) return;
-  if (lastSyncedRecycleModule.value === moduleCode) return;
+async function applyModuleChange(moduleCode: string, resetFilters = false) {
+  if (!Object.hasOwn(moduleMeta.value, moduleCode) || syncingModule.value)
+    return;
+  if (!resetFilters && lastSyncedRecycleModule.value === moduleCode) return;
   syncingModule.value = true;
   try {
     const currentValues = await gridApi.formApi?.getValues();
     const currentSort = String(currentValues?.sort ?? '');
-    const nextSort = resolveSortValue(moduleCode, currentSort || undefined);
+    const nextSort = resolveSortValue(
+      moduleCode,
+      resetFilters ? undefined : currentSort || undefined,
+    );
     await gridApi.formApi?.setState({
       schema: buildFullSchema(moduleCode),
     });
     await nextTick();
+    if (resetFilters) {
+      await gridApi.formApi?.resetForm();
+    }
     await gridApi.formApi?.setValues({
       module: moduleCode,
       sort: nextSort,
@@ -299,24 +318,6 @@ async function applyModuleChange(moduleCode: string) {
     await syncSubmissionAndReload({ page: 1 });
   } finally {
     syncingModule.value = false;
-  }
-}
-
-async function loadModuleMeta() {
-  try {
-    const result = await props.api.getModules();
-    moduleMeta.value = result ?? {};
-  } catch {
-    moduleMeta.value = {};
-  }
-}
-
-async function refreshSummaryOnly() {
-  try {
-    const result = await props.api.getSummary();
-    summary.value = result ?? [];
-  } catch {
-    summary.value = [];
   }
 }
 
@@ -354,7 +355,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
             }
           }
 
-          return props.api.getList(moduleCode, params);
+          try {
+            const result = await props.api.getList(moduleCode, params);
+            if (activeListModule.value === moduleCode) {
+              listLoadFailed.value = false;
+            }
+            return result;
+          } catch {
+            if (activeListModule.value === moduleCode) {
+              listLoadFailed.value = true;
+            }
+            return { items: [], total: 0 };
+          }
         },
       },
     },
@@ -383,53 +395,83 @@ async function patchModuleSelectOptions() {
   ]);
 }
 
-async function onToolbarRefresh() {
-  await refreshSummaryOnly();
-  await patchModuleSelectOptions();
-  const values = await gridApi.formApi?.getValues();
-  if (values && gridApi.formApi?.setLatestSubmissionValues) {
-    gridApi.formApi.setLatestSubmissionValues(toRaw(values));
-  }
-  await gridApi.query();
+let refreshRequest: Promise<void> | undefined;
+let linkedModulePending = false;
+let wasDeactivated = false;
+
+function refreshOverview(fromModuleLink = false) {
+  linkedModulePending ||= fromModuleLink;
+  if (refreshRequest) return refreshRequest;
+  refreshRequest = loadOverview().finally(() => {
+    refreshRequest = undefined;
+  });
+  return refreshRequest;
 }
 
-async function bootstrapGridForm() {
-  const first = defaultModuleCode();
-  if (!first) return;
-  await nextTick();
-  await nextTick();
-  await gridApi.formApi?.setState({
-    schema: buildFullSchema(first),
-  });
-  await nextTick();
-  await gridApi.formApi?.setValues({
-    module: first,
-    sort: resolveSortValue(first),
-  });
-  gridApi.setGridOptions({
-    columns: buildRecycleColumns(
-      moduleMeta.value[first] ?? null,
-      resolveAdapter(first),
-      handleActionClick,
-      { includeTenantColumn: props.showCleanup },
-    ),
-  });
-  lastSyncedRecycleModule.value = first;
-  await syncSubmissionAndReload();
-}
-
-onMounted(async () => {
+async function loadOverview() {
+  overviewLoading.value = true;
   try {
-    await loadModuleMeta();
-    await refreshSummaryOnly();
+    const [modules, counts] = await Promise.all([
+      props.api.getModules(),
+      props.api.getSummary(),
+    ]);
+    moduleMeta.value = modules;
+    summary.value = counts;
+    overviewLoadFailed.value = false;
+  } catch {
+    overviewLoadFailed.value = true;
+    return;
   } finally {
     configFetching.value = false;
+    overviewLoading.value = false;
   }
-  if (!hasModuleConfig.value) return;
+
   await nextTick();
-  await nextTick();
-  await bootstrapGridForm();
+  const linkedModule = props.preferredModule ?? '';
+  const useLinkedModule =
+    linkedModulePending && Object.hasOwn(moduleMeta.value, linkedModule);
+  linkedModulePending = false;
+  const currentModule = lastSyncedRecycleModule.value;
+  const fallbackModule = Object.hasOwn(moduleMeta.value, currentModule)
+    ? currentModule
+    : defaultModuleCode();
+  const moduleCode = useLinkedModule ? linkedModule : fallbackModule;
+  if (!moduleCode) return;
+
+  if (useLinkedModule || moduleCode !== currentModule) {
+    await applyModuleChange(moduleCode, useLinkedModule);
+  } else {
+    await patchModuleSelectOptions();
+    await syncSubmissionAndReload();
+  }
+}
+
+onMounted(() => {
+  void refreshOverview(true);
 });
+onActivated(() => {
+  if (wasDeactivated) {
+    wasDeactivated = false;
+    void refreshOverview(true);
+  }
+});
+onDeactivated(() => {
+  wasDeactivated = true;
+});
+watch(
+  () => props.preferredModule,
+  async (moduleCode) => {
+    if (wasDeactivated || !moduleCode) return;
+    await refreshOverview(true);
+    if (
+      props.preferredModule === moduleCode &&
+      linkedModulePending &&
+      !overviewLoadFailed.value
+    ) {
+      await refreshOverview(true);
+    }
+  },
+);
 
 function isActiveModule(moduleCode: string) {
   return activeListModule.value === moduleCode;
@@ -437,7 +479,9 @@ function isActiveModule(moduleCode: string) {
 
 function formatEnumValue(value: unknown) {
   if (value === undefined || value === null || value === '') return '—';
-  return String(value).replaceAll('_', ' ');
+  const key = `common.recycleBin.values.${String(value)}`;
+  const translated = $t(key);
+  return translated === key ? String(value).replaceAll('_', ' ') : translated;
 }
 
 function getEnumTagColor(value: unknown) {
@@ -495,17 +539,42 @@ function hasDateValue(value: unknown) {
     content-class="flex flex-col gap-4"
     :description="$t(`${i18nPrefix}.description`)"
   >
+    <template #extra>
+      <Button
+        :loading="overviewLoading"
+        :disabled="syncingModule"
+        @click="refreshOverview()"
+      >
+        <template #icon>
+          <IconifyIcon icon="lucide:refresh-cw" />
+        </template>
+        {{ $t('common.refresh') }}
+      </Button>
+    </template>
+
     <Card
       v-if="!configFetching && !hasModuleConfig"
       class="flex-1"
       :body-style="{ padding: '48px 16px' }"
     >
-      <Empty :description="$t(`${i18nPrefix}.configUnavailable`)" />
+      <Empty :description="$t('common.recycleBin.globalLoadFailed')" />
     </Card>
 
     <Spin v-else-if="configFetching" class="block py-24" />
 
     <template v-else>
+      <Alert
+        v-if="overviewLoadFailed"
+        :message="$t('common.recycleBin.globalLoadFailed')"
+        type="error"
+        show-icon
+      />
+      <Alert
+        v-else-if="listLoadFailed && hasDeletedItems"
+        :message="$t('common.recycleBin.globalListLoadFailed')"
+        type="error"
+        show-icon
+      />
       <div
         class="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_repeat(2,minmax(0,0.8fr))]"
       >
@@ -651,7 +720,7 @@ function hasDateValue(value: unknown) {
       </Card>
 
       <Card
-        v-if="!hasDeletedItems"
+        v-if="!overviewLoadFailed && !hasDeletedItems"
         class="overflow-hidden border-dashed shadow-none"
         :body-style="{ padding: '40px 24px' }"
       >
@@ -687,12 +756,7 @@ function hasDateValue(value: unknown) {
         :body-style="{ padding: '16px', height: '100%' }"
       >
         <ExportModal />
-        <CrudGrid
-          :grid="Grid"
-          :show-export="true"
-          :on-export="openExportModal"
-          :on-refresh="onToolbarRefresh"
-        >
+        <CrudGrid :grid="Grid" :show-export="true" :on-export="openExportModal">
           <template #toolbar-tools>
             <div class="flex flex-wrap items-center justify-end gap-2">
               <span
@@ -705,7 +769,7 @@ function hasDateValue(value: unknown) {
                 }}
               </span>
               <Popconfirm
-                v-if="showCleanup && api.triggerCleanup"
+                v-if="canManage && showCleanup && api.triggerCleanup"
                 :title="$t(`${i18nPrefix}.cleanupConfirm`)"
                 @confirm="handleCleanup"
               >
@@ -715,6 +779,7 @@ function hasDateValue(value: unknown) {
                 </Button>
               </Popconfirm>
               <Tooltip
+                v-if="canManage"
                 :title="
                   activeModuleDeletedCount <= 0
                     ? $t(`${i18nPrefix}.clearModuleDisabledTip`)

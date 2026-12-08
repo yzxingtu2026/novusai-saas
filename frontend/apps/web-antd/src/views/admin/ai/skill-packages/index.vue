@@ -215,6 +215,8 @@ const heroChips = computed(() => {
     <RecycleBinDrawer
       ref="recycleBinRef"
       resource="/admin/ai/skill-packages"
+      permission="ai_skill_package:recycle_bin"
+      global-module="skill_packages"
       name-field="name"
       side="admin"
       @restored="loadPackages"

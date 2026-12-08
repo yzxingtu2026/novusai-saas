@@ -202,7 +202,7 @@ const { Grid, FormDrawer, onRefresh } = useCrudPage<AIModelInfo>({
   i18nPrefix: 'admin.ai.model',
   nameField: 'name',
   defaultSort: '-created_at',
-  recycleBin: true,
+  recycleBin: { globalModule: 'ai_models' },
   createPermission: 'ai_model:create',
   customActions: {
     test: onTestModel,

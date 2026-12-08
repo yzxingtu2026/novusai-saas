@@ -15,6 +15,26 @@ RecycleBinSide = Literal["admin", "tenant"]
 
 
 RECYCLABLE_MODULES: dict[str, dict[str, Any]] = {
+    "admin_org_nodes": {
+        "model": "app.models.org.admin_org_node.AdminOrgNode",
+        "label_field": "name",
+        "i18n_key": "deletion.model.admin_org_node",
+        "columns": ["name", "code", "type", "is_active", "created_at"],
+        "services": {
+            "admin": "app.services.system.admin_org_node_service.AdminOrgNodeService",
+        },
+    },
+    "tenant_org_nodes": {
+        "model": "app.models.org.tenant_org_node.TenantOrgNode",
+        "label_field": "name",
+        "i18n_key": "deletion.model.tenant_org_node",
+        "columns": ["name", "code", "type", "is_active", "created_at"],
+        "cleanup_sides": ["tenant"],
+        "services": {
+            "admin": "app.services.system.tenant_org_recycle_service.AdminTenantOrgRecycleService",
+            "tenant": "app.services.tenant.tenant_org_node_service.TenantOrgNodeService",
+        },
+    },
     "ai_providers": {
         "model": "app.models.ai.provider.AIProvider",
         "label_field": "name",
@@ -224,6 +244,15 @@ def get_module_codes_for_side(side: RecycleBinSide) -> list[str]:
     ]
 
 
+def get_cleanup_module_codes_for_side(side: RecycleBinSide) -> list[str]:
+    """Use only an owning service for automatic mutations."""
+    return [
+        code
+        for code in get_module_codes_for_side(side)
+        if side in RECYCLABLE_MODULES[code].get("cleanup_sides", [side])
+    ]
+
+
 def get_module_config(
     module_code: str,
     side: RecycleBinSide,
@@ -412,6 +441,7 @@ __all__ = [
     "RecycleBinSide",
     "build_module_metadata",
     "get_delete_scope",
+    "get_cleanup_module_codes_for_side",
     "get_model",
     "get_module_codes_for_side",
     "get_module_config",

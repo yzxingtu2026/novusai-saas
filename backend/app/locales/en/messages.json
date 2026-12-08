@@ -3305,6 +3305,8 @@
     },
     "deletion": {
         "model": {
+            "admin_org_node": "Platform Organization Node",
+            "tenant_org_node": "Tenant Organization Node",
             "ai_provider": "AI Provider",
             "ai_model": "AI Model",
             "provider_api_key": "API Key",

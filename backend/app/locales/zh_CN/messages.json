@@ -3185,6 +3185,8 @@
     },
     "deletion": {
         "model": {
+            "admin_org_node": "平台组织节点",
+            "tenant_org_node": "企业组织节点",
             "ai_provider": "AI 供应商",
             "ai_model": "AI 模型",
             "provider_api_key": "API 密钥",

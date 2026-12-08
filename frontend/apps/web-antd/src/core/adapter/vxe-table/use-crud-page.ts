@@ -695,6 +695,8 @@ export function useCrudPage<T extends BaseRow = BaseRow>(
               resource: api.resource,
               nameField: recycleBinConfig.nameField ?? (nameField as string),
               columns: recycleBinConfig.columns,
+              globalModule: recycleBinConfig.globalModule,
+              permission: recycleBinPermission,
               onRestored: onRefresh,
             }),
           );

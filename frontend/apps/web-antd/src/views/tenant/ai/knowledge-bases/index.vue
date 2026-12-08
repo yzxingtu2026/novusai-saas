@@ -222,6 +222,7 @@ const cardItems = computed<KnowledgeBaseCardViewModel[]>(() =>
     <RecycleBinDrawer
       ref="recycleBinRef"
       resource="/tenant/ai/knowledge-bases"
+      permission="knowledge_base:recycle_bin"
       @restored="loadList"
     />
 
