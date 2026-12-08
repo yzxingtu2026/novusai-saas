@@ -30,8 +30,6 @@ class PlatformStorageConfigService:
         current = await self._read(for_update=True)
         driver = data.get(_DRIVER, current[_DRIVER])
         same_driver = driver == current[_DRIVER]
-        if not same_driver and _BASE_URL not in data:
-            data = {**data, _BASE_URL: ""}
         supplied = data.get(_OPTIONS, {})
         if not isinstance(supplied, dict):
             raise invalid_storage_parameter()
@@ -39,12 +37,15 @@ class PlatformStorageConfigService:
             current[_OPTIONS] if same_driver else None,
             supplied,
         )
+        prepared = dict(data)
+        if not same_driver:
+            prepared.setdefault(_BASE_URL, "")
         validate_qiniu_storage_options(
-            driver, data.get(_BASE_URL, current[_BASE_URL]), options
+            driver, prepared.get(_BASE_URL, current[_BASE_URL]), options
         )
-        if _OPTIONS not in data and same_driver:
-            return data
-        return {**data, _OPTIONS: options}
+        if _OPTIONS in prepared or not same_driver:
+            prepared[_OPTIONS] = options
+        return prepared
 
     async def test_connection(
         self, *, driver: str, root_path: str, base_url: str, options: dict[str, Any]

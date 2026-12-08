@@ -22,7 +22,7 @@ class EgressPolicyError(ValueError):
 def _public_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
     address = ipaddress.ip_address(value)
     if isinstance(address, ipaddress.IPv6Address):
-        if address.scope_id is not None:
+        if address.scope_id is not None or address.is_site_local:
             raise EgressPolicyError("private_network_not_allowed")
         address = address.ipv4_mapped or address
     if (
@@ -82,6 +82,8 @@ async def _resolve_public_address(
             results = await asyncio.get_running_loop().getaddrinfo(
                 host, port, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM
             )
+            if any(len(result[4]) > 3 and result[4][3] for result in results):
+                raise EgressPolicyError("private_network_not_allowed")
             answers = [result[4][0] for result in results]
         addresses = {_public_address(answer) for answer in answers}
     except EgressPolicyError:
@@ -92,6 +94,22 @@ async def _resolve_public_address(
     if not addresses:
         raise EgressPolicyError("dns_resolution_failed")
     return str(min(addresses, key=lambda address: (address.version, int(address))))
+
+
+async def resolve_public_http(
+    url: str,
+    *,
+    resolver: Callable[[str], Sequence[str]] | None = None,
+    allowed_hosts: Collection[str] | None = None,
+) -> tuple[httpx.URL, httpx.URL, str]:
+    """中文: 固定已校验的公网地址，并保留原 TLS 主机名。
+    EN: Pin a validated public address while retaining the original TLS hostname.
+    """
+    original = _parse_url(url, allowed_hosts)
+    host = original.raw_host.decode("ascii").lower().rstrip(".")
+    port = original.port or (443 if original.scheme == "https" else 80)
+    address = await _resolve_public_address(host, port, resolver)
+    return original, original.copy_with(host=address), host
 
 
 async def request_public_http(
@@ -110,13 +128,11 @@ async def request_public_http(
     Redirects remain the caller's responsibility. Each approved next hop must
     pass this policy before any connection is made.
     """
-    original = _parse_url(url, allowed_hosts)
-    host = original.raw_host.decode("ascii").lower().rstrip(".")
-    port = original.port or (443 if original.scheme == "https" else 80)
 
     async def send() -> httpx.Response:
-        address = await _resolve_public_address(host, port, resolver)
-        pinned = original.copy_with(host=address)
+        original, pinned, host = await resolve_public_http(
+            url, resolver=resolver, allowed_hosts=allowed_hosts
+        )
         async with (
             httpx.AsyncClient(
                 timeout=timeout, trust_env=False, follow_redirects=False

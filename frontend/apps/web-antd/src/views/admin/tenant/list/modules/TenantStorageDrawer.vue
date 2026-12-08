@@ -46,6 +46,7 @@ defineOptions({ name: 'TenantStorageDrawer' });
 
 const visible = ref(false);
 const loading = ref(false);
+const loaded = ref(false);
 const saving = ref(false);
 const testing = ref(false);
 
@@ -61,30 +62,52 @@ const credentials = ref({
   options: {} as Record<string, unknown>,
 });
 const credentialsVersion = ref(0);
-const storedDriver = ref<string>();
-const savedCredentials = ref<null | typeof credentials.value>(null);
+const savedDriver = ref<string | undefined>(undefined);
+const savedCredentials = ref<typeof credentials.value>();
 const savedCredentialKeys = ref<string[]>([]);
 const storedCredentialKeys = computed(() =>
-  selectedDriver.value === storedDriver.value ? savedCredentialKeys.value : [],
+  selectedDriver.value === savedDriver.value ? savedCredentialKeys.value : [],
 );
 const { hasAccessByCodes } = useAccess();
-const canReadPlatformStorageDrivers = hasAccessByCodes([
-  'platform_config:read',
-]);
-const canUpdateTenantStorage = hasAccessByCodes(['tenant:update']);
+const canReadPlatformStorageDrivers = computed(() =>
+  hasAccessByCodes(['platform_config:read']),
+);
+const canUpdateTenantStorage = computed(() =>
+  hasAccessByCodes(['tenant:update']),
+);
+let loadAttempt = 0;
+
+function selectDriver(driver: string | undefined) {
+  selectedDriver.value = driver;
+  const saved =
+    driver === savedDriver.value ? savedCredentials.value : undefined;
+  credentials.value = {
+    root_path: saved?.root_path ?? '',
+    base_url: saved?.base_url ?? '',
+    options: { ...saved?.options },
+  };
+  credentialsVersion.value++;
+}
+
+function selectMode(mode: string) {
+  storageMode.value = mode;
+  selectDriver(mode === 'admin_override' ? savedDriver.value : undefined);
+}
 
 function open(tenant: { id: number; name: string }) {
   tenantId.value = tenant.id;
   tenantName.value = tenant.name;
   visible.value = true;
-  loadData();
+  void loadData(tenant.id);
 }
 
-async function loadData() {
+async function loadData(id: number) {
+  const attempt = ++loadAttempt;
   loading.value = true;
+  loaded.value = false;
   try {
     let driversData: StorageDriverInfo[] = [];
-    if (canReadPlatformStorageDrivers) {
+    if (canReadPlatformStorageDrivers.value) {
       try {
         driversData = await getStorageDriversApi();
       } catch (error) {
@@ -94,60 +117,43 @@ async function loadData() {
         );
       }
     }
+    const configData = await getTenantStorageConfigApi(id);
+    if (attempt !== loadAttempt || !visible.value) return;
+
     drivers.value = driversData;
-
-    const configData = await getTenantStorageConfigApi(tenantId.value);
-
-    storageMode.value =
-      (configData.tenant_storage_mode as string) || 'platform';
-    const savedDriver =
-      storageMode.value === 'admin_override'
-        ? (configData.tenant_storage_driver as string) || undefined
-        : undefined;
-    storedDriver.value = savedDriver;
-
-    // If saved driver's plugin is not available, clear selection / 插件不可用时清空已选驱动
-    const driverInfo = driversData.find(
-      (d: StorageDriverInfo) => d.name === savedDriver,
-    );
-    selectedDriver.value =
-      driverInfo && driverInfo.is_available ? savedDriver : undefined;
-
-    const saved = splitStorageOptions(
-      savedDriver
+    const mode = (configData.tenant_storage_mode as string) || 'platform';
+    const driver = configData.tenant_storage_driver as string | undefined;
+    savedDriver.value =
+      mode === 'admin_override' ? driver || undefined : undefined;
+    const options = splitStorageOptions(
+      savedDriver.value
         ? (configData.tenant_storage_options as Record<string, unknown>)
         : undefined,
     );
-    savedCredentialKeys.value = saved.storedCredentialKeys;
-    savedCredentials.value = {
-      root_path: savedDriver
-        ? (configData.tenant_storage_root_path as string) || ''
-        : '',
-      base_url: savedDriver
-        ? (configData.tenant_storage_base_url as string) || ''
-        : '',
-      options: saved.editable,
-    };
-    credentials.value = savedCredentials.value;
-    credentialsVersion.value++;
+    savedCredentialKeys.value = options.storedCredentialKeys;
+    savedCredentials.value = savedDriver.value
+      ? {
+          root_path: (configData.tenant_storage_root_path as string) || '',
+          base_url: (configData.tenant_storage_base_url as string) || '',
+          options: options.editable,
+        }
+      : undefined;
+    selectMode(mode);
+    loaded.value = true;
+  } catch {
+    // 请求层已显示读取失败。
   } finally {
-    loading.value = false;
+    if (attempt === loadAttempt) loading.value = false;
   }
 }
 
-function onDriverChange(driver: string | undefined) {
-  if (driver === selectedDriver.value) return;
-  selectedDriver.value = driver;
-  credentials.value =
-    driver === storedDriver.value && savedCredentials.value
-      ? savedCredentials.value
-      : { root_path: '', base_url: '', options: {} };
-  credentialsVersion.value++;
-}
-
 async function onSave() {
+  if (!canUpdateTenantStorage.value || !loaded.value || saving.value) return;
+  const id = tenantId.value;
+  const attempt = loadAttempt;
+  const mode = storageMode.value;
   // admin_override 模式必填校验
-  if (storageMode.value === 'admin_override') {
+  if (mode === 'admin_override') {
     if (!selectedDriver.value) {
       message.warning($t('shared.storage.selectDriver'));
       return;
@@ -161,31 +167,40 @@ async function onSave() {
   }
   saving.value = true;
   try {
-    // selfConfigEnabled 由模式自动决定：custom=true，其他=false
-    const isSelfConfig = storageMode.value === 'custom';
+    const connection =
+      mode === 'admin_override'
+        ? {
+            tenant_storage_driver: selectedDriver.value,
+            tenant_storage_root_path: credentials.value.root_path,
+            tenant_storage_base_url: credentials.value.base_url,
+            tenant_storage_options: credentials.value.options,
+          }
+        : {};
     await updateTenantStorageConfigApi(
-      tenantId.value,
+      id,
       {
-        tenant_storage_mode: storageMode.value,
-        ...(storageMode.value === 'admin_override'
-          ? {
-              tenant_storage_driver: selectedDriver.value,
-              tenant_storage_root_path: credentials.value.root_path,
-              tenant_storage_base_url: credentials.value.base_url,
-              tenant_storage_options: credentials.value.options,
-            }
-          : {}),
-        tenant_storage_self_config_enabled: isSelfConfig,
+        tenant_storage_mode: mode,
+        tenant_storage_self_config_enabled: mode === 'custom',
+        ...connection,
       },
       { showSuccessMessage: true },
     );
+    if (visible.value && attempt === loadAttempt) await loadData(id);
   } finally {
     saving.value = false;
   }
 }
 
 async function onTestConnection() {
-  if (!selectedDriver.value) return;
+  if (
+    !canUpdateTenantStorage.value ||
+    !loaded.value ||
+    storageMode.value !== 'admin_override' ||
+    !selectedDriver.value ||
+    testing.value
+  )
+    return;
+  const attempt = loadAttempt;
   testing.value = true;
   try {
     const result = await testTenantStorageConnectionApi(tenantId.value, {
@@ -194,13 +209,16 @@ async function onTestConnection() {
       base_url: credentials.value.base_url,
       config: credentials.value.options,
     });
+    if (!visible.value || attempt !== loadAttempt) return;
     if (result.success) {
       message.success($t('shared.storage.testSuccess'));
     } else {
       message.error(result.errors?.[0] || $t('shared.storage.testFailed'));
     }
   } catch {
-    message.error($t('shared.storage.testFailed'));
+    if (visible.value && attempt === loadAttempt) {
+      message.error($t('shared.storage.testFailed'));
+    }
   } finally {
     testing.value = false;
   }
@@ -217,10 +235,22 @@ defineExpose({ open });
     :destroy-on-close="true"
   >
     <Spin :spinning="loading">
-      <Form layout="vertical">
+      <Alert
+        v-if="!loaded && !loading"
+        type="error"
+        show-icon
+        :message="$t('shared.storage.configLoadFailed')"
+      >
+        <template #action>
+          <Button size="small" @click="loadData(tenantId)">
+            {{ $t('shared.common.refresh') }}
+          </Button>
+        </template>
+      </Alert>
+      <Form v-if="loaded" layout="vertical" :disabled="!canUpdateTenantStorage">
         <!-- 存储模式三选一 -->
         <FormItem :label="$t('shared.storage.adminTab.modeLabel')">
-          <RadioGroup v-model:value="storageMode">
+          <RadioGroup :value="storageMode" @update:value="selectMode">
             <div class="flex flex-col gap-3">
               <Radio value="platform">
                 <div>
@@ -261,9 +291,10 @@ defineExpose({ open });
           <FormItem :label="$t('shared.storage.selectDriver')">
             <StorageDriverSelector
               :value="selectedDriver"
-              @update:value="onDriverChange"
               :drivers="drivers"
+              :disabled="!canUpdateTenantStorage"
               :show-local="false"
+              @update:value="selectDriver"
             />
           </FormItem>
 
@@ -271,6 +302,7 @@ defineExpose({ open });
             :key="credentialsVersion"
             v-model:value="credentials"
             :driver="selectedDriver || null"
+            :disabled="!canUpdateTenantStorage"
             :stored-credential-keys="storedCredentialKeys"
           />
 
@@ -319,6 +351,7 @@ defineExpose({ open });
           v-if="canUpdateTenantStorage"
           type="primary"
           :loading="saving"
+          :disabled="!loaded"
           @click="onSave"
         >
           {{ $t('shared.storage.save') }}

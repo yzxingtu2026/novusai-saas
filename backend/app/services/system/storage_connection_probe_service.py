@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import io
 import secrets
-from typing import Any
+from typing import Any, BinaryIO, Protocol, cast
 
-from app.core.egress_url_policy import request_public_http
 from app.core.i18n import _
 from app.core.logging import get_storage_logger
 from app.core.response import build_inline_error_result
@@ -17,7 +16,6 @@ from app.storage.base import StorageConfig
 
 _logger = get_storage_logger()
 _CONTENT = b"NovusAI storage connection test"
-_QINIU_PROBE_MAX_BYTES = len(_CONTENT) + 1
 _CONFIGURATION_MESSAGES = {
     "qiniu_base_url_required": "config.storage.qiniu_base_url_required",
     "qiniu_s3_base_url": "config.storage.qiniu_s3_base_url",
@@ -27,6 +25,10 @@ _CONFIGURATION_MESSAGES = {
 }
 
 
+class _BoundedKodoReader(Protocol):
+    async def get(self, path: str, *, maximum_bytes: int) -> BinaryIO: ...
+
+
 class StorageConnectionProbeService:
     @staticmethod
     async def test(
@@ -34,22 +36,27 @@ class StorageConnectionProbeService:
     ) -> dict[str, Any]:
         stage = "configuration"
         try:
+            is_qiniu = driver == "qiniu-kodo"
+            fallback_bucket = "" if is_qiniu else "test"
             config = StorageConfig(
                 driver=driver,
-                root_path=root_path or options.get("bucket", "test"),
+                root_path=root_path or options.get("bucket", fallback_bucket),
                 base_url=base_url or None,
                 options=options,
             )
             storage = storage_manager.get_driver(config)
             visibility = storage.get_probe_visibility()
             key = f".novusai-test/{secrets.token_hex(16)}.txt"
+            content = _CONTENT
+            if is_qiniu:
+                content += b"\n" + secrets.token_hex(16).encode("ascii")
             uploaded = False
 
             async def upload() -> None:
                 nonlocal uploaded
                 await storage.put(
                     key,
-                    io.BytesIO(_CONTENT),
+                    io.BytesIO(content),
                     mime_type="text/plain",
                     visibility=visibility,
                 )
@@ -62,19 +69,10 @@ class StorageConnectionProbeService:
                     raise StorageError()
 
             async def verify_download() -> None:
-                # Qiniu's storage.get buffers an unbounded response. Build the
-                # same signed URL used by normal downloads, then fetch it via
-                # the shared DNS-pinned, TLS-host-checked egress policy.
-                url = await storage.get_url(key, visibility=visibility)
-                response = await request_public_http(
-                    "GET",
-                    url,
-                    timeout=5.0,
-                    deadline_seconds=8.0,
-                    max_response_bytes=_QINIU_PROBE_MAX_BYTES,
-                )
-                if response.status_code != 200 or response.content != _CONTENT:
-                    raise StorageError()
+                reader = cast(_BoundedKodoReader, storage)
+                with await reader.get(key, maximum_bytes=len(content)) as stream:
+                    if stream.read(len(content) + 1) != content:
+                        raise StorageError()
 
             try:
                 stage = "upload"
@@ -84,7 +82,7 @@ class StorageConnectionProbeService:
                     return build_inline_error_result(
                         fallback_message=_("config.storage.test_file_not_found")
                     )
-                if driver == "qiniu-kodo":
+                if is_qiniu:
                     stage = "verify_download"
                     await finish_upload_io(verify_download())
             finally:
@@ -100,6 +98,8 @@ class StorageConnectionProbeService:
             )
             if stage == "cleanup":
                 message_key = "config.storage.test_cleanup_failed"
+            elif stage == "verify_download" and not isinstance(exc, StorageConfigError):
+                message_key = "config.storage.qiniu_download_failed"
             elif isinstance(exc, StorageConfigError):
                 details = exc.data if isinstance(exc.data, dict) else {}
                 message_key = _CONFIGURATION_MESSAGES.get(

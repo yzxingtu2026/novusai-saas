@@ -26,6 +26,7 @@ import {
   smartUploadFile as tenantSmartUploadFile,
 } from '#/api/tenant/attachment';
 import { $t } from '#/locales';
+import { getErrorMessage, getErrorStatus } from '#/utils/error-helpers';
 import { getAttachmentUrl } from '#/utils/image';
 
 import {
@@ -291,16 +292,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     } catch (error: unknown) {
       const err = error as Error & { name?: string };
       if (err.name === 'AbortError') return;
-      const payload = (error as {
-        data?: { reason?: string };
-        response?: { data?: { data?: { reason?: string } } };
-      }) ?? {};
-      const reason =
-        payload.data?.reason ?? payload.response?.data?.data?.reason;
-      if (
-        reason !== 'qiniu_visibility_conflict' &&
-        task.retryCount < props.maxRetries
-      ) {
+      if (getErrorStatus(error) !== 422 && task.retryCount < props.maxRetries) {
         task.retryCount += 1;
         task.status = 'pending';
         await new Promise((resolve) => {
@@ -309,7 +301,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
         return executeUploadTask(task);
       }
       task.status = 'error';
-      task.error = err.message || $t('shared.filePicker.uploadFailed');
+      task.error = getErrorMessage(error, 'shared.filePicker.uploadFailed');
     } finally {
       task.abortController = undefined;
       await nextTick();

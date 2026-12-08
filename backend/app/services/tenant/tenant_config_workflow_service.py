@@ -397,12 +397,6 @@ class TenantConfigWorkflowService:
         if not isinstance(mode, str) or mode not in {"platform", "custom"}:
             raise invalid_storage_parameter()
         driver = updated["tenant_storage_driver"]
-        same_scope_driver = (
-            current["tenant_storage_mode"] == mode
-            and current["tenant_storage_driver"] == driver
-        )
-        if not same_scope_driver and "tenant_storage_base_url" not in data:
-            updated["tenant_storage_base_url"] = ""
         root_path = updated["tenant_storage_root_path"]
         if "tenant_storage_driver" in data and (
             not isinstance(driver, str) or not driver
@@ -425,8 +419,6 @@ class TenantConfigWorkflowService:
             await self._require_storage_driver(driver)
 
         prepared = dict(data)
-        if not same_scope_driver and "tenant_storage_base_url" not in data:
-            prepared["tenant_storage_base_url"] = ""
         same_custom_driver = (
             current["tenant_storage_mode"] == mode == "custom"
             and current["tenant_storage_driver"] == driver
@@ -439,13 +431,17 @@ class TenantConfigWorkflowService:
                 current["tenant_storage_options"] if same_custom_driver else None,
                 options,
             )
-        elif not same_custom_driver:
-            # Credentials from another driver or storage scope are not reusable.
+        elif mode == "custom" and not same_custom_driver:
+            # Platform-assigned or other-driver credentials are not tenant input.
             prepared["tenant_storage_options"] = {}
         if mode == "custom":
+            if not same_custom_driver:
+                prepared.setdefault("tenant_storage_base_url", "")
             validate_qiniu_storage_options(
                 driver,
-                updated["tenant_storage_base_url"],
+                prepared.get(
+                    "tenant_storage_base_url", current["tenant_storage_base_url"]
+                ),
                 prepared.get(
                     "tenant_storage_options", current["tenant_storage_options"]
                 ),

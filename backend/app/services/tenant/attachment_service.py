@@ -30,7 +30,7 @@ from app.enums.attachment import (
     AttachmentStatus,
     AttachmentVisibility,
 )
-from app.exceptions import BusinessException, NotFoundException, StorageConfigError
+from app.exceptions import BusinessException, NotFoundException
 from app.models.tenant.attachment import Attachment
 from app.models.tenant.tenant import Tenant
 from app.repositories.tenant.attachment_repository import AttachmentRepository
@@ -578,15 +578,6 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
                         metadata=metadata,
                     ),
                 )
-        except StorageConfigError as exc:
-            details = exc.data if isinstance(exc.data, dict) else {}
-            if details.get("reason") == "qiniu_visibility_conflict":
-                raise BusinessException(
-                    message=_("config.storage.qiniu_visibility_conflict"),
-                    status_code=422,
-                    data={"reason": "qiniu_visibility_conflict"},
-                ) from None
-            raise
         finally:
             await finish_upload_io(self._remove_temp_file(temp_path))
 

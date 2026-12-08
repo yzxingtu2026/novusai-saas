@@ -77,8 +77,9 @@ interface ConfigFormExpose {
 
 const formRef = ref<ConfigFormExpose>();
 const storagePanelRef = ref<{
+  loaded: boolean;
   onSave: () => Promise<void>;
-  saving: { value: boolean };
+  saving: boolean;
 }>();
 const requestOwner = useConfigGroupRequestOwner({
   activeGroup: () => activeGroup.value,
@@ -523,13 +524,14 @@ onBeforeUnmount(() => {
             v-access:code="['platform_config:update']"
             :loading="
               activeGroup === 'platform_storage'
-                ? storagePanelRef?.saving?.value
+                ? storagePanelRef?.saving
                 : saving
             "
             :disabled="
               !activeGroup ||
-              (activeGroup !== 'platform_storage' &&
-                (!formReady || loading || saving))
+              (activeGroup === 'platform_storage'
+                ? !storagePanelRef?.loaded || storagePanelRef?.saving
+                : !formReady || loading || saving)
             "
             @click="onSave"
           >

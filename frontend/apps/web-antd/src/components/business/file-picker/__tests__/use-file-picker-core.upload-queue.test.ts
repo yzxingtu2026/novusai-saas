@@ -170,6 +170,31 @@ afterEach(() => {
 });
 
 describe('use-file-picker-core upload queue', () => {
+  it('shows the storage configuration error without automatically retrying it', async () => {
+    const explanation = 'Public attachments require a public Qiniu bucket.';
+    mockAdminApi.smartUploadFile.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed with status code 422'), {
+        response: {
+          data: { code: 5002, message: explanation },
+          status: 422,
+        },
+      }),
+    );
+    const { vm } = mountHarness({ maxRetries: 2, visibility: 'public' });
+
+    vm.handleCustomUpload({
+      file: createFile('logo.png', FILE_PICKER_BATCH_SIZE_THRESHOLD + 1),
+    });
+    await flushPromises();
+
+    expect(mockAdminApi.smartUploadFile).toHaveBeenCalledTimes(1);
+    expect(vm.uploadTasks[0]).toMatchObject({
+      error: explanation,
+      retryCount: 0,
+      status: 'error',
+    });
+  });
+
   it('creates queued tasks when handling custom uploads', async () => {
     let resolveUpload:
       | ((value: { attachment?: { id: number } }) => void)
@@ -344,25 +369,5 @@ describe('use-file-picker-core upload queue', () => {
       throw new Error('Expected upload resolver to be initialized');
     }
     resolveUpload({ attachment: { id: 301 } });
-  });
-
-  it('does not retry a Qiniu visibility conflict and keeps its message', async () => {
-    mockAdminApi.smartUploadFile.mockRejectedValue({
-      message: 'qiniu visibility mismatch',
-      data: { reason: 'qiniu_visibility_conflict' },
-    });
-    const { vm } = mountHarness({ maxRetries: 2 });
-
-    vm.handleCustomUpload({
-      file: createFile(
-        'large.bin',
-        FILE_PICKER_BATCH_SIZE_THRESHOLD + 1,
-      ),
-    });
-    await flushPromises();
-
-    expect(mockAdminApi.smartUploadFile).toHaveBeenCalledTimes(1);
-    expect(vm.uploadTasks[0]?.status).toBe('error');
-    expect(vm.uploadTasks[0]?.error).toBe('qiniu visibility mismatch');
   });
 });

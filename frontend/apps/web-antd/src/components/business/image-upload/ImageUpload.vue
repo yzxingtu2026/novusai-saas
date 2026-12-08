@@ -12,12 +12,13 @@ import { computed, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
-import { Button, message, Spin, Upload } from 'ant-design-vue';
+import { Button, Spin, Upload } from 'ant-design-vue';
 
 import { smartUploadFile as adminUploadApi } from '#/api/admin/attachment';
 import { smartUploadFile as tenantUploadApi } from '#/api/tenant/attachment';
 import { smartUploadFile as userUploadApi } from '#/api/user/attachment';
 import { $t as t } from '#/locales';
+import { showRequestError } from '#/utils/error-helpers';
 import { toAttachmentImageUrl } from '#/utils/image';
 
 const props = withDefaults(
@@ -62,6 +63,7 @@ async function handleCustomRequest(options: {
   onSuccess?: (body: unknown) => void;
 }) {
   const { file, onSuccess, onError, onProgress } = options;
+  const requestOptions = { showCodeMessage: false, showErrorMessage: false };
   uploading.value = true;
   try {
     const uploadFile = file as File;
@@ -71,18 +73,21 @@ async function handleCustomRequest(options: {
       const result = await adminUploadApi(
         { file: uploadFile, tenant_id: 0, visibility: props.visibility },
         (progress) => onProgress?.({ percent: progress.percent }),
+        requestOptions,
       );
       attachmentId = result.attachment?.id;
     } else if (resolvedEndpoint.value === 'user') {
       const result = await userUploadApi(
         { file: uploadFile, visibility: props.visibility },
         (progress) => onProgress?.({ percent: progress.percent }),
+        requestOptions,
       );
       attachmentId = result.attachment?.id;
     } else {
       const result = await tenantUploadApi(
         { file: uploadFile, visibility: props.visibility },
         (progress) => onProgress?.({ percent: progress.percent }),
+        requestOptions,
       );
       attachmentId = result.attachment?.id;
     }
@@ -92,17 +97,8 @@ async function handleCustomRequest(options: {
     }
     onSuccess?.({});
   } catch (error) {
-    const errorMessage =
-      error instanceof Error
-        ? error.message
-        : typeof error === 'object' && error !== null && 'message' in error
-          ? String((error as { message?: unknown }).message ?? '')
-          : String(error);
-    const uploadError = new Error(
-      errorMessage || t('shared.common.uploadFailed'),
-    );
-    message.error(uploadError.message);
-    onError?.(uploadError);
+    showRequestError(error, 'shared.common.uploadFailed');
+    onError?.(error instanceof Error ? error : new Error(String(error)));
   } finally {
     uploading.value = false;
   }

@@ -16,7 +16,7 @@
 import type { ConfigItemMeta } from '#/types/config';
 import type { StorageDriverInfo } from '#/types/storage';
 
-import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { IconifyIcon } from '@vben/icons';
@@ -37,10 +37,16 @@ import {
 import { splitStorageOptions } from '#/components/business/storage-config/options';
 import StorageSwitchImpactModal from '#/components/business/storage-migration/StorageSwitchImpactModal.vue';
 import { $t } from '#/locales';
+import { useAccess } from '#/utils/access';
 
 defineOptions({ name: 'PlatformStoragePanel' });
 
 const router = useRouter();
+const { hasAccessByCodes } = useAccess();
+const loaded = ref(false);
+const canEditStorage = computed(
+  () => loaded.value && hasAccessByCodes(['platform_config:update']),
+);
 const loading = ref(false);
 const saving = ref(false);
 const testing = ref(false);
@@ -56,7 +62,7 @@ const credentials = ref({
   options: {} as Record<string, unknown>,
 });
 const credentialsVersion = ref(0);
-const savedCredentials = ref<null | typeof credentials.value>(null);
+const savedCredentials = ref<typeof credentials.value>();
 const savedCredentialKeys = ref<string[]>([]);
 
 // Impact analysis modal / 影响分析弹窗
@@ -72,9 +78,23 @@ const storedCredentialKeys = computed(() =>
 const generalConfigs = ref<ConfigItemMeta[]>([]);
 const generalFormRef = ref<InstanceType<typeof ConfigForm>>();
 
+function selectDriver(driver: string | undefined) {
+  selectedDriver.value = driver;
+  const saved =
+    driver === originalDriver.value ? savedCredentials.value : undefined;
+  credentials.value = {
+    root_path: saved?.root_path ?? '',
+    base_url: saved?.base_url ?? '',
+    options: { ...saved?.options },
+  };
+  credentialsVersion.value++;
+}
+
 /** Load data / 加载数据 */
 async function loadData() {
+  if (loading.value) return;
   loading.value = true;
+  loaded.value = false;
   try {
     // Load driver list and config details independently / 分别加载驱动列表和配置详情
     let driversData: StorageDriverInfo[] = [];
@@ -96,24 +116,26 @@ async function loadData() {
 
     // Driver / 驱动
     const driverConfig = configMap.get('platform_storage_driver');
-    selectedDriver.value = (driverConfig?.value as string) || 'local';
-    originalDriver.value = selectedDriver.value;
+    const driver = driverConfig?.value;
+    if (typeof driver !== 'string' || !driver) return;
+    originalDriver.value = driver;
 
     // Credentials / 凭证
     const rootPath = configMap.get('platform_storage_root_path');
     const baseUrl = configMap.get('platform_storage_base_url');
-    const options = configMap.get('platform_storage_options');
-    const saved = splitStorageOptions(
-      options?.value as Record<string, unknown>,
+    const options = splitStorageOptions(
+      configMap.get('platform_storage_options')?.value as Record<
+        string,
+        unknown
+      >,
     );
-    savedCredentialKeys.value = saved.storedCredentialKeys;
+    savedCredentialKeys.value = options.storedCredentialKeys;
     savedCredentials.value = {
       root_path: (rootPath?.value as string) || '',
       base_url: (baseUrl?.value as string) || '',
-      options: saved.editable,
+      options: options.editable,
     };
-    credentials.value = savedCredentials.value;
-    credentialsVersion.value++;
+    selectDriver(originalDriver.value);
 
     // General params (exclude driver/credential keys + deprecated global switch, rest for ConfigForm) / 通用参数
     const excludeKeys = new Set([
@@ -127,23 +149,18 @@ async function loadData() {
     generalConfigs.value = configs
       .filter((c) => !excludeKeys.has(c.key))
       .toSorted((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    loaded.value = true;
+  } catch {
+    // 请求层显示读取失败，表单继续禁用。
   } finally {
     loading.value = false;
   }
 }
 
-function onDriverChange(driver: string | undefined) {
-  if (driver === selectedDriver.value) return;
-  selectedDriver.value = driver;
-  credentials.value =
-    driver === originalDriver.value && savedCredentials.value
-      ? savedCredentials.value
-      : { root_path: '', base_url: '', options: {} };
-  credentialsVersion.value++;
-}
-
 /** Save all config (show impact analysis on driver change) / 保存全部配置 */
 async function onSave() {
+  if (!canEditStorage.value || !loaded.value || saving.value) return;
+
   // Non-local driver requires Bucket / 非 local 驱动必须填 Bucket
   if (
     selectedDriver.value &&
@@ -184,6 +201,10 @@ function onGoMigrate(source: string, target: string) {
 
 /** Actual save logic / 实际保存逻辑 */
 async function doSave() {
+  // 中文: 弹窗确认可能晚于权限撤回，发送写请求前重新检查。
+  // EN: A confirmation can outlive its permission, so recheck before writing.
+  if (!canEditStorage.value || saving.value) return;
+
   saving.value = true;
   try {
     // Collect general params / 收集通用参数
@@ -212,7 +233,13 @@ async function doSave() {
 
 /** Test connection / 测试连接 */
 async function onTestConnection() {
-  if (!selectedDriver.value || selectedDriver.value === 'local') return;
+  if (
+    !canEditStorage.value ||
+    !selectedDriver.value ||
+    selectedDriver.value === 'local'
+  ) {
+    return;
+  }
   testing.value = true;
   try {
     const result = await testStorageConnectionApi({
@@ -234,13 +261,8 @@ async function onTestConnection() {
 }
 
 /** Hide credential form when driver is local / 驱动为 local 时不显示凭证表单 */
-const showCredentials = ref(false);
-watch(
-  selectedDriver,
-  (d) => {
-    showCredentials.value = !!d && d !== 'local';
-  },
-  { immediate: true },
+const showCredentials = computed(
+  () => !!selectedDriver.value && selectedDriver.value !== 'local',
 );
 
 let isInitialMount = true;
@@ -255,12 +277,24 @@ onActivated(() => {
   loadData();
 });
 
-defineExpose({ onSave, saving });
+defineExpose({ loaded, onSave, saving });
 </script>
 
 <template>
   <Spin :spinning="loading">
-    <div class="space-y-6">
+    <Alert
+      v-if="!loaded && !loading"
+      type="error"
+      show-icon
+      :message="$t('shared.storage.configLoadFailed')"
+    >
+      <template #action>
+        <Button size="small" @click="loadData">
+          {{ $t('shared.common.refresh') }}
+        </Button>
+      </template>
+    </Alert>
+    <div v-if="loaded" class="space-y-6">
       <!-- Driver selection / 驱动选择 -->
       <div>
         <div class="mb-2 text-sm font-medium">
@@ -268,9 +302,10 @@ defineExpose({ onSave, saving });
         </div>
         <StorageDriverSelector
           :value="selectedDriver"
-          @update:value="onDriverChange"
           :drivers="drivers"
+          :disabled="!canEditStorage"
           :show-local="true"
+          @update:value="selectDriver"
         />
       </div>
 
@@ -281,13 +316,16 @@ defineExpose({ onSave, saving });
           :key="credentialsVersion"
           v-model:value="credentials"
           :driver="selectedDriver || null"
+          :disabled="!canEditStorage"
           :stored-credential-keys="storedCredentialKeys"
         />
         <!-- Test connection / 测试连接 -->
         <div class="flex gap-3">
           <Button
             :loading="testing"
-            :disabled="!selectedDriver || selectedDriver === 'local'"
+            :disabled="
+              !canEditStorage || !selectedDriver || selectedDriver === 'local'
+            "
             @click="onTestConnection"
           >
             <template #icon>
@@ -309,12 +347,17 @@ defineExpose({ onSave, saving });
       <!-- General storage params / 通用存储参数 -->
       <template v-if="generalConfigs.length > 0">
         <Divider />
-        <ConfigForm ref="generalFormRef" :configs="generalConfigs" />
+        <ConfigForm
+          ref="generalFormRef"
+          :configs="generalConfigs"
+          :disabled="!canEditStorage"
+        />
       </template>
     </div>
 
     <!-- Storage switch impact analysis modal / 存储切换影响分析弹窗 -->
     <StorageSwitchImpactModal
+      v-if="canEditStorage"
       ref="impactModalRef"
       @confirm-switch="onConfirmSwitch"
       @go-migrate="onGoMigrate"
