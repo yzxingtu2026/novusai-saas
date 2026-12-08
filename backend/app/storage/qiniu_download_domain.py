@@ -12,6 +12,15 @@ def uses_qiniu_managed_origin(value: object, *, is_private: object) -> bool:
     return is_private is True and value in (None, "")
 
 
+def qiniu_download_config_error(value: object, *, is_private: object) -> str | None:
+    """Validate the access mode and domain together before saving settings."""
+    if not isinstance(is_private, bool):
+        return "qiniu_invalid_visibility"
+    if uses_qiniu_managed_origin(value, is_private=is_private):
+        return None
+    return qiniu_download_url_error(value)
+
+
 def qiniu_download_url_error(value: object) -> str | None:
     if not isinstance(value, str) or not value:
         return "qiniu_base_url_required"

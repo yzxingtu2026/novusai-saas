@@ -12,10 +12,7 @@ from app.core.i18n import _
 from app.enums.error_code import ErrorCode
 from app.exceptions import BusinessException
 from app.models.system.config import SystemConfig, SystemConfigGroup, SystemConfigValue
-from app.storage.qiniu_download_domain import (
-    qiniu_download_url_error,
-    uses_qiniu_managed_origin,
-)
+from app.storage.qiniu_download_domain import qiniu_download_config_error
 
 _MASK = "****"
 _SECRET_WORDS = ("credential", "key", "password", "secret", "token")
@@ -34,9 +31,9 @@ def validate_qiniu_storage_options(
     if driver != "qiniu-kodo":
         return
     credentials = options if isinstance(options, dict) else {}
-    if not uses_qiniu_managed_origin(
-        base_url, is_private=credentials.get("is_private")
-    ) and (reason := qiniu_download_url_error(base_url)):
+    if reason := qiniu_download_config_error(
+        base_url, is_private=credentials.get("is_private", False)
+    ):
         raise BusinessException(
             message=_(f"config.storage.{reason}"),
             code=ErrorCode.INVALID_PARAMETER,

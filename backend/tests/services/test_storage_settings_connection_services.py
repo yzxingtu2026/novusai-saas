@@ -137,7 +137,7 @@ async def test_probe_object_visibility_and_exact_cleanup(
         await StorageConnectionProbeService.test(
             driver="qiniu-kodo",
             root_path="fixture-bucket",
-            base_url=_DOMAIN,
+            base_url="" if is_private else _DOMAIN,
             options={"is_private": is_private},
         )
         for _ in range(2)
@@ -226,6 +226,7 @@ async def test_enterprise_storage_round_trip_keeps_credentials(monkeypatch, draf
         ("", False, False),
         ("http://download.example.com", True, False),
         ("http://download.example.com", False, False),
+        (_DOMAIN, "private", False),
         ("https://fixture.kodo.cn-south-1.qiniucloud.net", True, False),
         (_DOMAIN, False, True),
     ],

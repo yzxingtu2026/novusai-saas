@@ -13,6 +13,7 @@ from app.exceptions import StorageConfigError, StorageError
 from app.services.common.attachment_upload_io import finish_upload_io
 from app.storage import storage_manager
 from app.storage.base import StorageConfig
+from app.storage.qiniu_download_domain import uses_qiniu_managed_origin
 
 _logger = get_storage_logger()
 _CONTENT = b"NovusAI storage connection test"
@@ -72,7 +73,9 @@ class StorageConnectionProbeService:
                     return build_inline_error_result(
                         fallback_message=_("config.storage.test_file_not_found")
                     )
-                if driver == "qiniu-kodo":
+                if driver == "qiniu-kodo" and uses_qiniu_managed_origin(
+                    config.base_url, is_private=options.get("is_private")
+                ):
                     stage = "verify_download"
                     await finish_upload_io(verify_download())
             finally:
