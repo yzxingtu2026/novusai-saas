@@ -39,7 +39,8 @@ def validate_qiniu_storage_options(
             code=ErrorCode.INVALID_PARAMETER,
         )
     if not all(
-        isinstance(credentials.get(key), str) and credentials[key].strip()
+        isinstance(credentials.get(key), str)
+        and credentials[key].strip() not in ("", _MASK)
         for key in ("access_key", "secret_key")
     ):
         raise BusinessException(
@@ -92,7 +93,7 @@ def merge_storage_options(saved: Any, updates: dict[str, Any]) -> dict[str, Any]
     def merge(previous: Any, supplied: Any, *, sensitive: bool = False) -> Any:
         if sensitive:
             if supplied == _MASK:
-                if previous is None or previous == "":
+                if previous in (None, "", _MASK) or isinstance(previous, (dict, list)):
                     raise invalid_storage_parameter()
                 return previous
             if supplied is None or (isinstance(supplied, str) and not supplied.strip()):

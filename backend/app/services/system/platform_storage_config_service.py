@@ -37,12 +37,15 @@ class PlatformStorageConfigService:
             current[_OPTIONS] if same_driver else None,
             supplied,
         )
+        prepared = dict(data)
+        if not same_driver:
+            prepared.setdefault(_BASE_URL, "")
         validate_qiniu_storage_options(
-            driver, data.get(_BASE_URL, current[_BASE_URL]), options
+            driver, prepared.get(_BASE_URL, current[_BASE_URL]), options
         )
-        if _OPTIONS not in data and same_driver:
-            return data
-        return {**data, _OPTIONS: options}
+        if _OPTIONS in prepared or not same_driver:
+            prepared[_OPTIONS] = options
+        return prepared
 
     async def test_connection(
         self, *, driver: str, root_path: str, base_url: str, options: dict[str, Any]

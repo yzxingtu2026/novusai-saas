@@ -16,7 +16,9 @@ from urllib.parse import quote
 import anyio
 import httpx
 
+from app.core.egress_url_policy import EgressPolicyError, resolve_public_http
 from app.core.i18n import _
+from app.core.logging import suppress_library_logging
 from app.exceptions import StorageConfigError, StorageError, StorageNotFoundError
 from app.storage.base import (
     FileInfo,
@@ -114,11 +116,11 @@ class KodoStorageDriver(StorageDriver):
         ak = options.get("access_key")
         sk = options.get("secret_key")
         missing = []
-        if not self.bucket_name:
+        if not isinstance(self.bucket_name, str) or not self.bucket_name.strip():
             missing.append("bucket/root_path")
-        if not ak:
+        if not isinstance(ak, str) or ak.strip() in ("", "****"):
             missing.append("access_key")
-        if not sk:
+        if not isinstance(sk, str) or sk.strip() in ("", "****"):
             missing.append("secret_key")
         if missing:
             raise StorageConfigError(
@@ -144,20 +146,18 @@ class KodoStorageDriver(StorageDriver):
         )
 
     def _validate_visibility(self, visibility: StorageVisibility) -> None:
-        if self.is_private and visibility != StorageVisibility.PRIVATE:
-            raise StorageConfigError(
-                message=(
-                    "Qiniu Kodo private buckets only support private attachments. "
-                    "Use a public bucket or change attachment visibility."
-                ),
-            )
-        if not self.is_private and visibility != StorageVisibility.PUBLIC:
-            raise StorageConfigError(
-                message=(
-                    "Qiniu Kodo public buckets only support public attachments. "
-                    "Use a private bucket or change attachment visibility."
-                ),
-            )
+        if visibility == self.get_probe_visibility():
+            return
+        message_key = (
+            "config.storage.qiniu_private_bucket_required"
+            if visibility == StorageVisibility.PRIVATE
+            else "config.storage.qiniu_public_bucket_required"
+        )
+        raise StorageConfigError(
+            message=_(message_key),
+            status_code=422,
+            data={"reason": "qiniu_visibility_conflict"},
+        )
 
     async def put(
         self,
@@ -225,30 +225,59 @@ class KodoStorageDriver(StorageDriver):
             driver=self.name,
         )
 
-    async def get(self, path: str) -> BinaryIO:
-        url = await self.get_url(path)
-
+    async def get(self, path: str, *, maximum_bytes: int | None = None) -> BinaryIO:
         try:
-            async with httpx.AsyncClient(
-                timeout=30.0,
-                follow_redirects=False,
-                trust_env=not self._use_managed_origin,
-            ) as client:
-                response = await client.get(url)
-                if response.status_code == 404:
-                    raise StorageNotFoundError()
-                response.raise_for_status()
-                return io.BytesIO(response.content)
-        except (StorageNotFoundError, StorageError):
-            raise
-        except httpx.HTTPStatusError as exc:
+            # 中文: 固定已验证的地址并保留原域名，探测额外限制时间和大小。
+            # EN: Pin the validated address and preserve its TLS name, with tighter probe bounds.
+            with (
+                suppress_library_logging("httpx"),
+                anyio.fail_after(10 if maximum_bytes is not None else None),
+            ):
+                url = await self.get_url(
+                    path, expires=300 if maximum_bytes is not None else 3600
+                )
+                original, pinned, host = await resolve_public_http(url)
+                headers = {"Host": original.netloc.decode("ascii")}
+                if maximum_bytes is not None:
+                    headers["Accept-Encoding"] = "identity"
+                async with (
+                    httpx.AsyncClient(
+                        timeout=30.0, follow_redirects=False, trust_env=False
+                    ) as client,
+                    client.stream(
+                        "GET",
+                        pinned,
+                        headers=headers,
+                        extensions={"sni_hostname": host},
+                    ) as response,
+                ):
+                    if response.status_code == 404:
+                        raise StorageNotFoundError()
+                    response.raise_for_status()
+                    if maximum_bytes is None:
+                        return io.BytesIO(await response.aread())
+                    if (
+                        response.status_code != 200
+                        or response.headers.get("content-encoding", "identity").lower()
+                        != "identity"
+                    ):
+                        raise StorageError(data={"reason": "qiniu_download_failed"})
+                    content_length = response.headers.get("content-length", "")
+                    if (
+                        content_length.strip().isdigit()
+                        and int(content_length) > maximum_bytes
+                    ):
+                        raise StorageError(data={"reason": "qiniu_download_failed"})
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(data) + len(chunk) > maximum_bytes:
+                            raise StorageError(data={"reason": "qiniu_download_failed"})
+                        data.extend(chunk)
+                    return io.BytesIO(bytes(data))
+        except (EgressPolicyError, httpx.HTTPError, httpx.InvalidURL, TimeoutError):
             raise StorageError(
                 message=_("config.storage.qiniu_download_failed"),
-                data={"provider_status": exc.response.status_code},
-            ) from None
-        except httpx.RequestError:
-            raise StorageError(
-                message=_("config.storage.qiniu_download_failed")
+                data={"reason": "qiniu_download_failed"},
             ) from None
 
     async def delete(self, path: str) -> bool:
@@ -284,9 +313,10 @@ class KodoStorageDriver(StorageDriver):
     async def _download_base_url(self) -> str:
         if self._use_managed_origin:
             if self._managed_origin is None:
-                self._managed_origin = await discover_qiniu_origin(
-                    self.auth.get_access_key(), self.bucket_name
-                )
+                with suppress_library_logging("httpx"):
+                    self._managed_origin = await discover_qiniu_origin(
+                        self.auth.get_access_key(), self.bucket_name
+                    )
             return self._managed_origin
 
         base_url = self.base_url or ""
@@ -304,6 +334,8 @@ class KodoStorageDriver(StorageDriver):
         visibility: StorageVisibility | None,
         command: str = "",
     ) -> str:
+        if visibility is not None:
+            self._validate_visibility(visibility)
         base_url = await self._download_base_url()
         key = self._key(path)
         if self._use_managed_origin:
@@ -313,7 +345,7 @@ class KodoStorageDriver(StorageDriver):
         url = f"{base_url}/{key}"
         if command:
             url = f"{url}?{command}"
-        if self.is_private or visibility == StorageVisibility.PRIVATE:
+        if self.is_private:
             return self.auth.private_download_url(url, expires=expires)
         return url
 

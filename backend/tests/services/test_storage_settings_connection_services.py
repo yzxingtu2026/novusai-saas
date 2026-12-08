@@ -65,7 +65,8 @@ class ProbeDriver(StorageDriver):
                 return False
         return path in self.objects
 
-    async def get(self, path):
+    async def get(self, path, *, maximum_bytes):
+        assert maximum_bytes == len(self.objects[path][0])
         if self.verify_failure == "download_error":
             raise ValueError(_SECRET)
         if self.verify_failure == "download_mismatch":
@@ -148,8 +149,9 @@ async def test_probe_object_visibility_and_exact_cleanup(
     assert test_keys[0] != test_keys[1]
     assert all(key.startswith(".novusai-test/") for key in test_keys)
     for driver in drivers:
-        assert driver.last_write == (
-            b"NovusAI storage connection test",
+        assert driver.last_write[0].startswith(b"NovusAI storage connection test\n")
+        assert len(driver.last_write[0].splitlines()[1]) == 32
+        assert driver.last_write[1:] == (
             "text/plain",
             StorageVisibility.PRIVATE if is_private else StorageVisibility.PUBLIC,
             None,
@@ -379,3 +381,133 @@ def test_storage_group_parent_and_child_projection_remove_credential_values(
         "nested": {"token": "****"},
     }
     assert redacted["children"][0]["value"] == "****"
+
+
+async def test_platform_driver_switch_drops_the_previous_provider_download_domain():
+    draft = {"access_key": "new-access", "secret_key": "new-secret", "is_private": True}
+    state = FixtureSettings(
+        {
+            (PLATFORM_TENANT_ID, "platform_storage"): {
+                "platform_storage_driver": "s3",
+                "platform_storage_base_url": "https://s3.cn-east-1.qiniucs.com",
+                "platform_storage_options": {"prefix": "previous"},
+            }
+        }
+    )
+    received = await PlatformStorageConfigService(state).prepare_update(
+        {"platform_storage_driver": "qiniu-kodo", "platform_storage_options": draft}
+    )
+    assert received == {
+        "platform_storage_driver": "qiniu-kodo",
+        "platform_storage_base_url": "",
+        "platform_storage_options": draft,
+    }
+
+
+async def test_tenant_driver_switch_drops_the_previous_provider_download_domain(
+    monkeypatch,
+):
+    register_all_configs()
+    saved = {
+        **storage_values("custom"),
+        "tenant_storage_driver": "s3",
+        "tenant_storage_base_url": "https://s3.cn-east-1.qiniucs.com",
+        "tenant_storage_options": {"prefix": "previous"},
+    }
+    state = FixtureSettings({(10, "tenant_storage"): saved})
+    service = TenantConfigWorkflowService(state)
+    monkeypatch.setattr(service, "_require_storage_driver", AsyncMock())
+    write = AsyncMock()
+    monkeypatch.setattr(service._config_service, "set_tenant_config", write)
+    draft = {"access_key": "new-access", "secret_key": "new-secret", "is_private": True}
+
+    await service.save_storage_config(
+        tenant_id=10,
+        data={"tenant_storage_driver": "qiniu-kodo", "tenant_storage_options": draft},
+    )
+
+    assert {
+        call.kwargs["key"]: call.kwargs["value"] for call in write.await_args_list
+    } == {
+        "tenant_storage_mode": "custom",
+        "tenant_storage_driver": "qiniu-kodo",
+        "tenant_storage_base_url": "",
+        "tenant_storage_options": draft,
+    }
+    state.commit.assert_awaited_once()
+
+
+async def test_platform_resaving_custom_mode_preserves_company_owned_connection(
+    monkeypatch,
+):
+    register_all_configs()
+    original = storage_values("custom")
+    state = FixtureSettings({(10, "tenant_storage"): original})
+    service = TenantStorageAdminService(state)
+    write = AsyncMock()
+    monkeypatch.setattr(service._config_service, "set_tenant_config", write)
+
+    await service.update_tenant_storage_config(
+        tenant_id=10,
+        data={
+            "tenant_storage_mode": "custom",
+            "tenant_storage_self_config_enabled": True,
+            "tenant_storage_driver": None,
+            "tenant_storage_root_path": "",
+            "tenant_storage_base_url": "",
+            "tenant_storage_options": {},
+        },
+    )
+
+    assert {
+        call.kwargs["key"]: call.kwargs["value"] for call in write.await_args_list
+    } == {
+        "tenant_storage_mode": "custom",
+        "tenant_storage_self_config_enabled": True,
+    }
+    state.commit.assert_awaited_once()
+    assert (
+        original["tenant_storage_options"]
+        == storage_values("custom")["tenant_storage_options"]
+    )
+
+
+async def test_platform_assignment_requires_its_own_connection_from_custom_mode(
+    monkeypatch,
+):
+    register_all_configs()
+    state = FixtureSettings({(10, "tenant_storage"): storage_values("custom")})
+    service = TenantStorageAdminService(state)
+    write = AsyncMock()
+    monkeypatch.setattr(service._config_service, "set_tenant_config", write)
+    with pytest.raises(BusinessException):
+        await service.update_tenant_storage_config(
+            tenant_id=10,
+            data={"tenant_storage_mode": "admin_override"},
+        )
+    write.assert_not_awaited()
+    state.commit.assert_not_awaited()
+
+    draft = {
+        "access_key": "override-access",
+        "secret_key": "override-secret",
+        "is_private": True,
+    }
+    await service.update_tenant_storage_config(
+        tenant_id=10,
+        data={
+            "tenant_storage_mode": "admin_override",
+            "tenant_storage_driver": "qiniu-kodo",
+            "tenant_storage_root_path": "override-bucket",
+            "tenant_storage_options": draft,
+        },
+    )
+    assert {
+        call.kwargs["key"]: call.kwargs["value"] for call in write.await_args_list
+    } == {
+        "tenant_storage_mode": "admin_override",
+        "tenant_storage_driver": "qiniu-kodo",
+        "tenant_storage_root_path": "override-bucket",
+        "tenant_storage_base_url": "",
+        "tenant_storage_options": draft,
+    }

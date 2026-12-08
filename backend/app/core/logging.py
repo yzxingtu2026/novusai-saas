@@ -22,6 +22,7 @@ import logging
 import os
 import signal
 import sys
+from collections.abc import Iterator
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -52,6 +53,9 @@ _CONSOLE_LOGGING_SUPPRESSED: ContextVar[int] = ContextVar(
     "console_logging_suppressed",
     default=0,
 )
+_SUPPRESSED_LIBRARY_LOGGERS: ContextVar[frozenset[str]] = ContextVar(
+    "suppressed_library_loggers", default=frozenset()
+)
 _FALSEY_ENV_VALUES = frozenset({"0", "false", "no", "off"})
 _LOG_RECORD_RESERVED_ATTRS = frozenset(
     logging.LogRecord(
@@ -64,6 +68,32 @@ _LOG_RECORD_RESERVED_ATTRS = frozenset(
         exc_info=None,
     ).__dict__
 )
+
+
+class _ScopedLibraryLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.name not in _SUPPRESSED_LIBRARY_LOGGERS.get()
+
+
+_SCOPED_LIBRARY_LOG_FILTER = _ScopedLibraryLogFilter()
+
+
+@contextlib.contextmanager
+def suppress_library_logging(*logger_names: str) -> Iterator[None]:
+    """中文: 仅拦截当前上下文指定的库日志。
+    EN: Suppress the named library loggers only in the current context.
+    """
+    if any(not name or name == "root" for name in logger_names):
+        raise ValueError("library_logger_name_required")
+    for name in logger_names:
+        logging.getLogger(name).addFilter(_SCOPED_LIBRARY_LOG_FILTER)
+    token = _SUPPRESSED_LIBRARY_LOGGERS.set(
+        _SUPPRESSED_LIBRARY_LOGGERS.get().union(logger_names)
+    )
+    try:
+        yield
+    finally:
+        _SUPPRESSED_LIBRARY_LOGGERS.reset(token)
 
 
 @contextlib.contextmanager

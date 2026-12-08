@@ -16,6 +16,7 @@
   "testConnection": "测试连接",
   "testSuccess": "连接测试成功",
   "testFailed": "连接测试失败",
+  "configLoadFailed": "暂时无法读取存储配置，请重试。",
   "testing": "测试中...",
   "save": "保存配置",
   "saving": "保存中...",

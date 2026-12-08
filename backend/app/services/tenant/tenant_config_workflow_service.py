@@ -435,9 +435,13 @@ class TenantConfigWorkflowService:
             # Platform-assigned or other-driver credentials are not tenant input.
             prepared["tenant_storage_options"] = {}
         if mode == "custom":
+            if not same_custom_driver:
+                prepared.setdefault("tenant_storage_base_url", "")
             validate_qiniu_storage_options(
                 driver,
-                updated["tenant_storage_base_url"],
+                prepared.get(
+                    "tenant_storage_base_url", current["tenant_storage_base_url"]
+                ),
                 prepared.get(
                     "tenant_storage_options", current["tenant_storage_options"]
                 ),

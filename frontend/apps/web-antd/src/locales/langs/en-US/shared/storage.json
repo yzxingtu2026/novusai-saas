@@ -16,6 +16,7 @@
   "testConnection": "Test Connection",
   "testSuccess": "Connection test successful",
   "testFailed": "Connection test failed",
+  "configLoadFailed": "Could not load the storage settings. Try again.",
   "testing": "Testing...",
   "save": "Save Configuration",
   "saving": "Saving...",

@@ -78,51 +78,70 @@ class TenantStorageAdminService:
             for_update=True,
         )
         mode = patch.get("tenant_storage_mode", current["tenant_storage_mode"])
-        driver = patch.get("tenant_storage_driver", current["tenant_storage_driver"])
-        root_path = patch.get(
-            "tenant_storage_root_path", current["tenant_storage_root_path"]
-        )
         if mode not in ("platform", "admin_override", "custom"):
             raise invalid_storage_parameter()
-        if mode == "admin_override":
-            if (
-                not isinstance(driver, str)
-                or not driver
-                or not str(root_path or "").strip()
-            ):
-                raise invalid_storage_parameter()
-            if driver == "local":
-                raise BusinessException(
-                    message=_("config.storage.local_not_allowed_for_tenant"),
-                    code=ErrorCode.INVALID_PARAMETER,
-                )
 
-        options_key = "tenant_storage_options"
-        same_storage = (
-            mode == current["tenant_storage_mode"]
-            and driver == current["tenant_storage_driver"]
-        )
-        if options_key in patch or not same_storage:
-            options = patch.get(options_key, {})
-            if not isinstance(options, dict):
-                raise invalid_storage_parameter()
-            patch[options_key] = merge_storage_options(
-                current[options_key] if same_storage else None,
-                options,
-            )
+        same_mode = mode == current["tenant_storage_mode"]
+        connection_defaults = {
+            "tenant_storage_driver": None,
+            "tenant_storage_root_path": "",
+            "tenant_storage_base_url": "",
+            "tenant_storage_options": {},
+        }
         if mode == "admin_override":
-            validate_qiniu_storage_options(
-                driver,
-                patch.get(
-                    "tenant_storage_base_url", current["tenant_storage_base_url"]
-                ),
-                patch.get(options_key, current[options_key]),
+            self._prepare_assigned_connection(
+                patch, current if same_mode else connection_defaults
             )
+        elif same_mode:
+            for key in connection_defaults:
+                patch.pop(key, None)
+        else:
+            patch.update(connection_defaults)
         for key, value in patch.items():
             await self._config_service.set_tenant_config(
                 tenant_id=tenant_id, key=key, value=value
             )
         await self._db.commit()
+
+    @staticmethod
+    def _prepare_assigned_connection(
+        patch: dict[str, Any], current: dict[str, Any]
+    ) -> None:
+        driver = patch.get("tenant_storage_driver", current["tenant_storage_driver"])
+        root_path = patch.get(
+            "tenant_storage_root_path", current["tenant_storage_root_path"]
+        )
+        if (
+            not isinstance(driver, str)
+            or not driver
+            or not isinstance(root_path, str)
+            or not root_path.strip()
+        ):
+            raise invalid_storage_parameter()
+        if driver == "local":
+            raise BusinessException(
+                message=_("config.storage.local_not_allowed_for_tenant"),
+                code=ErrorCode.INVALID_PARAMETER,
+            )
+
+        options_key = "tenant_storage_options"
+        domain_key = "tenant_storage_base_url"
+        same_driver = driver == current["tenant_storage_driver"]
+        if not same_driver:
+            patch.setdefault(domain_key, "")
+        if options_key in patch or not same_driver:
+            options = patch.get(options_key, {})
+            if not isinstance(options, dict):
+                raise invalid_storage_parameter()
+            patch[options_key] = merge_storage_options(
+                current[options_key] if same_driver else None,
+                options,
+            )
+        validate_qiniu_storage_options(
+            driver,
+            patch.get(domain_key, current[domain_key]),
+            patch.get(options_key, current[options_key]),
+        )
 
     async def test_tenant_storage_connection(
         self,

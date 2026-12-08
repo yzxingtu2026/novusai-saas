@@ -644,10 +644,22 @@ async def test_qiniu_private_managed_origin_download_and_image_use_short_signatu
                     ]
                 },
             )
-        assert str(request.url) == f"{object_url}?e=300&token=fixture"
+        assert str(request.url) == (
+            "https://93.184.216.34/objects/images/a%20%23.png?e=300&token=fixture"
+        )
+        assert request.headers["Host"] == "fixture.origin.qiniucs.com"
+        assert request.extensions["sni_hostname"] == "fixture.origin.qiniucs.com"
         return httpx.Response(200, content=b"private image")
 
     _qiniu_mock_transport(monkeypatch, handle)
+
+    from app.core import egress_url_policy
+
+    monkeypatch.setattr(
+        egress_url_policy,
+        "_resolve_public_address",
+        AsyncMock(return_value="93.184.216.34"),
+    )
 
     def upload(**kwargs):
         assert [request.url.host for request in requests] == ["uc.qiniuapi.com"]
@@ -677,7 +689,7 @@ async def test_qiniu_private_managed_origin_download_and_image_use_short_signatu
     ]
     assert [request.url.host for request in requests] == [
         "uc.qiniuapi.com",
-        "fixture.origin.qiniucs.com",
+        "93.184.216.34",
     ]
     assert driver.get_base_url() == ""
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import secrets
-from typing import Any
+from typing import Any, BinaryIO, Protocol, cast
 
 from app.core.i18n import _
 from app.core.logging import get_storage_logger
@@ -13,7 +13,6 @@ from app.exceptions import StorageConfigError, StorageError
 from app.services.common.attachment_upload_io import finish_upload_io
 from app.storage import storage_manager
 from app.storage.base import StorageConfig
-from app.storage.qiniu_download_domain import uses_qiniu_managed_origin
 
 _logger = get_storage_logger()
 _CONTENT = b"NovusAI storage connection test"
@@ -26,6 +25,10 @@ _CONFIGURATION_MESSAGES = {
 }
 
 
+class _BoundedKodoReader(Protocol):
+    async def get(self, path: str, *, maximum_bytes: int) -> BinaryIO: ...
+
+
 class StorageConnectionProbeService:
     @staticmethod
     async def test(
@@ -33,22 +36,27 @@ class StorageConnectionProbeService:
     ) -> dict[str, Any]:
         stage = "configuration"
         try:
+            is_qiniu = driver == "qiniu-kodo"
+            fallback_bucket = "" if is_qiniu else "test"
             config = StorageConfig(
                 driver=driver,
-                root_path=root_path or options.get("bucket", "test"),
+                root_path=root_path or options.get("bucket", fallback_bucket),
                 base_url=base_url or None,
                 options=options,
             )
             storage = storage_manager.get_driver(config)
             visibility = storage.get_probe_visibility()
             key = f".novusai-test/{secrets.token_hex(16)}.txt"
+            content = _CONTENT
+            if is_qiniu:
+                content += b"\n" + secrets.token_hex(16).encode("ascii")
             uploaded = False
 
             async def upload() -> None:
                 nonlocal uploaded
                 await storage.put(
                     key,
-                    io.BytesIO(_CONTENT),
+                    io.BytesIO(content),
                     mime_type="text/plain",
                     visibility=visibility,
                 )
@@ -61,8 +69,9 @@ class StorageConnectionProbeService:
                     raise StorageError()
 
             async def verify_download() -> None:
-                with await storage.get(key) as content:
-                    if content.read(len(_CONTENT) + 1) != _CONTENT:
+                reader = cast(_BoundedKodoReader, storage)
+                with await reader.get(key, maximum_bytes=len(content)) as stream:
+                    if stream.read(len(content) + 1) != content:
                         raise StorageError()
 
             try:
@@ -73,9 +82,7 @@ class StorageConnectionProbeService:
                     return build_inline_error_result(
                         fallback_message=_("config.storage.test_file_not_found")
                     )
-                if driver == "qiniu-kodo" and uses_qiniu_managed_origin(
-                    config.base_url, is_private=options.get("is_private")
-                ):
+                if is_qiniu:
                     stage = "verify_download"
                     await finish_upload_io(verify_download())
             finally:
