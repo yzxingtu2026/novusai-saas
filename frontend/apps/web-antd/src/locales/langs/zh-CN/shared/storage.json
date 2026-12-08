@@ -22,6 +22,7 @@
   "field": {
     "credentialConfigured": "已配置，留空保留现有凭据",
     "qiniuDownloadDomainHint": "填写七牛云空间已绑定的 HTTPS 下载域名。S3 API 端点适用于 S3 兼容驱动。",
+    "qiniuPrivateDownloadDomainHint": "留空时使用七牛原生 HTTPS 源站。使用自定义域名时，请填写该空间已绑定的 HTTPS 下载域名。",
     "bucket": "存储桶 / Bucket",
     "baseUrl": "访问域名 (Base URL)",
     "accessKeyId": "Access Key ID",

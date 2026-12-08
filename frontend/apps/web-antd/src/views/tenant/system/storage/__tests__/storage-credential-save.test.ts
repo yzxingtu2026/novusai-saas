@@ -2,7 +2,7 @@
 // Test type: behavioral
 import { flushPromises, mount } from '@vue/test-utils';
 
-import { Button, Switch } from 'ant-design-vue';
+import { Button, FormItem, Switch } from 'ant-design-vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import TenantStorage from '../index.vue';
@@ -236,6 +236,76 @@ describe('tenant storage save', () => {
     expect(api.save.mock.calls[0]?.[0].tenant_storage_options).toEqual({
       secret_key: 'fictional-different-driver-input',
     });
+    wrapper.unmount();
+  });
+
+  it('clears a private Qiniu download domain for signed native HTTPS access', async () => {
+    const qiniuBucket = 'fixture-qiniu-bucket';
+    const downloadDomain = 'https://downloads.example.invalid';
+    const qiniuStatus = {
+      can_self_config: true,
+      effective_driver: 'qiniu-kodo',
+      effective_mode: 'custom',
+      tenant_storage_base_url: downloadDomain,
+      tenant_storage_driver: 'qiniu-kodo',
+      tenant_storage_options: {
+        access_key: '****',
+        is_private: true,
+        secret_key: '****',
+      },
+      tenant_storage_root_path: qiniuBucket,
+    };
+    api.status
+      .mockClear()
+      .mockResolvedValueOnce(qiniuStatus)
+      .mockResolvedValue({
+        ...qiniuStatus,
+        tenant_storage_base_url: '',
+      });
+
+    const wrapper = await openStorage();
+    const form = wrapper.getComponent({ name: 'StorageCredentialForm' });
+    const domainField = form
+      .findAllComponents(FormItem)
+      .find((item) => item.props('label') === 'shared.storage.field.baseUrl');
+    if (!domainField) throw new Error('Missing Qiniu download domain field');
+    expect(domainField.props('required')).toBe(false);
+    expect(domainField.text()).toContain(
+      'shared.storage.field.qiniuPrivateDownloadDomainHint',
+    );
+
+    await form.getComponent(Switch).trigger('click');
+    await flushPromises();
+    expect(domainField.props('required')).toBe(true);
+    expect(domainField.text()).toContain(
+      'shared.storage.field.qiniuDownloadDomainHint',
+    );
+    await form.getComponent(Switch).trigger('click');
+    await flushPromises();
+    await domainField.get('input').setValue('');
+
+    const probeButton = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.testConnection');
+    if (!probeButton) throw new Error('Missing storage probe action');
+    await probeButton.trigger('click');
+    await flushPromises();
+    expect(api.probe).toHaveBeenCalledExactlyOnceWith({
+      driver: 'qiniu-kodo',
+      root_path: qiniuBucket,
+      base_url: '',
+      config: { is_private: true },
+    });
+    expect(await saveStorage(wrapper)).toEqual({
+      tenant_storage_mode: 'custom',
+      tenant_storage_driver: 'qiniu-kodo',
+      tenant_storage_root_path: qiniuBucket,
+      tenant_storage_base_url: '',
+    });
+    expect(api.status).toHaveBeenCalledTimes(2);
+    expect(
+      wrapper.getComponent({ name: 'StorageCredentialForm' }).props('value'),
+    ).toMatchObject({ base_url: '', options: { is_private: true } });
     wrapper.unmount();
   });
 });

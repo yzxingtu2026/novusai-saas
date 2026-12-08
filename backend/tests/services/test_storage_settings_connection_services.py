@@ -1,5 +1,6 @@
 """Storage configuration contract with disposable driver and credential fixtures."""
 
+import io
 import json
 from copy import deepcopy
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.configs.definitions import register_all_configs
 from app.configs.service import PLATFORM_TENANT_ID
 from app.exceptions import BusinessException
 from app.services.common.storage_credentials import redact_storage_item
@@ -63,6 +65,13 @@ class ProbeDriver(StorageDriver):
                 return False
         return path in self.objects
 
+    async def get(self, path):
+        if self.verify_failure == "download_error":
+            raise ValueError(_SECRET)
+        if self.verify_failure == "download_mismatch":
+            return io.BytesIO(b"wrong content")
+        return io.BytesIO(self.objects[path][0])
+
     async def delete(self, path):
         self.deletes.append(path)
         return self.objects.pop(path, None) is not None
@@ -104,7 +113,14 @@ def storage_values(mode):
 
 @pytest.mark.parametrize(
     ("is_private", "failure"),
-    [(False, None), (True, None), (True, "missing"), (True, "exception")],
+    [
+        (False, None),
+        (True, None),
+        (True, "missing"),
+        (True, "exception"),
+        (True, "download_error"),
+        (True, "download_mismatch"),
+    ],
 )
 async def test_probe_object_visibility_and_exact_cleanup(
     monkeypatch, is_private, failure
@@ -121,7 +137,7 @@ async def test_probe_object_visibility_and_exact_cleanup(
         await StorageConnectionProbeService.test(
             driver="qiniu-kodo",
             root_path="fixture-bucket",
-            base_url=_DOMAIN,
+            base_url="" if is_private else _DOMAIN,
             options={"is_private": is_private},
         )
         for _ in range(2)
@@ -203,6 +219,58 @@ async def test_enterprise_storage_round_trip_keeps_credentials(monkeypatch, draf
     state.commit.assert_awaited_once()
 
 
+@pytest.mark.parametrize(
+    ("base_url", "is_private", "accepted"),
+    [
+        ("", True, True),
+        ("", False, False),
+        ("http://download.example.com", True, False),
+        ("http://download.example.com", False, False),
+        (_DOMAIN, "private", False),
+        ("https://fixture.kodo.cn-south-1.qiniucloud.net", True, False),
+        (_DOMAIN, False, True),
+    ],
+)
+async def test_enterprise_qiniu_origin_form_save(
+    monkeypatch, base_url, is_private, accepted
+):
+    register_all_configs()
+    rows = {(10, "tenant_storage"): storage_values("custom")}
+    state = FixtureSettings(rows)
+    service = TenantConfigWorkflowService(state)
+
+    async def persist(*, tenant_id, key, value):
+        rows[(tenant_id, "tenant_storage")][key] = value
+
+    monkeypatch.setattr(service._config_service, "set_tenant_config", persist)
+    monkeypatch.setattr(
+        service._config_service,
+        "get_platform_config",
+        AsyncMock(return_value=["qiniu-kodo"]),
+    )
+    data = {
+        "tenant_storage_base_url": base_url,
+        "tenant_storage_options": {"is_private": is_private},
+    }
+    if not accepted:
+        with pytest.raises(BusinessException):
+            await service.save_storage_config(tenant_id=10, data=data)
+        state.commit.assert_not_called()
+        assert rows[(10, "tenant_storage")]["tenant_storage_base_url"] == _DOMAIN
+        return
+
+    await service.save_storage_config(tenant_id=10, data=data)
+    state.commit.assert_awaited_once()
+    saved = rows[(10, "tenant_storage")]
+    assert saved["tenant_storage_base_url"] == base_url
+    assert saved["tenant_storage_options"] == {
+        "access_key": _ACCESS_KEY,
+        "secret_key": _SECRET,
+        "prefix": "previous",
+        "is_private": is_private,
+    }
+
+
 async def test_three_probe_scopes_do_not_reuse_another_scope(monkeypatch):
     rows = {
         (10, "tenant_storage"): storage_values("custom"),
@@ -252,6 +320,7 @@ async def test_three_probe_scopes_do_not_reuse_another_scope(monkeypatch):
 async def test_tenant_group_rejects_self_grant_and_preserves_scoped_option_rules(
     monkeypatch,
 ):
+    register_all_configs()
     state = FixtureSettings({(10, "tenant_storage"): storage_values("custom")})
     service = TenantConfigWorkflowService(state)
     monkeypatch.setattr(

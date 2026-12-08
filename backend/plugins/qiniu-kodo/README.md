@@ -11,16 +11,19 @@ Object storage driver for [Qiniu Kodo](https://www.qiniu.com/products/kodo), wit
 
 ## Configuration
 
-Storage credentials are configured in **Platform Settings → Storage**, not in the plugin config. Required fields:
+Configure storage credentials in **Platform Settings → Storage**. Tenants with self-configuration enabled can also enter credentials on their own storage configuration page.
 
 | Field | Description |
 |-------|-------------|
 | `access_key` | Qiniu AccessKey |
 | `secret_key` | Qiniu SecretKey |
-| `bucket` | Kodo Bucket name |
-| `base_url` | Download domain bound to the bucket, for example `https://cdn.example.com` |
+| `root_path` | Kodo bucket name (`options.bucket` is an existing alias) |
+| `base_url` | HTTPS download domain bound to the bucket. Optional for a private bucket. |
+| `is_private` | Whether the bucket is private |
 
-For the native Qiniu driver, enter the bucket's bound download domain in Base URL. The Qiniu S3 API address belongs in the S3-compatible driver's Endpoint URL field. Match the Private Bucket switch to the bucket's access policy. Saved credentials are indicated in the form and can be left blank to keep them for the same storage configuration.
+Match the Private Bucket switch to the bucket's access policy. Leave Base URL blank for a private bucket to use signed downloads from Qiniu's native HTTPS origin. If you specify a Base URL, enter the HTTPS download domain bound to the bucket. Public buckets require this download domain. The Qiniu S3 API address belongs in the S3-compatible driver's Endpoint URL field. Saved credentials are indicated in the form and can be left blank to keep them for the same storage configuration.
+
+ERP and Design integrations follow the same convention: leave the domain blank when a private bucket has no bound domain, obtain short-lived signed original or thumbnail URLs through the attachment API, and do not treat Qiniu's system CNAME as a download domain or persist signed URLs for long-term reuse.
 
 ## Architecture
 
@@ -32,4 +35,4 @@ For the native Qiniu driver, enter the bucket's bound download domain in Base UR
 
 ## Dependencies
 
-- `qiniu` >= 7.14
+- `qiniu` >= 7.18.0

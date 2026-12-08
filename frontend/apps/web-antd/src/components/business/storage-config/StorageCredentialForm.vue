@@ -76,7 +76,9 @@ function getFieldHint(key: string) {
     return $t('shared.storage.field.credentialConfigured');
   }
   if (props.driver === 'qiniu-kodo' && key === 'base_url') {
-    return $t('shared.storage.field.qiniuDownloadDomainHint');
+    return formState.is_private === true
+      ? $t('shared.storage.field.qiniuPrivateDownloadDomainHint')
+      : $t('shared.storage.field.qiniuDownloadDomainHint');
   }
   return undefined;
 }
@@ -138,7 +140,7 @@ const fieldsByDriver = computed<FieldDef[]>(() => {
       key: 'base_url',
       label: 'shared.storage.field.baseUrl',
       type: 'text',
-      required: d === 'qiniu-kodo',
+      required: d === 'qiniu-kodo' && formState.is_private !== true,
       placeholder: 'https://cdn.example.com',
     },
   ];

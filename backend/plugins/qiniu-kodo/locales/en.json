@@ -4,7 +4,7 @@
   "plugin.qiniu-kodo.config.access_key": "Access Key",
   "plugin.qiniu-kodo.config.secret_key": "Secret Key",
   "plugin.qiniu-kodo.config.bucket": "Bucket",
-  "plugin.qiniu-kodo.config.base_url": "CDN Domain",
+  "plugin.qiniu-kodo.config.base_url": "HTTPS Download Domain",
   "plugin.qiniu-kodo.config.prefix": "Key Prefix",
   "plugin.qiniu-kodo.config.is_private": "Private Bucket"
 }
