@@ -398,8 +398,11 @@ async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private
     )
 
 
+@pytest.mark.behavioral
 @pytest.mark.asyncio
 async def test_qiniu_native_key_is_compensated_after_database_rejection(monkeypatch):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from app.services.common.attachment_upload_transaction import (
         attachment_upload_transaction,
         tracked_object_put,
@@ -444,24 +447,23 @@ async def test_qiniu_native_key_is_compensated_after_database_rejection(monkeypa
             },
         )
     )
-    db = SimpleNamespace(
-        flush=AsyncMock(side_effect=RuntimeError("database rejected")),
-        commit=AsyncMock(),
-        rollback=AsyncMock(),
-    )
-
-    with pytest.raises(RuntimeError, match="database rejected"):
-        async with attachment_upload_transaction(db):
-            await tracked_object_put(
-                driver,
-                "tests/unique.txt",
-                driver.put(
+    async with AsyncSession() as db:
+        monkeypatch.setattr(
+            db, "flush", AsyncMock(side_effect=RuntimeError("database rejected"))
+        )
+        with pytest.raises(RuntimeError, match="database rejected"):
+            async with attachment_upload_transaction(db):
+                await tracked_object_put(
+                    db,
+                    driver,
                     "tests/unique.txt",
-                    io.BytesIO(b"new"),
-                    visibility=StorageVisibility.PUBLIC,
-                ),
-            )
-            assert stored == {"objects/tests/unique.txt": b"new"}
+                    lambda: driver.put(
+                        "tests/unique.txt",
+                        io.BytesIO(b"new"),
+                        visibility=StorageVisibility.PUBLIC,
+                    ),
+                )
+                assert stored == {"objects/tests/unique.txt": b"new"}
     assert stored == {}
 
 
@@ -704,10 +706,11 @@ async def test_qiniu_custom_domain_keeps_the_requested_expiry(monkeypatch, is_pr
 @pytest.mark.behavioral
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "failure", ["timeout", "redirect", "invalid-json", "untrusted"]
+    ("failure", "attempts"),
+    [("timeout", 2), ("redirect", 1), ("invalid-json", 1), ("untrusted", 1)],
 )
 async def test_qiniu_managed_origin_failure_does_not_sign_or_follow_redirects(
-    monkeypatch, failure
+    monkeypatch, failure, attempts
 ):
     from app.exceptions import StorageConfigError
 
@@ -756,9 +759,46 @@ async def test_qiniu_managed_origin_failure_does_not_sign_or_follow_redirects(
     assert error.value.data == {"reason": "qiniu_origin_unavailable"}
     assert "upstream detail" not in str(error.value)
     assert "fixture-ak" not in str(error.value)
-    assert requests == ["uc.qiniuapi.com"]
+    assert requests == ["uc.qiniuapi.com"] * attempts
     auth.private_download_url.assert_not_called()
     uploader.assert_not_called()
+
+
+@pytest.mark.behavioral
+@pytest.mark.asyncio
+async def test_qiniu_retries_source_query_before_its_only_upload(monkeypatch):
+    driver, auth = _qiniu_test_driver(monkeypatch)
+    module = _load_plugin_driver_module("qiniu-kodo")
+    uploader = MagicMock()
+    uploader.return_value.upload.return_value = ({}, SimpleNamespace(status_code=200))
+    monkeypatch.setattr(module, "ResumeUploaderV1", uploader)
+    expected_host = "fixture.origin.qiniucs.com"
+    attempts = []
+
+    def lookup(request):
+        assert (request.method, request.url.host, request.url.path) == (
+            "GET",
+            "uc.qiniuapi.com",
+            "/v4/query",
+        )
+        uploader.assert_not_called()
+        auth.private_download_url.assert_not_called()
+        attempts.append(request.url.host)
+        if len(attempts) == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200, json={"hosts": [{"io_src": {"domains": [expected_host]}}]}
+        )
+
+    _qiniu_mock_transport(monkeypatch, lookup)
+    stored = await driver.put("asset.png", io.BytesIO(b"fixture"))
+
+    assert attempts == ["uc.qiniuapi.com", "uc.qiniuapi.com"]
+    assert (
+        stored.url == f"https://{expected_host}/objects/asset.png?e=300&token=fixture"
+    )
+    uploader.return_value.upload.assert_called_once()
+    auth.private_download_url.assert_called_once()
 
 
 def test_qiniu_private_bucket_does_not_store_direct_base_url():

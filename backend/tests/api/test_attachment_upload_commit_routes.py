@@ -54,6 +54,18 @@ class _Session:
         self.saved = saved
         self.pending: dict[str, int] = {}
         self.committed = False
+        self.info = {}
+        self.root = None
+
+    def get_transaction(self):
+        return self.root
+
+    def in_nested_transaction(self):
+        return False
+
+    async def begin(self):
+        self.root = object()
+        return self.root
 
     async def flush(self):
         pass
@@ -61,9 +73,11 @@ class _Session:
     async def commit(self):
         self.saved.update(self.pending)
         self.committed = True
+        self.root = None
 
     async def rollback(self):
         self.pending.clear()
+        self.root = None
 
 
 def _app(router, request_db):
@@ -150,7 +164,7 @@ async def test_http_response_construction_failure_compensates_new_object(
 
     async def upload_file(self, **kwargs):
         self.db.pending[kwargs["filename"]] = 11
-        current_upload_transaction().track_object(driver, "new/11")
+        current_upload_transaction(request_db).track_object(driver, "new/11")
         return {
             "attachment": SimpleNamespace(id=11),
             "url": "/file/11",

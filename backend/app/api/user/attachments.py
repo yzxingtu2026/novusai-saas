@@ -94,7 +94,7 @@ async def preflight_check(
     if raw_hash.startswith("sha256:"):
         raw_hash = raw_hash[7:]
 
-        service = AttachmentService(db, current_user.tenant_id)
+    service = AttachmentService(db, current_user.tenant_id)
     result = await service.preflight_check(
         file_hash=raw_hash,
         filename=body.filename,
