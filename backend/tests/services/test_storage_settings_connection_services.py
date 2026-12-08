@@ -169,6 +169,7 @@ async def test_enterprise_storage_round_trip_keeps_credentials(monkeypatch, draf
     rows = {(10, "tenant_storage"): storage_values("custom")}
     state = FixtureSettings(rows)
     service = TenantConfigWorkflowService(state)
+    monkeypatch.setattr(service, "_require_storage_driver", AsyncMock())
 
     async def persist(*, tenant_id, key, value):
         rows[(tenant_id, "tenant_storage")][key] = value
@@ -238,6 +239,7 @@ async def test_enterprise_qiniu_origin_form_save(
     rows = {(10, "tenant_storage"): storage_values("custom")}
     state = FixtureSettings(rows)
     service = TenantConfigWorkflowService(state)
+    monkeypatch.setattr(service, "_require_storage_driver", AsyncMock())
 
     async def persist(*, tenant_id, key, value):
         rows[(tenant_id, "tenant_storage")][key] = value
@@ -285,6 +287,7 @@ async def test_three_probe_scopes_do_not_reuse_another_scope(monkeypatch):
     }
     state = FixtureSettings(rows)
     tenant = TenantConfigWorkflowService(state)
+    monkeypatch.setattr(tenant, "_require_storage_driver", AsyncMock())
     admin = TenantStorageAdminService(state)
     platform = PlatformStorageConfigService(state)
     monkeypatch.setattr(
@@ -323,6 +326,7 @@ async def test_tenant_group_rejects_self_grant_and_preserves_scoped_option_rules
     register_all_configs()
     state = FixtureSettings({(10, "tenant_storage"): storage_values("custom")})
     service = TenantConfigWorkflowService(state)
+    monkeypatch.setattr(service, "_require_storage_driver", AsyncMock())
     monkeypatch.setattr(
         service._config_service,
         "get_platform_config",

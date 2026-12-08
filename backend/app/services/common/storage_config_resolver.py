@@ -240,7 +240,7 @@ class StorageConfigResolver:
             options=options or {},
         )
 
-    def _check_driver_available(self, config: StorageConfig) -> None:
+    async def _check_driver_available(self, config: StorageConfig) -> None:
         """
         校验配置中的驱动已在 StorageManager 注册 / Verify the driver in config is actually registered in StorageManager.
 
@@ -248,9 +248,13 @@ class StorageConfigResolver:
         not installed/enabled, instead of letting StorageManager raise a
         raw StorageConfigError that becomes a 500.
         """
-        from app.storage.manager import storage_manager
+        from app.plugins.runtime_registration import (
+            ensure_enabled_storage_driver_registered,
+        )
 
-        if not storage_manager.has_driver(config.driver):
+        if not await ensure_enabled_storage_driver_registered(
+            self._config_service.db, config.driver
+        ):
             raise BusinessException(
                 message=_("storage.error.driver_error"),
                 code=ErrorCode.INVALID_PARAMETER,
@@ -275,7 +279,7 @@ class StorageConfigResolver:
             config = await self.resolve_tenant_config(tenant_id)
         else:
             config = await self.resolve_platform_config()
-        self._check_driver_available(config)
+        await self._check_driver_available(config)
         return config
 
     async def resolve_context(self, tenant_id: int) -> tuple[str, StorageConfig, bool]:
@@ -336,7 +340,7 @@ class StorageConfigResolver:
                 try:
                     config = await self.resolve_tenant_config(tenant_id)
                     if config.driver == driver:
-                        self._check_driver_available(config)
+                        await self._check_driver_available(config)
                         return config
                 except BusinessException:
                     pass
@@ -344,7 +348,7 @@ class StorageConfigResolver:
         # Fall back to platform config / 回退平台配置 / fall back platform config
         config = await self.resolve_platform_config()
         if config.driver == driver:
-            self._check_driver_available(config)
+            await self._check_driver_available(config)
             return config
 
         # Driver mismatch: attachment was stored on a different driver
@@ -367,7 +371,7 @@ class StorageConfigResolver:
                 driver,
                 config.driver,
             )
-        self._check_driver_available(config)
+        await self._check_driver_available(config)
         return config
 
     async def resolve_for_attachment_record(
@@ -399,7 +403,7 @@ class StorageConfigResolver:
                         message=_("error.common.invalid_parameter"),
                         code=ErrorCode.INVALID_PARAMETER,
                     )
-                self._check_driver_available(config)
+                await self._check_driver_available(config)
                 return config
 
         if scope == "tenant" and attachment.tenant_id is not None:
@@ -411,7 +415,7 @@ class StorageConfigResolver:
                             message=_("error.common.invalid_parameter"),
                             code=ErrorCode.INVALID_PARAMETER,
                         )
-                    self._check_driver_available(config)
+                    await self._check_driver_available(config)
                     return config
             except BusinessException:
                 pass

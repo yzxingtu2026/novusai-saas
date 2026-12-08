@@ -52,6 +52,8 @@ const testing = ref(false);
 
 const status = ref<null | TenantStorageStatus>(null);
 const drivers = ref<StorageDriverInfo[]>([]);
+const driverLoadFailed = ref(false);
+const driverLoading = ref(false);
 
 const selectedDriver = ref<string | undefined>(undefined);
 const credentials = ref({
@@ -72,6 +74,27 @@ const savedStorageOptions = computed(() => {
 
 /** Whether self-config is allowed (both mode 3 switches are on) / 是否可以自主配置（模式 3 的两个开关都打开） */
 const canSelfConfig = computed(() => status.value?.can_self_config ?? false);
+const selectedDriverAvailable = computed(
+  () =>
+    !driverLoadFailed.value &&
+    drivers.value.some(
+      (driver) => driver.name === selectedDriver.value && driver.is_available,
+    ),
+);
+
+async function loadDrivers() {
+  driverLoading.value = true;
+  try {
+    drivers.value = await getTenantStorageDriversApi();
+    driverLoadFailed.value = false;
+  } catch (error: unknown) {
+    console.error('[TenantStorage] getTenantStorageDriversApi failed:', error);
+    drivers.value = [];
+    driverLoadFailed.value = true;
+  } finally {
+    driverLoading.value = false;
+  }
+}
 
 /** Current effective storage mode / 当前生效的存储模式 */
 const effectiveMode = computed(
@@ -135,16 +158,7 @@ function getDriverDisplayName(name: string): string {
 async function loadData() {
   loading.value = true;
   try {
-    let driversData: StorageDriverInfo[] = [];
-    try {
-      driversData = await getTenantStorageDriversApi();
-    } catch (error: unknown) {
-      console.error(
-        '[TenantStorage] getTenantStorageDriversApi failed:',
-        error,
-      );
-    }
-    drivers.value = driversData;
+    await loadDrivers();
 
     const statusData = await getTenantStorageStatusApi();
     status.value = statusData;
@@ -201,6 +215,7 @@ async function onSave() {
       message: $t('shared.storage.selectDriver'),
     };
   }
+  if (!selectedDriverAvailable.value) return { success: false };
   if (!credentials.value.root_path?.trim()) {
     const messageText = `${$t('shared.storage.field.bucket')} ${$t('shared.storage.required')}`;
     message.warning(messageText);
@@ -246,6 +261,7 @@ async function onTestConnection() {
       message: $t('shared.storage.selectDriver'),
     };
   }
+  if (!selectedDriverAvailable.value) return { success: false };
   testing.value = true;
   try {
     const result = await testTenantStorageConnectionApi({
@@ -388,7 +404,7 @@ onActivated(() => {
           <div class="flex gap-2">
             <Button
               :loading="testing"
-              :disabled="!selectedDriver"
+              :disabled="!selectedDriverAvailable"
               @click="onTestConnection"
             >
               <template #icon>
@@ -396,7 +412,12 @@ onActivated(() => {
               </template>
               {{ $t('shared.storage.testConnection') }}
             </Button>
-            <Button type="primary" :loading="saving" @click="onSave">
+            <Button
+              type="primary"
+              :loading="saving"
+              :disabled="!selectedDriverAvailable"
+              @click="onSave"
+            >
               <template #icon>
                 <IconifyIcon icon="lucide:save" />
               </template>
@@ -412,6 +433,27 @@ onActivated(() => {
           class="mb-4"
         />
 
+        <Alert
+          v-if="driverLoadFailed"
+          type="error"
+          show-icon
+          :message="$t('shared.storage.driverLoadFailed')"
+          class="mb-4"
+        >
+          <template #action>
+            <Button size="small" :loading="driverLoading" @click="loadDrivers">
+              {{ $t('shared.storage.retry') }}
+            </Button>
+          </template>
+        </Alert>
+        <Alert
+          v-else-if="selectedDriver && !selectedDriverAvailable"
+          type="warning"
+          show-icon
+          :message="$t('shared.storage.selectedDriverUnavailable')"
+          class="mb-4"
+        />
+
         <!-- Driver selection / 驱动选择 -->
         <div class="mb-4">
           <div class="mb-2 text-sm font-medium">
@@ -420,6 +462,7 @@ onActivated(() => {
           <StorageDriverSelector
             :value="selectedDriver"
             :drivers="drivers"
+            :disabled="driverLoadFailed || driverLoading"
             :show-local="false"
             @update:value="onDriverChange"
           />

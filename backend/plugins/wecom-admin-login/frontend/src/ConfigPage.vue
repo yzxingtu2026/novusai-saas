@@ -51,6 +51,7 @@ interface ConfigurationInfo {
   config: null | StoredConfiguration;
   domain_proofs?: DomainProof[];
   domains: string[];
+  read_only_reason?: null | string;
 }
 
 interface ConnectionTest {
@@ -87,20 +88,6 @@ let pendingSave: Promise<void> | undefined;
 let discardDecision: Promise<boolean> | undefined;
 let cancelDiscard: (() => void) | undefined;
 
-function hasConfigAccess(side: "admin" | "tenant") {
-  const shared = (
-    window as unknown as {
-      NovusPluginShared?: { hasAccessByCodes?: (codes: string[]) => boolean };
-    }
-  ).NovusPluginShared;
-  if (typeof shared?.hasAccessByCodes !== "function") return false;
-
-  const resource =
-    side === "admin" ? "wecom_login_config" : "wecom_login_config_tenant";
-  const prefix = `plugin.wecom-admin-login.${resource}`;
-  return shared.hasAccessByCodes([`${prefix}:view`, `${prefix}:configure`]);
-}
-
 function editableForm(data?: ConfigurationInfo) {
   const saved = data?.config;
   return {
@@ -113,8 +100,9 @@ function editableForm(data?: ConfigurationInfo) {
 }
 
 const canConfigure = computed(() => info.value?.can_configure === true);
-const canView = computed(() =>
-  endpoint.value ? hasConfigAccess(endpoint.value) : false,
+const canView = computed(() => Boolean(info.value));
+const impersonated = computed(
+  () => info.value?.read_only_reason === "platform_impersonation",
 );
 const domains = computed(() => info.value?.domains ?? []);
 const identityChanged = computed(() => {
@@ -175,6 +163,7 @@ const callbackUrl = computed(() => {
 });
 const showProfileLink = computed(
   () =>
+    !impersonated.value &&
     info.value?.config?.enabled === true &&
     info.value.config.callback_host === window.location.hostname,
 );
@@ -195,18 +184,16 @@ async function load(path: string) {
     form.value = editableForm(response);
     loadError.value = undefined;
   } catch (error) {
-    if (active && path === base.value)
+    if (active && path === base.value) {
+      info.value = undefined;
       loadError.value = requestFailure(error, "loadFailed");
+    }
   } finally {
     if (active && path === base.value) loading.value = false;
   }
 }
 
 onMounted(() => {
-  if (!canView.value) {
-    loading.value = false;
-    return;
-  }
   void load(base.value);
 });
 
@@ -223,7 +210,7 @@ onDeactivated(() => {
 });
 
 function retryLoad() {
-  if (!canView.value || loading.value || requestBusy.value) return;
+  if (loading.value || requestBusy.value) return;
   feedback.value = undefined;
   loading.value = true;
   void load(base.value);
@@ -379,12 +366,7 @@ async function copyCallbackDomain() {
       :loading="loading"
       class="max-w-2xl"
     >
-      <Alert
-        v-if="!canView"
-        type="error"
-        :message="$t('plugin.wecom-admin-login.config.permissionDenied')"
-      />
-      <section v-else-if="info" class="mb-6 rounded-md border p-4">
+      <section v-if="info" class="mb-6 rounded-md border p-4">
         <h2 class="mb-2 text-base font-semibold">
           {{ $t("plugin.wecom-admin-login.config.setupTitle") }}
         </h2>
@@ -421,6 +403,13 @@ async function copyCallbackDomain() {
         </ol>
       </section>
       <Alert
+        v-if="impersonated"
+        class="mb-4"
+        type="info"
+        show-icon
+        :message="$t('plugin.wecom-admin-login.config.impersonationReadOnly')"
+      />
+      <Alert
         v-if="loadError"
         type="error"
         show-icon
@@ -433,7 +422,7 @@ async function copyCallbackDomain() {
         </template>
       </Alert>
       <Form
-        v-else-if="canView"
+        v-else-if="info"
         :disabled="!canConfigure || requestBusy"
         :model="form"
         layout="vertical"
@@ -470,6 +459,15 @@ async function copyCallbackDomain() {
                 : undefined
             "
           />
+          <div v-if="info?.config" class="mt-1 text-xs text-gray-500">
+            {{
+              $t(
+                info.config.secret_set
+                  ? "plugin.wecom-admin-login.config.secretConfigured"
+                  : "plugin.wecom-admin-login.config.secretMissing",
+              )
+            }}
+          </div>
         </Form.Item>
         <Form.Item
           :extra="

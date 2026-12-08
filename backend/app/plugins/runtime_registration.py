@@ -187,4 +187,42 @@ async def ensure_enabled_plugin_skill_runtime_registered(
             }
 
 
-__all__ = ["ensure_enabled_plugin_skill_runtime_registered"]
+async def ensure_enabled_storage_driver_registered(db: Any, driver: str) -> bool:
+    """Restore one enabled plugin driver in this process without lifecycle effects."""
+    from app.services.system.plugin_read_model_service import PluginReadModelService
+    from app.storage import storage_manager
+
+    if driver == "local":
+        return storage_manager.has_driver(driver)
+    known = await PluginReadModelService(db).get_known_storage_drivers()
+    owners = [
+        item["plugin_name"]
+        for item in known
+        if item["name"] == driver and item["plugin_status"] == "enabled"
+    ]
+    if not owners:
+        return False
+    if storage_manager.has_driver(driver):
+        return True
+    async with _get_register_lock():
+        if not storage_manager.has_driver(driver):
+            from app.plugins.startup import restore_enabled_plugins
+
+            try:
+                await restore_enabled_plugins(
+                    db, run_heavy=False, mutate_db_status=False, plugin_names=owners
+                )
+            except Exception as exc:  # noqa: BLE001 - fail closed when restoration fails
+                logger.warning(
+                    "Storage driver registration failed: {} ({})",
+                    driver,
+                    type(exc).__name__,
+                )
+                return False
+    return storage_manager.has_driver(driver)
+
+
+__all__ = [
+    "ensure_enabled_plugin_skill_runtime_registered",
+    "ensure_enabled_storage_driver_registered",
+]

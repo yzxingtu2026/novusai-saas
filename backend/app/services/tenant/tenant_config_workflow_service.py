@@ -14,6 +14,7 @@ from app.enums.config import ConfigScope
 from app.enums.error_code import ErrorCode
 from app.exceptions import BusinessException, NotFoundException
 from app.plugins.preview import resolve_i18n
+from app.plugins.runtime_registration import ensure_enabled_storage_driver_registered
 from app.schemas.system.config import (
     ConfigGroupResponse,
     ConfigItemResponse,
@@ -43,6 +44,7 @@ _STORAGE_CONNECTION_KEYS = {
     "tenant_storage_base_url",
     "tenant_storage_options",
 }
+_DEFAULT_CUSTOM_DRIVERS = ["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"]
 
 
 def _to_manifest_locale(locale: str) -> str:
@@ -412,17 +414,8 @@ class TenantConfigWorkflowService:
                 code=ErrorCode.INVALID_PARAMETER,
             )
 
-        allowed = await self._config_service.get_platform_config(
-            "platform_storage_allowed_custom_drivers",
-            default=["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"],
-        )
-        if (mode == "custom" or "tenant_storage_driver" in data) and (
-            not isinstance(allowed, list) or driver not in allowed
-        ):
-            raise BusinessException(
-                message=_("config.storage.driver_not_allowed"),
-                code=ErrorCode.INVALID_PARAMETER,
-            )
+        if mode == "custom" or "tenant_storage_driver" in data:
+            await self._require_storage_driver(driver)
 
         prepared = dict(data)
         same_custom_driver = (
@@ -487,15 +480,7 @@ class TenantConfigWorkflowService:
                 code=ErrorCode.INVALID_PARAMETER,
             )
 
-        allowed = await self._config_service.get_platform_config(
-            "platform_storage_allowed_custom_drivers",
-            default=["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"],
-        )
-        if not isinstance(allowed, list) or driver not in allowed:
-            raise BusinessException(
-                message=_("config.storage.driver_not_allowed"),
-                code=ErrorCode.INVALID_PARAMETER,
-            )
+        await self._require_storage_driver(driver)
 
         saved_options = current["tenant_storage_options"]
         reusable_options = (
@@ -512,25 +497,57 @@ class TenantConfigWorkflowService:
             options=merge_storage_options(reusable_options, config),
         )
 
-    async def list_storage_drivers(self) -> list[dict[str, Any]]:
+    async def _storage_driver_inventory(
+        self, *, only: str | None = None
+    ) -> list[dict[str, Any]]:
         from app.storage import storage_manager
 
         allowed = await self._config_service.get_platform_config(
             "platform_storage_allowed_custom_drivers",
-            default=["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"],
+            default=_DEFAULT_CUSTOM_DRIVERS,
         )
         if not isinstance(allowed, list):
-            allowed = ["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"]
+            allowed = _DEFAULT_CUSTOM_DRIVERS
 
         known_plugin_drivers = await PluginReadModelService(
             self._db
         ).get_known_storage_drivers()
+        for item in known_plugin_drivers:
+            if (
+                item["name"] in allowed
+                and (only is None or item["name"] == only)
+                and item["plugin_status"] == "enabled"
+                and not storage_manager.has_driver(item["name"])
+            ):
+                await ensure_enabled_storage_driver_registered(self._db, item["name"])
         all_drivers = storage_manager.get_all_driver_info_list(known_plugin_drivers)
         return [
-            driver
+            {
+                **driver,
+                "is_available": bool(
+                    driver["is_available"]
+                    and driver.get("plugin_name")
+                    and driver.get("plugin_status") == "enabled"
+                ),
+            }
             for driver in all_drivers
-            if driver["name"] in allowed and driver["name"] != "local"
+            if driver["name"] in allowed
+            and driver["name"] != "local"
+            and (only is None or driver["name"] == only)
         ]
+
+    async def _require_storage_driver(self, driver: str) -> None:
+        inventory = await self._storage_driver_inventory(only=driver)
+        if not any(
+            item["name"] == driver and item["is_available"] for item in inventory
+        ):
+            raise BusinessException(
+                message=_("config.storage.driver_not_allowed"),
+                code=ErrorCode.INVALID_PARAMETER,
+            )
+
+    async def list_storage_drivers(self) -> list[dict[str, Any]]:
+        return await self._storage_driver_inventory()
 
 
 __all__ = ["TenantConfigWorkflowService"]

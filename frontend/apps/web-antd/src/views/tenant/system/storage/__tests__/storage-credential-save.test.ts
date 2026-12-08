@@ -42,7 +42,10 @@ const initialCredentials = {
 
 describe('tenant storage save', () => {
   beforeEach(() => {
-    api.drivers.mockResolvedValue([]);
+    api.drivers.mockReset().mockResolvedValue([
+      { name: 's3', display_name: 'S3', is_available: true },
+      { name: 'qiniu-kodo', display_name: 'Qiniu Kodo', is_available: true },
+    ]);
     api.status.mockResolvedValue({
       can_self_config: true,
       effective_driver: 's3',
@@ -89,6 +92,38 @@ describe('tenant storage save', () => {
     expect(await saveStorage(wrapper)).not.toHaveProperty(
       'tenant_storage_options',
     );
+    wrapper.unmount();
+  });
+
+  it('blocks save and test while the driver directory fails, then retries', async () => {
+    api.drivers.mockRejectedValueOnce(new Error('catalog unavailable'));
+    const wrapper = await openStorage();
+    expect(wrapper.text()).toContain('shared.storage.driverLoadFailed');
+    expect(
+      wrapper
+        .getComponent({ name: 'StorageCredentialForm' })
+        .props('storedCredentialKeys'),
+    ).toEqual(['access_key_id', 'secret_access_key']);
+    const saveButton = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.save');
+    const probeButton = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.testConnection');
+    expect(saveButton?.props('disabled')).toBe(true);
+    expect(probeButton?.props('disabled')).toBe(true);
+    expect(api.save).not.toHaveBeenCalled();
+    expect(api.probe).not.toHaveBeenCalled();
+
+    const retryButton = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.retry');
+    if (!retryButton) throw new Error('Missing retry action');
+    await retryButton.trigger('click');
+    await flushPromises();
+    expect(api.drivers).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).not.toContain('shared.storage.driverLoadFailed');
+    expect(saveButton?.props('disabled')).toBe(false);
     wrapper.unmount();
   });
 

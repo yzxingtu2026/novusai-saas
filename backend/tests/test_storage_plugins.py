@@ -1074,7 +1074,7 @@ async def test_resolve_for_attachment_record_prefers_platform_for_shared_bucket_
         patch.object(
             resolver,
             "_check_driver_available",
-            return_value=None,
+            new=AsyncMock(return_value=None),
         ),
     ):
         config = await resolver.resolve_for_attachment_record(attachment)
@@ -1122,7 +1122,7 @@ async def test_resolve_for_attachment_record_raises_on_storage_snapshot_mismatch
         patch.object(
             resolver,
             "_check_driver_available",
-            return_value=None,
+            new=AsyncMock(return_value=None),
         ),
         pytest.raises(BusinessException) as exc_info,
     ):
