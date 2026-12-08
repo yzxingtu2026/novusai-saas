@@ -23,7 +23,7 @@ def qiniu_download_url_error(value: object) -> str | None:
         return "qiniu_base_url_required"
     if (
         not host
-        or url.scheme not in {"http", "https"}
+        or url.scheme != "https"
         or url.username is not None
         or url.password is not None
         or url.query

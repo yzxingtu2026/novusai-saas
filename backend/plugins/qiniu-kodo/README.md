@@ -23,6 +23,8 @@ Configure storage credentials in **Platform Settings → Storage**. Tenants with
 
 Match the Private Bucket switch to the bucket's access policy. Leave Base URL blank for a private bucket to use signed downloads from Qiniu's native HTTPS origin. If you specify a Base URL, enter the HTTPS download domain bound to the bucket. Public buckets require this download domain. The Qiniu S3 API address belongs in the S3-compatible driver's Endpoint URL field. Saved credentials are indicated in the form and can be left blank to keep them for the same storage configuration.
 
+ERP and Design integrations follow the same convention: leave the domain blank when a private bucket has no bound domain, obtain short-lived signed original or thumbnail URLs through the attachment API, and do not treat Qiniu's system CNAME as a download domain or persist signed URLs for long-term reuse.
+
 ## Architecture
 
 - **Plugin name**: `qiniu-kodo`

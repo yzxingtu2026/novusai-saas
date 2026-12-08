@@ -405,6 +405,8 @@ async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private
     [
         (None, False, "qiniu_base_url_required"),
         ("/", True, "qiniu_base_url_required"),
+        ("http://download.example.com", True, "qiniu_base_url_required"),
+        ("http://download.example.com", False, "qiniu_base_url_required"),
         ("https://s3.cn-east-1.qiniucs.com", True, "qiniu_s3_base_url"),
         ("https://fixture.s3.cn-east-1.qiniucs.com", True, "qiniu_s3_base_url"),
         (

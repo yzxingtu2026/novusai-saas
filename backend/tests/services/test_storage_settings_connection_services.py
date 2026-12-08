@@ -224,6 +224,8 @@ async def test_enterprise_storage_round_trip_keeps_credentials(monkeypatch, draf
     [
         ("", True, True),
         ("", False, False),
+        ("http://download.example.com", True, False),
+        ("http://download.example.com", False, False),
         ("https://fixture.kodo.cn-south-1.qiniucloud.net", True, False),
         (_DOMAIN, False, True),
     ],
