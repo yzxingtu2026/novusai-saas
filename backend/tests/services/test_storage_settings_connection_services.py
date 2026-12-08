@@ -72,6 +72,9 @@ class ProbeDriver(StorageDriver):
             return io.BytesIO(b"wrong content")
         return io.BytesIO(self.objects[path][0])
 
+    async def get_url(self, path, expires=3600, visibility=None):
+        return f"https://downloads.example.invalid/{path}"
+
     async def delete(self, path):
         self.deletes.append(path)
         return self.objects.pop(path, None) is not None
@@ -132,7 +135,29 @@ async def test_probe_object_visibility_and_exact_cleanup(
         drivers.append(driver)
         return driver
 
+    async def fetch_probe(method, url, **kwargs):
+        driver = drivers[-1]
+        assert method == "GET"
+        assert url.startswith("https://")
+        assert kwargs["timeout"] == 5.0
+        assert kwargs["deadline_seconds"] == 8.0
+        assert kwargs["max_response_bytes"] == len(
+            b"NovusAI storage connection test"
+        ) + 1
+        if driver.verify_failure == "download_error":
+            raise ValueError(_SECRET)
+        body = (
+            b"wrong content"
+            if driver.verify_failure == "download_mismatch"
+            else b"NovusAI storage connection test"
+        )
+        return SimpleNamespace(status_code=200, content=body)
+
     monkeypatch.setattr(storage_manager, "get_driver", driver_factory)
+    monkeypatch.setattr(
+        "app.services.system.storage_connection_probe_service.request_public_http",
+        fetch_probe,
+    )
     results = [
         await StorageConnectionProbeService.test(
             driver="qiniu-kodo",
@@ -318,6 +343,41 @@ async def test_three_probe_scopes_do_not_reuse_another_scope(monkeypatch):
         "platform-access",
         None,
     ]
+
+
+async def test_storage_scope_switch_clears_old_domain_and_credentials(monkeypatch):
+    register_all_configs()
+    platform_rows = {
+        (PLATFORM_TENANT_ID, "platform_storage"): {
+            "platform_storage_driver": "qiniu-kodo",
+            "platform_storage_base_url": _DOMAIN,
+            "platform_storage_options": {
+                "access_key": _ACCESS_KEY,
+                "secret_key": _SECRET,
+            },
+        }
+    }
+    platform = PlatformStorageConfigService(FixtureSettings(platform_rows))
+    platform_patch = await platform.prepare_update(
+        {"platform_storage_driver": "tencent-cos"}
+    )
+    assert platform_patch["platform_storage_base_url"] == ""
+    assert platform_patch["platform_storage_options"] == {}
+
+    tenant_state = FixtureSettings({(10, "tenant_storage"): storage_values("custom")})
+    tenant = TenantConfigWorkflowService(tenant_state)
+    monkeypatch.setattr(tenant, "_require_storage_driver", AsyncMock())
+    custom_switch = await tenant._prepare_storage_update(
+        {"tenant_storage_driver": "tencent-cos"}, tenant_id=10
+    )
+    assert custom_switch["tenant_storage_base_url"] == ""
+    assert custom_switch["tenant_storage_options"] == {}
+
+    admin_override = await tenant._prepare_storage_update(
+        {"tenant_storage_mode": "platform"}, tenant_id=10
+    )
+    assert admin_override["tenant_storage_base_url"] == ""
+    assert admin_override["tenant_storage_options"] == {}
 
 
 async def test_tenant_group_rejects_self_grant_and_preserves_scoped_option_rules(

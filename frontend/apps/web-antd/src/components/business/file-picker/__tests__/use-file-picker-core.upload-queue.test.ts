@@ -345,4 +345,24 @@ describe('use-file-picker-core upload queue', () => {
     }
     resolveUpload({ attachment: { id: 301 } });
   });
+
+  it('does not retry a Qiniu visibility conflict and keeps its message', async () => {
+    mockAdminApi.smartUploadFile.mockRejectedValue({
+      message: 'qiniu visibility mismatch',
+      data: { reason: 'qiniu_visibility_conflict' },
+    });
+    const { vm } = mountHarness({ maxRetries: 2 });
+
+    vm.handleCustomUpload({
+      file: createFile(
+        'large.bin',
+        FILE_PICKER_BATCH_SIZE_THRESHOLD + 1,
+      ),
+    });
+    await flushPromises();
+
+    expect(mockAdminApi.smartUploadFile).toHaveBeenCalledTimes(1);
+    expect(vm.uploadTasks[0]?.status).toBe('error');
+    expect(vm.uploadTasks[0]?.error).toBe('qiniu visibility mismatch');
+  });
 });

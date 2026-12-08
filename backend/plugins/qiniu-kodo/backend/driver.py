@@ -146,17 +146,13 @@ class KodoStorageDriver(StorageDriver):
     def _validate_visibility(self, visibility: StorageVisibility) -> None:
         if self.is_private and visibility != StorageVisibility.PRIVATE:
             raise StorageConfigError(
-                message=(
-                    "Qiniu Kodo private buckets only support private attachments. "
-                    "Use a public bucket or change attachment visibility."
-                ),
+                message=_("config.storage.qiniu_visibility_conflict"),
+                data={"reason": "qiniu_visibility_conflict"},
             )
         if not self.is_private and visibility != StorageVisibility.PUBLIC:
             raise StorageConfigError(
-                message=(
-                    "Qiniu Kodo public buckets only support public attachments. "
-                    "Use a private bucket or change attachment visibility."
-                ),
+                message=_("config.storage.qiniu_visibility_conflict"),
+                data={"reason": "qiniu_visibility_conflict"},
             )
 
     async def put(

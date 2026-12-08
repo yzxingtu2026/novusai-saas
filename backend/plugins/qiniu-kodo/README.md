@@ -23,6 +23,8 @@ Configure storage credentials in **Platform Settings → Storage**. Tenants with
 
 Match the Private Bucket switch to the bucket's access policy. Leave Base URL blank for a private bucket to use signed downloads from Qiniu's native HTTPS origin. If you specify a Base URL, enter the HTTPS download domain bound to the bucket. Public buckets require this download domain. The Qiniu S3 API address belongs in the S3-compatible driver's Endpoint URL field. Saved credentials are indicated in the form and can be left blank to keep them for the same storage configuration.
 
+The connection test writes a unique synthetic object, reads it back through the configured download domain (or the native Qiniu origin for a private bucket), and compares the exact bytes. The request has bounded size and time limits and does not follow redirects; the test object is removed after its write is confirmed. Attachment visibility must match the bucket type: public buckets accept public attachments and private buckets accept private attachments. A mismatch returns HTTP `422` with reason `qiniu_visibility_conflict` before any object write starts.
+
 ERP and Design integrations follow the same convention: leave the domain blank when a private bucket has no bound domain, obtain short-lived signed original or thumbnail URLs through the attachment API, and do not treat Qiniu's system CNAME as a download domain or persist signed URLs for long-term reuse.
 
 ## Architecture

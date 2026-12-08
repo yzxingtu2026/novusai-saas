@@ -30,6 +30,8 @@ class PlatformStorageConfigService:
         current = await self._read(for_update=True)
         driver = data.get(_DRIVER, current[_DRIVER])
         same_driver = driver == current[_DRIVER]
+        if not same_driver and _BASE_URL not in data:
+            data = {**data, _BASE_URL: ""}
         supplied = data.get(_OPTIONS, {})
         if not isinstance(supplied, dict):
             raise invalid_storage_parameter()

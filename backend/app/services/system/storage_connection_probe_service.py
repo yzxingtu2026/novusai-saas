@@ -6,6 +6,7 @@ import io
 import secrets
 from typing import Any
 
+from app.core.egress_url_policy import request_public_http
 from app.core.i18n import _
 from app.core.logging import get_storage_logger
 from app.core.response import build_inline_error_result
@@ -13,10 +14,10 @@ from app.exceptions import StorageConfigError, StorageError
 from app.services.common.attachment_upload_io import finish_upload_io
 from app.storage import storage_manager
 from app.storage.base import StorageConfig
-from app.storage.qiniu_download_domain import uses_qiniu_managed_origin
 
 _logger = get_storage_logger()
 _CONTENT = b"NovusAI storage connection test"
+_QINIU_PROBE_MAX_BYTES = len(_CONTENT) + 1
 _CONFIGURATION_MESSAGES = {
     "qiniu_base_url_required": "config.storage.qiniu_base_url_required",
     "qiniu_s3_base_url": "config.storage.qiniu_s3_base_url",
@@ -61,9 +62,19 @@ class StorageConnectionProbeService:
                     raise StorageError()
 
             async def verify_download() -> None:
-                with await storage.get(key) as content:
-                    if content.read(len(_CONTENT) + 1) != _CONTENT:
-                        raise StorageError()
+                # Qiniu's storage.get buffers an unbounded response. Build the
+                # same signed URL used by normal downloads, then fetch it via
+                # the shared DNS-pinned, TLS-host-checked egress policy.
+                url = await storage.get_url(key, visibility=visibility)
+                response = await request_public_http(
+                    "GET",
+                    url,
+                    timeout=5.0,
+                    deadline_seconds=8.0,
+                    max_response_bytes=_QINIU_PROBE_MAX_BYTES,
+                )
+                if response.status_code != 200 or response.content != _CONTENT:
+                    raise StorageError()
 
             try:
                 stage = "upload"
@@ -73,9 +84,7 @@ class StorageConnectionProbeService:
                     return build_inline_error_result(
                         fallback_message=_("config.storage.test_file_not_found")
                     )
-                if driver == "qiniu-kodo" and uses_qiniu_managed_origin(
-                    config.base_url, is_private=options.get("is_private")
-                ):
+                if driver == "qiniu-kodo":
                     stage = "verify_download"
                     await finish_upload_io(verify_download())
             finally:
@@ -91,8 +100,6 @@ class StorageConnectionProbeService:
             )
             if stage == "cleanup":
                 message_key = "config.storage.test_cleanup_failed"
-            elif stage == "verify_download" and not isinstance(exc, StorageConfigError):
-                message_key = "config.storage.qiniu_download_failed"
             elif isinstance(exc, StorageConfigError):
                 details = exc.data if isinstance(exc.data, dict) else {}
                 message_key = _CONFIGURATION_MESSAGES.get(

@@ -291,7 +291,16 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     } catch (error: unknown) {
       const err = error as Error & { name?: string };
       if (err.name === 'AbortError') return;
-      if (task.retryCount < props.maxRetries) {
+      const payload = (error as {
+        data?: { reason?: string };
+        response?: { data?: { data?: { reason?: string } } };
+      }) ?? {};
+      const reason =
+        payload.data?.reason ?? payload.response?.data?.data?.reason;
+      if (
+        reason !== 'qiniu_visibility_conflict' &&
+        task.retryCount < props.maxRetries
+      ) {
         task.retryCount += 1;
         task.status = 'pending';
         await new Promise((resolve) => {

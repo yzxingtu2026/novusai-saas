@@ -92,8 +92,17 @@ async function handleCustomRequest(options: {
     }
     onSuccess?.({});
   } catch (error) {
-    message.error(t('shared.common.uploadFailed'));
-    onError?.(error instanceof Error ? error : new Error(String(error)));
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'object' && error !== null && 'message' in error
+          ? String((error as { message?: unknown }).message ?? '')
+          : String(error);
+    const uploadError = new Error(
+      errorMessage || t('shared.common.uploadFailed'),
+    );
+    message.error(uploadError.message);
+    onError?.(uploadError);
   } finally {
     uploading.value = false;
   }

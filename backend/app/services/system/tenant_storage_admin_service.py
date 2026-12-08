@@ -102,6 +102,8 @@ class TenantStorageAdminService:
             mode == current["tenant_storage_mode"]
             and driver == current["tenant_storage_driver"]
         )
+        if not same_storage and "tenant_storage_base_url" not in patch:
+            patch["tenant_storage_base_url"] = ""
         if options_key in patch or not same_storage:
             options = patch.get(options_key, {})
             if not isinstance(options, dict):

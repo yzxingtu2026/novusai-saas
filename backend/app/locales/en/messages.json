@@ -3034,6 +3034,7 @@
             "qiniu_cname_base_url": "The system CNAME is a DNS target. Leave the domain blank for private Kodo storage, or enter a bound HTTPS download domain.",
             "qiniu_origin_unavailable": "Qiniu did not return a download origin for this private bucket. Check the bucket name, Access Key, and network connection.",
             "qiniu_invalid_visibility": "Qiniu bucket visibility must be saved as a public or private setting.",
+            "qiniu_visibility_conflict": "Attachment visibility does not match the Qiniu bucket type. Change the attachment visibility or bucket settings.",
             "qiniu_download_failed": "Qiniu download failed. Check the bucket permissions and its download origin.",
             "test_file_not_found": "Storage connection test failed: test file not found after write",
             "self_config_not_enabled": "Tenant self-storage configuration is not enabled, please contact the platform administrator",
