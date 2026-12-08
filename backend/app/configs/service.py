@@ -89,6 +89,8 @@ class ConfigService:
         self,
         key: str,
         default: Any = None,
+        *,
+        refresh: bool = False,
     ) -> Any:
         """Get platform config value / 获取平台配置值
 
@@ -106,6 +108,7 @@ class ConfigService:
             tenant_id=PLATFORM_TENANT_ID,
             scope=ConfigScope.ADMIN_ONLY,
             default=default,
+            refresh=refresh,
         )
 
     async def set_platform_config(
@@ -422,6 +425,8 @@ class ConfigService:
         default: Any = None,
         skip_default: bool = False,
         group_code: str | None = None,
+        *,
+        refresh: bool = False,
     ) -> Any:
         """Get config value (with in-memory cache) / 获取配置值（带内存缓存）"""
         _ = scope
@@ -431,28 +436,31 @@ class ConfigService:
         cache_key = f"{tenant_id}:{group_code or '*'}:{key}"
         now = time.monotonic()
         cached = _config_value_cache.get(cache_key)
-        if cached and (now - cached[1]) < _CONFIG_VALUE_TTL:
+        if not refresh and cached and (now - cached[1]) < _CONFIG_VALUE_TTL:
             val = cached[0]
             if val is not None:
                 return val
             return default if not skip_default else None
 
         # Get config item ID / 获取配置项 ID
-        config_id = await self._get_config_id(key, group_code=group_code)
+        config_id = await self._get_config_id(
+            key, group_code=group_code, refresh=refresh
+        )
         if not config_id:
             _config_value_cache[cache_key] = (None, now)
             return default if not skip_default else None
 
         # Query config value / 查询配置值
-        result = await self.db.execute(
-            select(SystemConfigValue).where(
-                and_(
-                    SystemConfigValue.config_id == config_id,
-                    SystemConfigValue.tenant_id == tenant_id,
-                    SystemConfigValue.is_deleted.is_(False),
-                )
+        query = select(SystemConfigValue).where(
+            and_(
+                SystemConfigValue.config_id == config_id,
+                SystemConfigValue.tenant_id == tenant_id,
+                SystemConfigValue.is_deleted.is_(False),
             )
         )
+        if refresh:
+            query = query.execution_options(populate_existing=True)
+        result = await self.db.execute(query)
         value_record = result.scalar_one_or_none()
 
         if value_record and value_record.value is not None:
@@ -824,6 +832,7 @@ class ConfigService:
         key: str,
         *,
         group_code: str | None = None,
+        refresh: bool = False,
     ) -> int | None:
         """Get config item ID by key (with in-memory cache) / 根据 key 获取配置项 ID（带内存缓存）"""
         now = time.monotonic()
@@ -833,7 +842,7 @@ class ConfigService:
 
         cache_key = (group_code, key)
         cached = _config_id_cache.get(cache_key)
-        if cached and (now - cached[1]) < _CONFIG_ID_TTL:
+        if not refresh and cached and (now - cached[1]) < _CONFIG_ID_TTL:
             return cached[0]
 
         stmt = (

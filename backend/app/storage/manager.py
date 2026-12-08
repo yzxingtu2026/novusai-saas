@@ -3,6 +3,7 @@
 """
 
 from app.core.logging import LogManager
+from app.enums.plugin import PluginStatusEnum
 from app.exceptions import StorageConfigError
 from app.storage.base import StorageConfig, StorageDriver
 from app.storage.drivers.local import LocalStorageDriver
@@ -130,6 +131,12 @@ class StorageManager:
                 if d["name"] in plugin_map:
                     d["plugin_name"] = plugin_map[d["name"]].get("plugin_name")
                     d["plugin_status"] = plugin_map[d["name"]].get("plugin_status")
+                    if (
+                        not d["is_builtin"]
+                        and d["plugin_status"] != PluginStatusEnum.ENABLED.value
+                    ):
+                        d["is_available"] = False
+                        d["config_schema"] = None
 
             # Add unregistered (plugin disabled) drivers / 补充未注册（插件未启用）的驱动
             for pd in known_plugin_drivers:

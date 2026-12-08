@@ -99,10 +99,19 @@ function editableForm(data?: ConfigurationInfo) {
   };
 }
 
-const canConfigure = computed(() => info.value?.can_configure === true);
 const canView = computed(() => Boolean(info.value));
 const impersonated = computed(
   () => info.value?.read_only_reason === "platform_impersonation",
+);
+const canConfigure = computed(
+  () => !impersonated.value && info.value?.can_configure === true,
+);
+const secretStatus = computed(() =>
+  $t(
+    info.value?.config?.secret_set
+      ? "plugin.wecom-admin-login.config.secretConfigured"
+      : "plugin.wecom-admin-login.config.secretMissing",
+  ),
 );
 const domains = computed(() => info.value?.domains ?? []);
 const identityChanged = computed(() => {
@@ -366,7 +375,14 @@ async function copyCallbackDomain() {
       :loading="loading"
       class="max-w-2xl"
     >
-      <section v-if="info" class="mb-6 rounded-md border p-4">
+      <Alert
+        v-if="impersonated"
+        class="mb-4"
+        type="info"
+        show-icon
+        :message="$t('plugin.wecom-admin-login.config.impersonationReadOnly')"
+      />
+      <section v-else-if="info" class="mb-6 rounded-md border p-4">
         <h2 class="mb-2 text-base font-semibold">
           {{ $t("plugin.wecom-admin-login.config.setupTitle") }}
         </h2>
@@ -403,13 +419,6 @@ async function copyCallbackDomain() {
         </ol>
       </section>
       <Alert
-        v-if="impersonated"
-        class="mb-4"
-        type="info"
-        show-icon
-        :message="$t('plugin.wecom-admin-login.config.impersonationReadOnly')"
-      />
-      <Alert
         v-if="loadError"
         type="error"
         show-icon
@@ -428,20 +437,29 @@ async function copyCallbackDomain() {
         layout="vertical"
       >
         <Form.Item
-          :extra="$t('plugin.wecom-admin-login.config.findCorpId')"
+          :extra="
+            impersonated
+              ? undefined
+              : $t('plugin.wecom-admin-login.config.findCorpId')
+          "
           :label="$t('plugin.wecom-admin-login.config.corpId')"
           name="corp_id"
         >
           <Input v-model:value="form.corp_id" />
         </Form.Item>
         <Form.Item
-          :extra="$t('plugin.wecom-admin-login.config.findAgentId')"
+          :extra="
+            impersonated
+              ? undefined
+              : $t('plugin.wecom-admin-login.config.findAgentId')
+          "
           :label="$t('plugin.wecom-admin-login.config.agentId')"
           name="agent_id"
         >
           <Input v-model:value="form.agent_id" inputmode="numeric" />
         </Form.Item>
         <Form.Item
+          v-if="!impersonated"
           :extra="
             identityChanged
               ? $t('plugin.wecom-admin-login.config.secretForNewIdentity')
@@ -460,14 +478,11 @@ async function copyCallbackDomain() {
             "
           />
           <div v-if="info?.config" class="mt-1 text-xs text-gray-500">
-            {{
-              $t(
-                info.config.secret_set
-                  ? "plugin.wecom-admin-login.config.secretConfigured"
-                  : "plugin.wecom-admin-login.config.secretMissing",
-              )
-            }}
+            {{ secretStatus }}
           </div>
+        </Form.Item>
+        <Form.Item v-else :label="$t('plugin.wecom-admin-login.config.secret')">
+          <span>{{ secretStatus }}</span>
         </Form.Item>
         <Form.Item
           :extra="
@@ -492,7 +507,12 @@ async function copyCallbackDomain() {
         >
           <div class="flex flex-wrap items-center gap-2 break-all">
             <span>{{ callbackUrl }}</span>
-            <Button size="small" @click="copyCallbackDomain">
+            <Button
+              size="small"
+              html-type="button"
+              :disabled="false"
+              @click="copyCallbackDomain"
+            >
               {{ $t("plugin.wecom-admin-login.config.copyDomain") }}
             </Button>
           </div>

@@ -144,6 +144,15 @@ function buildDrivers(): StorageDriverInfo[] {
       plugin_name: 'aliyun-oss',
       plugin_status: 'disabled',
     },
+    {
+      config_schema: null,
+      display_name: 'Qiniu Kodo',
+      is_available: false,
+      is_builtin: false,
+      name: 'qiniu-kodo',
+      plugin_name: 'qiniu-kodo',
+      plugin_status: 'enabled',
+    },
   ];
 }
 
@@ -181,6 +190,15 @@ describe('storageDriverSelector', () => {
         .get('[data-testid="option-aliyun-oss"] [data-testid="tooltip"]')
         .attributes()['data-title'],
     ).toBe('shared.storage.pluginNotEnabled');
+
+    const qiniuOption = wrapper.get('[data-testid="option-qiniu-kodo"]');
+    expect(qiniuOption.attributes('data-disabled')).toBe('true');
+    expect(qiniuOption.text()).toContain(
+      'shared.storage.temporarilyUnavailable',
+    );
+    expect(
+      qiniuOption.get('[data-testid="tooltip"]').attributes('data-title'),
+    ).toBe('shared.storage.pluginDriverNotLoaded');
   });
 
   it('filters out local driver when showLocal is false', () => {

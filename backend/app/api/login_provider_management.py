@@ -3,7 +3,6 @@
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.deps import ActiveAdmin, ActiveTenantAdmin, DbSession
@@ -29,7 +28,6 @@ from app.login_provider.flows import (
 from app.login_provider.runtime import lock_wecom_config_domain, require_login_provider
 from app.login_provider.wecom_provider import WeComProviderError
 from app.models import TenantDomain
-from app.models.auth.tenant_admin_role import TenantAdminRole
 from app.plugins.api_dispatcher import _check_plugin_permission
 from app.rbac.decorators import auth_only
 from app.rbac.services.permission_service import PermissionService
@@ -76,39 +74,8 @@ def _config_rejection(message: str, reason: str) -> AppException:
 
 
 async def _has_config_permission(
-    db,
-    side: str,
-    admin,
-    tenant_id: int | None,
-    action: str,
-    *,
-    projected_role_id: int | None = None,
+    db, side: str, admin, tenant_id: int | None, action: str
 ) -> bool:
-    if projected_role_id is not None:
-        if side != "tenant" or tenant_id is None:
-            return False
-        result = await db.execute(
-            select(TenantAdminRole)
-            .where(
-                TenantAdminRole.id == projected_role_id,
-                TenantAdminRole.tenant_id == tenant_id,
-                TenantAdminRole.is_active.is_(True),
-                TenantAdminRole.is_deleted.is_(False),
-            )
-            .options(selectinload(TenantAdminRole.permissions))
-        )
-        role = result.scalar_one_or_none()
-        plan = await PermissionService(db)._get_tenant_plan_permissions(tenant_id)
-        code = f"plugin.wecom-admin-login.wecom_login_config_tenant:{action}"
-        return bool(
-            role
-            and plan
-            and code in plan[0]
-            and any(
-                p.code == code and p.is_enabled and not p.is_deleted
-                for p in role.permissions
-            )
-        )
     if side == "admin" and admin.is_super:
         return True
     resource = "wecom_login_config" if side == "admin" else "wecom_login_config_tenant"
@@ -154,36 +121,33 @@ async def _domains(db, side, tenant_id):
 
 
 async def _config_info(db, request, side, admin):
-    claims = (
-        await regular_admin_claims(
-            request, side, admin.id, allow_impersonation=side == "tenant"
-        )
-        or {}
+    claims = await regular_admin_claims(
+        request, side, admin.id, allow_impersonation=side == "tenant"
     )
     bundle = await require_login_provider(db, request, side)
     impersonated = side == "tenant" and "impersonated_by" in claims
-    projected_role_id = None
     if impersonated and "impersonate_role_id" in claims:
         role_id = claims["impersonate_role_id"]
-        if type(role_id) is not int or role_id <= 0:
+        if bundle.tenant_id is None or type(role_id) is not int or role_id <= 0:
             raise HTTPException(403, _("wecom_login.configure_denied"))
-        projected_role_id = role_id
-    can_configure = await _has_config_permission(
-        db,
-        side,
-        admin,
-        bundle.tenant_id,
-        "configure",
-        projected_role_id=projected_role_id,
-    )
-    if not can_configure and not await _has_config_permission(
-        db,
-        side,
-        admin,
-        bundle.tenant_id,
-        "view",
-        projected_role_id=projected_role_id,
-    ):
+        permissions = await PermissionService(db).get_tenant_projected_role_permissions(
+            bundle.tenant_id, role_id
+        )
+        can_configure = False
+        can_view = not permissions.isdisjoint(
+            {
+                "plugin.wecom-admin-login.wecom_login_config_tenant:view",
+                "plugin.wecom-admin-login.wecom_login_config_tenant:configure",
+            }
+        )
+    else:
+        can_configure = await _has_config_permission(
+            db, side, admin, bundle.tenant_id, "configure"
+        )
+        can_view = can_configure or await _has_config_permission(
+            db, side, admin, bundle.tenant_id, "view"
+        )
+    if not can_view:
         raise HTTPException(403, _("wecom_login.configure_denied"))
     domains = await _domains(db, side, bundle.tenant_id)
     row = await bundle.provider.get_config(db, side, bundle.tenant_id)

@@ -55,7 +55,7 @@ async def test_projected_role_view_is_read_only_and_secret_is_redacted(monkeypat
             is_deleted=False,
         )
     ]
-    role = SimpleNamespace(permissions=permissions)
+    role = SimpleNamespace(permissions=permissions, is_active=True)
     db = SimpleNamespace(
         execute=AsyncMock(
             return_value=SimpleNamespace(
@@ -125,7 +125,9 @@ async def test_projected_role_cannot_read_without_view_or_configure(monkeypatch)
     db = SimpleNamespace(
         execute=AsyncMock(
             return_value=SimpleNamespace(
-                scalar_one_or_none=lambda: SimpleNamespace(permissions=[]),
+                scalar_one_or_none=lambda: SimpleNamespace(
+                    permissions=[], is_active=True
+                ),
             )
         )
     )
@@ -134,6 +136,36 @@ async def test_projected_role_cannot_read_without_view_or_configure(monkeypatch)
         "_get_tenant_plan_permissions",
         AsyncMock(return_value=(set(), set())),
     )
-    assert not await management._has_config_permission(
-        db, "tenant", SimpleNamespace(id=7), 3, "view", projected_role_id=12
+    assert (
+        await management.PermissionService(db).get_tenant_projected_role_permissions(
+            3, 12
+        )
+        == set()
     )
+
+
+@pytest.mark.asyncio
+async def test_projected_role_query_is_bound_to_the_authenticated_tenant(monkeypatch):
+    db = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None))
+    )
+    plan = AsyncMock(
+        return_value=(
+            {"plugin.wecom-admin-login.wecom_login_config_tenant:view"},
+            set(),
+        )
+    )
+    monkeypatch.setattr(
+        management.PermissionService, "_get_tenant_plan_permissions", plan
+    )
+
+    assert (
+        await management.PermissionService(db).get_tenant_projected_role_permissions(
+            3, 12
+        )
+        == set()
+    )
+    (query,) = db.execute.await_args.args
+    assert query.compile().params == {"id_1": 12, "tenant_id_1": 3}
+    assert "is_deleted IS false" in str(query)
+    plan.assert_not_awaited()

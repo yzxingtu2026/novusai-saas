@@ -107,7 +107,8 @@ async function upload(file: File) {
   } catch (cause) {
     if (isCurrent()) {
       const key = requestFailure(cause, "proofUploadFailed");
-      errorKey.value = key === "invalidCallbackDomain" ? "invalidProofDomain" : key;
+      errorKey.value =
+        key === "invalidCallbackDomain" ? "invalidProofDomain" : key;
     }
   } finally {
     if (active) setPending(false);
@@ -134,18 +135,28 @@ async function upload(file: File) {
                 {{ proof.filename }}
               </a>
               <Tag color="success">
-                {{ $t("plugin.wecom-admin-login.config.domainProofStatusPublished") }}
+                {{
+                  $t(
+                    "plugin.wecom-admin-login.config.domainProofStatusPublished",
+                  )
+                }}
               </Tag>
             </template>
             <span v-else>
               {{ $t("plugin.wecom-admin-login.config.domainProofStatusEmpty") }}
             </span>
           </div>
-          <p :id="guideId" class="wecom-domain-proof__guide">
+          <p
+            v-if="canConfigure"
+            :id="guideId"
+            class="wecom-domain-proof__guide"
+          >
             {{
-              $t(proof
-                ? "plugin.wecom-admin-login.config.domainProofPublished"
-                : "plugin.wecom-admin-login.config.domainProofHelp")
+              $t(
+                proof
+                  ? "plugin.wecom-admin-login.config.domainProofPublished"
+                  : "plugin.wecom-admin-login.config.domainProofHelp",
+              )
             }}
           </p>
         </div>

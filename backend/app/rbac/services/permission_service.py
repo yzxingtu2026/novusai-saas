@@ -181,6 +181,15 @@ class PermissionService:
     ) -> set[str]:
         return await self._tenant_admin_permission_domain.get_permissions(tenant_admin)
 
+    async def get_tenant_projected_role_permissions(
+        self, tenant_id: int, role_id: int
+    ) -> set[str]:
+        return (
+            await self._tenant_admin_permission_domain.get_projected_role_permissions(
+                tenant_id, role_id
+            )
+        )
+
     async def get_tenant_admin_effective_permission_ids(
         self,
         tenant_admin: TenantAdmin,

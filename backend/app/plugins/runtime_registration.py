@@ -187,42 +187,45 @@ async def ensure_enabled_plugin_skill_runtime_registered(
             }
 
 
-async def ensure_enabled_storage_driver_registered(db: Any, driver: str) -> bool:
-    """Restore one enabled plugin driver in this process without lifecycle effects."""
-    from app.services.system.plugin_read_model_service import PluginReadModelService
+async def ensure_enabled_storage_driver_runtime_registered(
+    db: Any, *, drivers: list[dict[str, Any]]
+) -> None:
+    """Restore enabled storage plugins that this process has not loaded."""
+    from app.enums.plugin import PluginStatusEnum
     from app.storage import storage_manager
 
-    if driver == "local":
-        return storage_manager.has_driver(driver)
-    known = await PluginReadModelService(db).get_known_storage_drivers()
-    owners = [
-        item["plugin_name"]
-        for item in known
-        if item["name"] == driver and item["plugin_status"] == "enabled"
+    enabled_drivers = [
+        driver
+        for driver in drivers
+        if driver["plugin_status"] == PluginStatusEnum.ENABLED.value
     ]
-    if not owners:
-        return False
-    if storage_manager.has_driver(driver):
-        return True
-    async with _get_register_lock():
-        if not storage_manager.has_driver(driver):
-            from app.plugins.startup import restore_enabled_plugins
+    if not enabled_drivers:
+        return
 
-            try:
-                await restore_enabled_plugins(
-                    db, run_heavy=False, mutate_db_status=False, plugin_names=owners
-                )
-            except Exception as exc:  # noqa: BLE001 - fail closed when restoration fails
-                logger.warning(
-                    "Storage driver registration failed: {} ({})",
-                    driver,
-                    type(exc).__name__,
-                )
-                return False
-    return storage_manager.has_driver(driver)
+    def missing_plugins() -> set[str]:
+        return {
+            driver["plugin_name"]
+            for driver in enabled_drivers
+            if not storage_manager.has_driver(driver["name"])
+        }
+
+    if not missing_plugins():
+        return
+
+    from app.plugins.startup import restore_enabled_plugins
+
+    async with _get_register_lock():
+        names = sorted(missing_plugins())
+        if names:
+            await restore_enabled_plugins(
+                db,
+                run_heavy=False,
+                mutate_db_status=False,
+                plugin_names=names,
+            )
 
 
 __all__ = [
     "ensure_enabled_plugin_skill_runtime_registered",
-    "ensure_enabled_storage_driver_registered",
+    "ensure_enabled_storage_driver_runtime_registered",
 ]

@@ -3039,6 +3039,7 @@
             "self_config_not_enabled": "Tenant self-storage configuration is not enabled, please contact the platform administrator",
             "local_not_allowed_for_tenant": "Tenants cannot use local storage driver",
             "driver_not_allowed": "This storage driver is not in the allowed list",
+      "driver_not_available": "This storage driver is unavailable. Refresh the driver list or contact the platform administrator.",
             "mode": {
                 "platform": "Platform-managed storage",
                 "admin_override": "Admin-specified storage",

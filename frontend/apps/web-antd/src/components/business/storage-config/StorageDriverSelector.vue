@@ -38,10 +38,15 @@ const modelValue = defineModel<string | undefined>('value', {
   default: undefined,
 });
 
-const filteredDrivers = computed(() => {
-  if (props.showLocal) return props.drivers;
-  return props.drivers.filter((d) => d.name !== 'local');
-});
+const filteredDrivers = computed(() =>
+  props.drivers
+    .filter((driver) => props.showLocal || driver.name !== 'local')
+    .map((driver) => ({
+      driver,
+      pluginNotLoaded:
+        !driver.is_available && driver.plugin_status === 'enabled',
+    })),
+);
 
 const driverIconMap: Record<string, string> = {
   local: 'lucide:hard-drive',
@@ -88,7 +93,7 @@ function getDriverDisplayName(displayName: string): string {
     class="w-full"
   >
     <Select.Option
-      v-for="driver in filteredDrivers"
+      v-for="{ driver, pluginNotLoaded } in filteredDrivers"
       :key="driver.name"
       :value="driver.name"
       :disabled="!driver.is_available"
@@ -99,17 +104,32 @@ function getDriverDisplayName(displayName: string): string {
           class="h-4 w-4 flex-shrink-0"
         />
         <span>{{ getDriverDisplayName(driver.display_name) }}</span>
-        <Tag v-if="driver.is_builtin" color="blue" class="ml-auto text-xs">
-          {{ $t('shared.storage.builtin') }}
-        </Tag>
         <Tooltip
-          v-else-if="!driver.is_available"
-          :title="$t('shared.storage.pluginNotEnabled')"
+          v-if="!driver.is_available"
+          :title="
+            $t(
+              pluginNotLoaded
+                ? 'shared.storage.pluginDriverNotLoaded'
+                : 'shared.storage.pluginNotEnabled',
+            )
+          "
         >
-          <Tag color="red" class="ml-auto text-xs">
-            {{ $t('shared.storage.unavailable') }}
+          <Tag
+            :color="pluginNotLoaded ? 'orange' : 'red'"
+            class="ml-auto text-xs"
+          >
+            {{
+              $t(
+                pluginNotLoaded
+                  ? 'shared.storage.temporarilyUnavailable'
+                  : 'shared.storage.unavailable',
+              )
+            }}
           </Tag>
         </Tooltip>
+        <Tag v-else-if="driver.is_builtin" color="blue" class="ml-auto text-xs">
+          {{ $t('shared.storage.builtin') }}
+        </Tag>
         <Tag
           v-else-if="driver.plugin_name"
           color="green"

@@ -130,6 +130,7 @@ async def regular_admin_claims(
         not claims
         or str(claims.get("sub")) != str(admin_id)
         or ("impersonated_by" in claims and not allow_impersonation)
+        or ("impersonate_role_id" in claims and "impersonated_by" not in claims)
         or not isinstance(claims.get("jti"), str)
         or not claims["jti"]
     ):

@@ -248,18 +248,20 @@ class StorageConfigResolver:
         not installed/enabled, instead of letting StorageManager raise a
         raw StorageConfigError that becomes a 500.
         """
-        from app.plugins.runtime_registration import (
-            ensure_enabled_storage_driver_registered,
-        )
+        from app.storage.manager import storage_manager
 
-        if not await ensure_enabled_storage_driver_registered(
-            self._config_service.db, config.driver
-        ):
+        if storage_manager.has_driver(config.driver):
+            return
+
+        from app.services.system.plugin_read_model_service import PluginReadModelService
+
+        catalog = await PluginReadModelService(
+            self._config_service.db
+        ).get_storage_driver_catalog(names={config.driver})
+        if not any(item["is_available"] for item in catalog):
             raise BusinessException(
-                message=_("storage.error.driver_error"),
+                message=_("config.storage.driver_not_available"),
                 code=ErrorCode.INVALID_PARAMETER,
-                detail=f"Storage driver '{config.driver}' is not available. "
-                f"The corresponding plugin may not be installed or enabled.",
             )
 
     async def resolve_config(
@@ -339,11 +341,12 @@ class StorageConfigResolver:
             if storage_mode in ("custom", "admin_override"):
                 try:
                     config = await self.resolve_tenant_config(tenant_id)
+                except BusinessException:
+                    pass
+                else:
                     if config.driver == driver:
                         await self._check_driver_available(config)
                         return config
-                except BusinessException:
-                    pass
 
         # Fall back to platform config / 回退平台配置 / fall back platform config
         config = await self.resolve_platform_config()
@@ -409,6 +412,9 @@ class StorageConfigResolver:
         if scope == "tenant" and attachment.tenant_id is not None:
             try:
                 config = await self.resolve_tenant_config(attachment.tenant_id)
+            except BusinessException:
+                pass
+            else:
                 if config.driver == attachment.driver:
                     if not _storage_snapshot_matches_config(snapshot, config):
                         raise BusinessException(
@@ -417,8 +423,6 @@ class StorageConfigResolver:
                         )
                     await self._check_driver_available(config)
                     return config
-            except BusinessException:
-                pass
 
         return await self.resolve_for_attachment(
             driver=attachment.driver,
