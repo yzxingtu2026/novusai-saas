@@ -12,6 +12,7 @@ from app.api.shared._attachment_helpers import (
 from app.configs.service import ConfigService
 from app.core.base_controller import TenantController
 from app.core.base_schema import PageResponse
+from app.core.database import async_session_factory
 from app.core.deps import ActiveTenantAdmin, DbSession, QueryParams
 from app.core.i18n import _
 from app.core.response import build_public_error_text, deleted, success
@@ -40,6 +41,9 @@ from app.schemas.tenant.attachment import (
     TenantStorageQuotaResponse,
 )
 from app.services.common import StorageQuotaService
+from app.services.common.attachment_upload_transaction import (
+    attachment_upload_transaction,
+)
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
 from app.services.tenant.attachment_service import AttachmentService
 
@@ -164,28 +168,29 @@ class TenantAttachmentController(TenantController):
             if not visibility:
                 config_svc = ConfigService(db)
                 visibility = await resolve_attachment_default_visibility(config_svc)
-            service = AttachmentService(db, current_admin.tenant_id)
-            result = await service.upload_file(
-                content=file.file,
-                filename=file.filename or "unnamed",
-                file_size=file.size,
-                mime_type=file.content_type,
-                visibility=AttachmentVisibility(visibility),
-                source=AttachmentSource.TENANT_ADMIN,
-                uploader_id=current_admin.id,
-                business_type=business_type,
-                business_id=business_id,
-            )
-            return success(
-                data=AttachmentSafeUploadResponse(
-                    attachment=AttachmentSafeResponse.model_validate(
-                        result["attachment"], from_attributes=True
+            async with attachment_upload_transaction(db):
+                service = AttachmentService(db, current_admin.tenant_id)
+                result = await service.upload_file(
+                    content=file.file,
+                    filename=file.filename or "unnamed",
+                    file_size=file.size,
+                    mime_type=file.content_type,
+                    visibility=AttachmentVisibility(visibility),
+                    source=AttachmentSource.TENANT_ADMIN,
+                    uploader_id=current_admin.id,
+                    business_type=business_type,
+                    business_id=business_id,
+                )
+                return success(
+                    data=AttachmentSafeUploadResponse(
+                        attachment=AttachmentSafeResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ),
+                        url=result["url"],
+                        used_bytes=result["used_bytes"],
                     ),
-                    url=result["url"],
-                    used_bytes=result["used_bytes"],
-                ),
-                message=_("file.upload_success"),
-            )
+                    message=_("file.upload_success"),
+                )
 
         @router.post("/batch-upload", summary="批量上传附件")
         @action_create("action.attachment.upload")
@@ -220,19 +225,25 @@ class TenantAttachmentController(TenantController):
             items: list[BatchSafeUploadItem] = []
             for f in files:
                 try:
-                    result = await service.upload_file(
-                        content=f.file,
-                        filename=f.filename or "unnamed",
-                        file_size=f.size,
-                        mime_type=f.content_type,
-                        visibility=AttachmentVisibility(visibility),
-                        source=AttachmentSource.TENANT_ADMIN,
-                        uploader_id=current_admin.id,
-                        business_type=business_type,
-                        business_id=business_id,
-                    )
-                    items.append(
-                        BatchSafeUploadItem(
+                    async with (
+                        async_session_factory() as item_db,
+                        attachment_upload_transaction(item_db),
+                    ):
+                        item_service = AttachmentService(
+                            item_db, current_admin.tenant_id
+                        )
+                        result = await item_service.upload_file(
+                            content=f.file,
+                            filename=f.filename or "unnamed",
+                            file_size=f.size,
+                            mime_type=f.content_type,
+                            visibility=AttachmentVisibility(visibility),
+                            source=AttachmentSource.TENANT_ADMIN,
+                            uploader_id=current_admin.id,
+                            business_type=business_type,
+                            business_id=business_id,
+                        )
+                        item = BatchSafeUploadItem(
                             filename=f.filename or "unnamed",
                             success=True,
                             attachment=AttachmentSafeResponse.model_validate(
@@ -240,7 +251,7 @@ class TenantAttachmentController(TenantController):
                             ),
                             url=result["url"],
                         )
-                    )
+                    items.append(item)
                 except Exception as exc:
                     items.append(
                         BatchSafeUploadItem(
@@ -343,18 +354,19 @@ class TenantAttachmentController(TenantController):
 
             权限 / Permission: attachment:chunk_complete
             """
-            service = AttachmentService(db, current_admin.tenant_id)
-            result = await service.complete_chunk_upload(upload_id)
-            return success(
-                data=AttachmentSafeUploadResponse(
-                    attachment=AttachmentSafeResponse.model_validate(
-                        result["attachment"], from_attributes=True
+            async with attachment_upload_transaction(db):
+                service = AttachmentService(db, current_admin.tenant_id)
+                result = await service.complete_chunk_upload(upload_id)
+                return success(
+                    data=AttachmentSafeUploadResponse(
+                        attachment=AttachmentSafeResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ),
+                        url=result["url"],
+                        used_bytes=result["used_bytes"],
                     ),
-                    url=result["url"],
-                    used_bytes=result["used_bytes"],
-                ),
-                message=_("file.upload_success"),
-            )
+                    message=_("file.upload_success"),
+                )
 
         @router.get("/chunk/{upload_id}/status", summary="获取分片上传进度")
         @action_read("action.attachment.chunk_status")

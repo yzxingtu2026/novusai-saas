@@ -26,6 +26,9 @@ from app.schemas.tenant.attachment import (
     AttachmentSafeResponse,
     AttachmentSafeUploadResponse,
 )
+from app.services.common.attachment_upload_transaction import (
+    attachment_upload_transaction,
+)
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
 from app.services.tenant.attachment_service import AttachmentService
 
@@ -151,33 +154,34 @@ async def upload_attachment(
         visibility = await config_svc.get_platform_config(
             "platform_storage_default_visibility", default="private"
         )
-    service = AttachmentService(db, current_user.tenant_id)
-    result = await service.upload_file(
-        content=file.file,
-        filename=file.filename or "unnamed",
-        file_size=file.size,
-        mime_type=file.content_type,
-        visibility=AttachmentVisibility(visibility),
-        source=AttachmentSource.TENANT_USER,
-        uploader_id=current_user.id,
-    )
-    return success(
-        data=AttachmentSafeUploadResponse(
-            attachment=AttachmentSafeResponse.model_validate(
-                _with_preview_url(
-                    AttachmentSafeResponse.model_validate(
-                        result["attachment"],
-                        from_attributes=True,
-                    ).model_dump(),
-                    current_user.tenant_id,
-                    can_preview_private=True,
-                )
+    async with attachment_upload_transaction(db):
+        service = AttachmentService(db, current_user.tenant_id)
+        result = await service.upload_file(
+            content=file.file,
+            filename=file.filename or "unnamed",
+            file_size=file.size,
+            mime_type=file.content_type,
+            visibility=AttachmentVisibility(visibility),
+            source=AttachmentSource.TENANT_USER,
+            uploader_id=current_user.id,
+        )
+        return success(
+            data=AttachmentSafeUploadResponse(
+                attachment=AttachmentSafeResponse.model_validate(
+                    _with_preview_url(
+                        AttachmentSafeResponse.model_validate(
+                            result["attachment"],
+                            from_attributes=True,
+                        ).model_dump(),
+                        current_user.tenant_id,
+                        can_preview_private=True,
+                    )
+                ),
+                url=result["url"],
+                used_bytes=result["used_bytes"],
             ),
-            url=result["url"],
-            used_bytes=result["used_bytes"],
-        ),
-        message=_("file.upload_success"),
-    )
+            message=_("file.upload_success"),
+        )
 
 
 @router.get("/upload-rules", summary="获取上传规则 / Get upload rules")

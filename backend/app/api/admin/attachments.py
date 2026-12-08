@@ -19,6 +19,7 @@ from app.api.shared._attachment_helpers import (
 from app.configs.service import PLATFORM_TENANT_ID, ConfigService
 from app.core.base_controller import GlobalController
 from app.core.base_schema import PageResponse
+from app.core.database import async_session_factory
 from app.core.deps import ActiveAdmin, DbSession, QueryParams
 from app.core.i18n import _
 from app.core.response import build_public_error_text, deleted, success
@@ -44,6 +45,9 @@ from app.schemas.tenant.attachment import (
     BatchUploadResponse,
     ChunkUploadInitResponse,
     ChunkUploadProgressResponse,
+)
+from app.services.common.attachment_upload_transaction import (
+    attachment_upload_transaction,
 )
 from app.services.system.attachment_service import AdminAttachmentService
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
@@ -177,29 +181,30 @@ class AdminAttachmentController(GlobalController):
             if not visibility:
                 config_svc = ConfigService(db)
                 visibility = await resolve_attachment_default_visibility(config_svc)
-            service = AdminAttachmentService(db)
-            result = await service.upload_file(
-                tenant_id=tenant_id,
-                content=file.file,
-                filename=file.filename or "unnamed",
-                file_size=file.size,
-                mime_type=file.content_type,
-                visibility=AttachmentVisibility(visibility),
-                source=AttachmentSource.PLATFORM_ADMIN,
-                uploader_id=current_admin.id,
-                business_type=business_type,
-                business_id=business_id,
-            )
-            return success(
-                data=AttachmentUploadResponse(
-                    attachment=AttachmentResponse.model_validate(
-                        result["attachment"], from_attributes=True
+            async with attachment_upload_transaction(db):
+                service = AdminAttachmentService(db)
+                result = await service.upload_file(
+                    tenant_id=tenant_id,
+                    content=file.file,
+                    filename=file.filename or "unnamed",
+                    file_size=file.size,
+                    mime_type=file.content_type,
+                    visibility=AttachmentVisibility(visibility),
+                    source=AttachmentSource.PLATFORM_ADMIN,
+                    uploader_id=current_admin.id,
+                    business_type=business_type,
+                    business_id=business_id,
+                )
+                return success(
+                    data=AttachmentUploadResponse(
+                        attachment=AttachmentResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ),
+                        url=result["url"],
+                        used_bytes=0,  # 平台端不追踪配额 / Admin: no quota tracking
                     ),
-                    url=result["url"],
-                    used_bytes=0,  # 平台端不追踪配额 / Admin: no quota tracking
-                ),
-                message=_("file.upload_success"),
-            )
+                    message=_("file.upload_success"),
+                )
 
         @router.post("/batch-upload", summary="批量上传附件")
         @action_create("action.attachment.upload")
@@ -233,24 +238,27 @@ class AdminAttachmentController(GlobalController):
             if not visibility:
                 config_svc = ConfigService(db)
                 visibility = await resolve_attachment_default_visibility(config_svc)
-            service = AdminAttachmentService(db)
             items: list[BatchUploadItem] = []
             for f in files:
                 try:
-                    result = await service.upload_file(
-                        tenant_id=tenant_id,
-                        content=f.file,
-                        filename=f.filename or "unnamed",
-                        file_size=f.size,
-                        mime_type=f.content_type,
-                        visibility=AttachmentVisibility(visibility),
-                        source=AttachmentSource.PLATFORM_ADMIN,
-                        uploader_id=current_admin.id,
-                        business_type=business_type,
-                        business_id=business_id,
-                    )
-                    items.append(
-                        BatchUploadItem(
+                    async with (
+                        async_session_factory() as item_db,
+                        attachment_upload_transaction(item_db),
+                    ):
+                        item_service = AdminAttachmentService(item_db)
+                        result = await item_service.upload_file(
+                            tenant_id=tenant_id,
+                            content=f.file,
+                            filename=f.filename or "unnamed",
+                            file_size=f.size,
+                            mime_type=f.content_type,
+                            visibility=AttachmentVisibility(visibility),
+                            source=AttachmentSource.PLATFORM_ADMIN,
+                            uploader_id=current_admin.id,
+                            business_type=business_type,
+                            business_id=business_id,
+                        )
+                        item = BatchUploadItem(
                             filename=f.filename or "unnamed",
                             success=True,
                             attachment=AttachmentResponse.model_validate(
@@ -258,15 +266,15 @@ class AdminAttachmentController(GlobalController):
                             ),
                             url=result["url"],
                         )
-                    )
+                    items.append(item)
                 except Exception as exc:
                     items.append(
                         BatchUploadItem(
                             filename=f.filename or "unnamed",
                             success=False,
                             error=build_public_error_text(
-                                exc,
-                                fallback_message=_("common.server_error"),
+                                exc=exc,
+                                message=_("common.server_error"),
                             ),
                         )
                     )
@@ -358,18 +366,19 @@ class AdminAttachmentController(GlobalController):
 
             权限 / Permission: attachment:chunk_complete
             """
-            service = AdminAttachmentService(db)
-            result = await service.complete_chunk_upload(upload_id)
-            return success(
-                data=AttachmentUploadResponse(
-                    attachment=AttachmentResponse.model_validate(
-                        result["attachment"], from_attributes=True
+            async with attachment_upload_transaction(db):
+                service = AdminAttachmentService(db)
+                result = await service.complete_chunk_upload(upload_id)
+                return success(
+                    data=AttachmentUploadResponse(
+                        attachment=AttachmentResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ),
+                        url=result["url"],
+                        used_bytes=0,
                     ),
-                    url=result["url"],
-                    used_bytes=0,
-                ),
-                message=_("file.upload_success"),
-            )
+                    message=_("file.upload_success"),
+                )
 
         @router.get("/chunk/{upload_id}/status", summary="获取分片上传进度")
         @action_read("action.attachment.chunk_status")
