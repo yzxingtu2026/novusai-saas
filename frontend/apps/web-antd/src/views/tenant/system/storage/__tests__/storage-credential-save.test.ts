@@ -2,8 +2,11 @@
 // Test type: behavioral
 import { flushPromises, mount } from '@vue/test-utils';
 
+import { useAccessStore } from '@vben/stores';
+
 import { Button, FormItem, Switch } from 'ant-design-vue';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import TenantStorage from '../index.vue';
 
@@ -42,8 +45,13 @@ const initialCredentials = {
 
 describe('tenant storage save', () => {
   beforeEach(() => {
-    api.drivers.mockResolvedValue([]);
-    api.status.mockResolvedValue({
+    setActivePinia(createPinia());
+    useAccessStore().setAccessCodes(['tenant_config:update']);
+    api.drivers.mockReset().mockResolvedValue([
+      { name: 's3', display_name: 'S3', is_available: true },
+      { name: 'qiniu-kodo', display_name: 'Qiniu Kodo', is_available: true },
+    ]);
+    api.status.mockReset().mockResolvedValue({
       can_self_config: true,
       effective_driver: 's3',
       effective_mode: 'custom',
@@ -60,6 +68,8 @@ describe('tenant storage save', () => {
     api.save.mockReset().mockResolvedValue(undefined);
     api.probe.mockReset().mockResolvedValue({ success: true });
   });
+
+  afterEach(() => setActivePinia(undefined));
 
   async function openStorage() {
     const wrapper = mount(TenantStorage);
@@ -88,6 +98,85 @@ describe('tenant storage save', () => {
     ]);
     expect(await saveStorage(wrapper)).not.toHaveProperty(
       'tenant_storage_options',
+    );
+    wrapper.unmount();
+  });
+
+  it('blocks save and test while the driver directory fails, then retries', async () => {
+    api.drivers.mockRejectedValueOnce(new Error('catalog unavailable'));
+    const wrapper = await openStorage();
+    expect(wrapper.text()).toContain('shared.storage.catalog.loadFailed');
+    expect(
+      wrapper
+        .getComponent({ name: 'StorageCredentialForm' })
+        .props('storedCredentialKeys'),
+    ).toEqual(['access_key_id', 'secret_access_key']);
+    const saveButton = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.save');
+    const probeButton = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.testConnection');
+    expect(saveButton?.props('disabled')).toBe(true);
+    expect(probeButton?.props('disabled')).toBe(true);
+    expect(api.save).not.toHaveBeenCalled();
+    expect(api.probe).not.toHaveBeenCalled();
+
+    const retryButton = wrapper
+      .findAllComponents(Button)
+      .find((item) => item.text() === 'shared.storage.catalog.retry');
+    if (!retryButton) throw new Error('Missing retry action');
+    await retryButton.trigger('click');
+    await flushPromises();
+    expect(api.drivers).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).not.toContain('shared.storage.catalog.loadFailed');
+    expect(saveButton?.props('disabled')).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('distinguishes an empty driver directory and disables write and probe', async () => {
+    api.drivers.mockResolvedValue([]);
+    const wrapper = await openStorage();
+    expect(wrapper.text()).toContain('shared.storage.catalog.empty');
+    expect(wrapper.text()).not.toContain('shared.storage.catalog.loadFailed');
+    const actions = wrapper
+      .findAllComponents(Button)
+      .filter((component) =>
+        ['shared.storage.save', 'shared.storage.testConnection'].includes(
+          component.text(),
+        ),
+      );
+    expect(actions.map((action) => action.props('disabled'))).toEqual([
+      true,
+      true,
+    ]);
+    wrapper.unmount();
+  });
+
+  it('keeps an edited draft when retrying an enabled unloaded driver', async () => {
+    api.drivers.mockResolvedValueOnce([
+      { name: 's3', display_name: 'S3', is_available: true },
+      {
+        name: 'qiniu-kodo',
+        display_name: 'Qiniu Kodo',
+        plugin_status: 'enabled',
+        is_available: false,
+      },
+    ]);
+    const wrapper = await openStorage();
+    expect(wrapper.text()).toContain('shared.storage.pluginDriverNotLoaded');
+    const bucket = wrapper.get('input[value="fixture-bucket"]');
+    await bucket.setValue('edited-bucket');
+    const retry = wrapper
+      .findAllComponents(Button)
+      .find((button) => button.text() === 'shared.storage.catalog.retry');
+    if (!retry) throw new Error('Missing driver retry action');
+    await retry.trigger('click');
+    await flushPromises();
+    expect(api.status).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('input[value="edited-bucket"]').element).toHaveProperty(
+      'value',
+      'edited-bucket',
     );
     wrapper.unmount();
   });

@@ -116,7 +116,9 @@ async def _consume_exact(stage: str, credential: str, raw: str) -> None:
         raise _flow_error()
 
 
-async def regular_admin_claims(request: Request, side: str, admin_id: int) -> dict:
+async def regular_admin_claims(
+    request: Request, side: str, admin_id: int, *, allow_impersonation: bool = False
+) -> dict:
     scheme, _separator, token = request.headers.get("authorization", "").partition(" ")
     scope = TOKEN_SCOPE_ADMIN if side == "admin" else TOKEN_SCOPE_TENANT_ADMIN
     claims = (
@@ -127,7 +129,8 @@ async def regular_admin_claims(request: Request, side: str, admin_id: int) -> di
     if (
         not claims
         or str(claims.get("sub")) != str(admin_id)
-        or "impersonated_by" in claims
+        or ("impersonated_by" in claims and not allow_impersonation)
+        or ("impersonate_role_id" in claims and "impersonated_by" not in claims)
         or not isinstance(claims.get("jti"), str)
         or not claims["jti"]
     ):

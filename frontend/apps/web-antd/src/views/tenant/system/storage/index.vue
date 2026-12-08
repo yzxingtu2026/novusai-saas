@@ -12,7 +12,7 @@
  * - Mode 3 (custom): tenant self-configured cloud storage (editable)
  * - 模式 3 (custom): 企业自主配置云存储（可编辑）
  */
-import type { StorageDriverInfo, TenantStorageStatus } from '#/types/storage';
+import type { TenantStorageStatus } from '#/types/storage';
 
 import { computed, onActivated, onMounted, ref } from 'vue';
 
@@ -31,7 +31,6 @@ import {
 } from 'ant-design-vue';
 
 import {
-  getTenantStorageDriversApi,
   getTenantStorageStatusApi,
   saveTenantStorageConfigApi,
   testTenantStorageConnectionApi,
@@ -42,16 +41,22 @@ import {
 } from '#/components/business/storage-config';
 import { splitStorageOptions } from '#/components/business/storage-config/options';
 import { $t } from '#/locales';
+import { useAccess } from '#/utils/access';
 import { showRequestError } from '#/utils/error-helpers';
 
+import { useTenantStorageDriverCatalog } from './use-tenant-storage-driver-catalog';
+
 defineOptions({ name: 'TenantStorageConfig' });
+
+const { hasAccessByCodes } = useAccess();
 
 const loading = ref(false);
 const saving = ref(false);
 const testing = ref(false);
 
 const status = ref<null | TenantStorageStatus>(null);
-const drivers = ref<StorageDriverInfo[]>([]);
+const { catalogLoading, catalogResult, drivers, loadDrivers } =
+  useTenantStorageDriverCatalog();
 
 const selectedDriver = ref<string | undefined>(undefined);
 const credentials = ref({
@@ -72,6 +77,56 @@ const savedStorageOptions = computed(() => {
 
 /** Whether self-config is allowed (both mode 3 switches are on) / 是否可以自主配置（模式 3 的两个开关都打开） */
 const canSelfConfig = computed(() => status.value?.can_self_config ?? false);
+const canEditStorage = computed(
+  () => canSelfConfig.value && hasAccessByCodes(['tenant_config:update']),
+);
+
+const cloudDrivers = computed(() =>
+  drivers.value.filter((driver) => driver.name !== 'local'),
+);
+const selectedDriverInfo = computed(() =>
+  cloudDrivers.value.find((driver) => driver.name === selectedDriver.value),
+);
+const canSelectDriver = computed(
+  () =>
+    canEditStorage.value &&
+    !loading.value &&
+    !saving.value &&
+    !testing.value &&
+    !catalogLoading.value &&
+    catalogResult.value === 'loaded',
+);
+const usableDriver = computed(() => {
+  const driver = selectedDriverInfo.value;
+  return canSelectDriver.value && driver?.is_available
+    ? driver.name
+    : undefined;
+});
+
+const catalogWarning = computed(() => {
+  if (catalogResult.value === 'failed') {
+    return 'shared.storage.catalog.loadFailed';
+  }
+  if (catalogResult.value !== 'loaded') return undefined;
+  if (cloudDrivers.value.length === 0) return 'shared.storage.catalog.empty';
+  const driver = selectedDriverInfo.value;
+  if (selectedDriver.value && !driver) {
+    return 'shared.storage.catalog.configuredDriverUnavailable';
+  }
+  if (driver?.is_available === false) {
+    return driver.plugin_status === 'enabled'
+      ? 'shared.storage.pluginDriverNotLoaded'
+      : 'shared.storage.pluginNotEnabled';
+  }
+  if (
+    cloudDrivers.value.some(
+      (entry) => !entry.is_available && entry.plugin_status === 'enabled',
+    )
+  ) {
+    return 'shared.storage.pluginDriverNotLoaded';
+  }
+  return undefined;
+});
 
 /** Current effective storage mode / 当前生效的存储模式 */
 const effectiveMode = computed(
@@ -133,19 +188,10 @@ function getDriverDisplayName(name: string): string {
 
 /** Load data / 加载数据 */
 async function loadData() {
+  if (loading.value) return;
   loading.value = true;
+  void loadDrivers();
   try {
-    let driversData: StorageDriverInfo[] = [];
-    try {
-      driversData = await getTenantStorageDriversApi();
-    } catch (error: unknown) {
-      console.error(
-        '[TenantStorage] getTenantStorageDriversApi failed:',
-        error,
-      );
-    }
-    drivers.value = driversData;
-
     const statusData = await getTenantStorageStatusApi();
     status.value = statusData;
 
@@ -188,19 +234,8 @@ function onDriverChange(driver: string | undefined) {
 
 /** Save custom storage config / 保存自定义存储配置 */
 async function onSave() {
-  if (!canSelfConfig.value) {
-    return {
-      success: false,
-      message: $t('shared.storage.status.selfConfigNotAllowed'),
-    };
-  }
-  if (!selectedDriver.value) {
-    message.warning($t('shared.storage.selectDriver'));
-    return {
-      success: false,
-      message: $t('shared.storage.selectDriver'),
-    };
-  }
+  const driver = usableDriver.value;
+  if (!driver) return;
   if (!credentials.value.root_path?.trim()) {
     const messageText = `${$t('shared.storage.field.bucket')} ${$t('shared.storage.required')}`;
     message.warning(messageText);
@@ -213,7 +248,7 @@ async function onSave() {
   try {
     const saveData: Record<string, unknown> = {
       tenant_storage_mode: 'custom',
-      tenant_storage_driver: selectedDriver.value,
+      tenant_storage_driver: driver,
       tenant_storage_root_path: credentials.value.root_path,
       tenant_storage_base_url: credentials.value.base_url,
     };
@@ -234,22 +269,12 @@ async function onSave() {
 
 /** Test connection / 测试连接 */
 async function onTestConnection() {
-  if (!canSelfConfig.value) {
-    return {
-      success: false,
-      message: $t('shared.storage.status.selfConfigNotAllowed'),
-    };
-  }
-  if (!selectedDriver.value) {
-    return {
-      success: false,
-      message: $t('shared.storage.selectDriver'),
-    };
-  }
+  const driver = usableDriver.value;
+  if (!driver) return;
   testing.value = true;
   try {
     const result = await testTenantStorageConnectionApi({
-      driver: selectedDriver.value,
+      driver,
       root_path: credentials.value.root_path,
       base_url: credentials.value.base_url,
       config: credentials.value.options,
@@ -388,7 +413,7 @@ onActivated(() => {
           <div class="flex gap-2">
             <Button
               :loading="testing"
-              :disabled="!selectedDriver"
+              :disabled="!usableDriver"
               @click="onTestConnection"
             >
               <template #icon>
@@ -396,7 +421,12 @@ onActivated(() => {
               </template>
               {{ $t('shared.storage.testConnection') }}
             </Button>
-            <Button type="primary" :loading="saving" @click="onSave">
+            <Button
+              type="primary"
+              :loading="saving"
+              :disabled="!usableDriver"
+              @click="onSave"
+            >
               <template #icon>
                 <IconifyIcon icon="lucide:save" />
               </template>
@@ -412,6 +442,25 @@ onActivated(() => {
           class="mb-4"
         />
 
+        <Alert
+          v-if="catalogWarning"
+          type="warning"
+          show-icon
+          :message="$t(catalogWarning)"
+          class="mb-4"
+        >
+          <template #action>
+            <Button
+              size="small"
+              :loading="catalogLoading"
+              :disabled="saving || testing"
+              @click="loadDrivers"
+            >
+              {{ $t('shared.storage.catalog.retry') }}
+            </Button>
+          </template>
+        </Alert>
+
         <!-- Driver selection / 驱动选择 -->
         <div class="mb-4">
           <div class="mb-2 text-sm font-medium">
@@ -419,8 +468,8 @@ onActivated(() => {
           </div>
           <StorageDriverSelector
             :value="selectedDriver"
-            :drivers="drivers"
-            :show-local="false"
+            :drivers="cloudDrivers"
+            :disabled="!canSelectDriver"
             @update:value="onDriverChange"
           />
         </div>
@@ -432,6 +481,7 @@ onActivated(() => {
           :key="credentialsVersion"
           v-model:value="credentials"
           :driver="selectedDriver || null"
+          :disabled="!usableDriver"
           :stored-credential-keys="savedStorageOptions.storedCredentialKeys"
         />
       </Card>

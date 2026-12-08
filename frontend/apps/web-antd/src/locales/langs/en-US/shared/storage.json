@@ -5,6 +5,14 @@
   "plugin": "Plugin",
   "unavailable": "Unavailable",
   "pluginNotEnabled": "The corresponding storage plugin is not installed or enabled",
+  "temporarilyUnavailable": "Temporarily unavailable",
+  "pluginDriverNotLoaded": "The storage plugin is enabled, but its driver has not loaded.",
+  "catalog": {
+    "loadFailed": "Could not load the storage driver list. Try again.",
+    "empty": "No cloud storage drivers are available for this tenant.",
+    "configuredDriverUnavailable": "The configured driver is missing from the list of selectable drivers.",
+    "retry": "Reload drivers"
+  },
   "testConnection": "Test Connection",
   "testSuccess": "Connection test successful",
   "testFailed": "Connection test failed",

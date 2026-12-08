@@ -31,19 +31,37 @@ class TenantAdminPermissionDomain:
             if permission.is_enabled and not permission.is_deleted
         }
 
-    async def _get_role(self, role_id: int | None) -> TenantAdminRole | None:
+    async def _get_role(
+        self, role_id: int | None, *, tenant_id: int | None = None
+    ) -> TenantAdminRole | None:
         if role_id is None:
             return None
-
-        result = await self._service.db.execute(
+        query = (
             select(TenantAdminRole)
             .where(TenantAdminRole.id == role_id)
             .options(selectinload(TenantAdminRole.permissions))
         )
+        if tenant_id is not None:
+            query = query.where(
+                TenantAdminRole.tenant_id == tenant_id,
+                TenantAdminRole.is_deleted.is_(False),
+            )
+        result = await self._service.db.execute(query)
         role = result.scalar_one_or_none()
         if role is None or not role.is_active:
             return None
         return role
+
+    async def get_projected_role_permissions(
+        self, tenant_id: int, role_id: int
+    ) -> set[str]:
+        role = await self._get_role(role_id, tenant_id=tenant_id)
+        if role is None:
+            return set()
+        plan_perms = await self._service._get_tenant_plan_permissions(tenant_id)
+        if plan_perms is None:
+            return set()
+        return self._enabled_permission_codes(role.permissions) & plan_perms[0]
 
     async def get_permissions(self, tenant_admin: TenantAdmin) -> set[str]:
         plan_perms = await self._service._get_tenant_plan_permissions(

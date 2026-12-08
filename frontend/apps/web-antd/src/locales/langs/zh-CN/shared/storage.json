@@ -5,6 +5,14 @@
   "plugin": "插件",
   "unavailable": "未启用",
   "pluginNotEnabled": "对应的存储插件未安装或未启用",
+  "temporarilyUnavailable": "暂不可用",
+  "pluginDriverNotLoaded": "存储插件已启用，但驱动暂未加载。",
+  "catalog": {
+    "loadFailed": "暂时无法读取存储驱动列表，请重试。",
+    "empty": "该企业暂无可选的云存储驱动。",
+    "configuredDriverUnavailable": "当前配置的驱动未出现在可选列表中。",
+    "retry": "重新加载驱动"
+  },
   "testConnection": "测试连接",
   "testSuccess": "连接测试成功",
   "testFailed": "连接测试失败",

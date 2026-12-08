@@ -187,4 +187,45 @@ async def ensure_enabled_plugin_skill_runtime_registered(
             }
 
 
-__all__ = ["ensure_enabled_plugin_skill_runtime_registered"]
+async def ensure_enabled_storage_driver_runtime_registered(
+    db: Any, *, drivers: list[dict[str, Any]]
+) -> None:
+    """Restore enabled storage plugins that this process has not loaded."""
+    from app.enums.plugin import PluginStatusEnum
+    from app.storage import storage_manager
+
+    enabled_drivers = [
+        driver
+        for driver in drivers
+        if driver["plugin_status"] == PluginStatusEnum.ENABLED.value
+    ]
+    if not enabled_drivers:
+        return
+
+    def missing_plugins() -> set[str]:
+        return {
+            driver["plugin_name"]
+            for driver in enabled_drivers
+            if not storage_manager.has_driver(driver["name"])
+        }
+
+    if not missing_plugins():
+        return
+
+    from app.plugins.startup import restore_enabled_plugins
+
+    async with _get_register_lock():
+        names = sorted(missing_plugins())
+        if names:
+            await restore_enabled_plugins(
+                db,
+                run_heavy=False,
+                mutate_db_status=False,
+                plugin_names=names,
+            )
+
+
+__all__ = [
+    "ensure_enabled_plugin_skill_runtime_registered",
+    "ensure_enabled_storage_driver_runtime_registered",
+]

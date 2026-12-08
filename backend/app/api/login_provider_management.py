@@ -30,6 +30,7 @@ from app.login_provider.wecom_provider import WeComProviderError
 from app.models import TenantDomain
 from app.plugins.api_dispatcher import _check_plugin_permission
 from app.rbac.decorators import auth_only
+from app.rbac.services.permission_service import PermissionService
 
 admin_router = APIRouter(prefix="/login-provider", tags=["管理员登录提供方"])
 tenant_router = APIRouter(prefix="/login-provider", tags=["企业登录提供方"])
@@ -120,14 +121,33 @@ async def _domains(db, side, tenant_id):
 
 
 async def _config_info(db, request, side, admin):
-    await regular_admin_claims(request, side, admin.id)
-    bundle = await require_login_provider(db, request, side)
-    can_configure = await _has_config_permission(
-        db, side, admin, bundle.tenant_id, "configure"
+    claims = await regular_admin_claims(
+        request, side, admin.id, allow_impersonation=side == "tenant"
     )
-    if not can_configure and not await _has_config_permission(
-        db, side, admin, bundle.tenant_id, "view"
-    ):
+    bundle = await require_login_provider(db, request, side)
+    impersonated = side == "tenant" and "impersonated_by" in claims
+    if impersonated and "impersonate_role_id" in claims:
+        role_id = claims["impersonate_role_id"]
+        if bundle.tenant_id is None or type(role_id) is not int or role_id <= 0:
+            raise HTTPException(403, _("wecom_login.configure_denied"))
+        permissions = await PermissionService(db).get_tenant_projected_role_permissions(
+            bundle.tenant_id, role_id
+        )
+        can_configure = False
+        can_view = not permissions.isdisjoint(
+            {
+                "plugin.wecom-admin-login.wecom_login_config_tenant:view",
+                "plugin.wecom-admin-login.wecom_login_config_tenant:configure",
+            }
+        )
+    else:
+        can_configure = await _has_config_permission(
+            db, side, admin, bundle.tenant_id, "configure"
+        )
+        can_view = can_configure or await _has_config_permission(
+            db, side, admin, bundle.tenant_id, "view"
+        )
+    if not can_view:
         raise HTTPException(403, _("wecom_login.configure_denied"))
     domains = await _domains(db, side, bundle.tenant_id)
     row = await bundle.provider.get_config(db, side, bundle.tenant_id)
@@ -144,7 +164,8 @@ async def _config_info(db, request, side, admin):
         "config": config,
         "domains": domains,
         "domain_proofs": await list_domain_proofs(db, side, bundle.tenant_id, domains),
-        "can_configure": can_configure,
+        "can_configure": can_configure and not impersonated,
+        "read_only_reason": "platform_impersonation" if impersonated else None,
         "callback_path": f"https://{row['callback_host'] if row else bundle.host}/api/public/login-provider/{side}/callback",
     }
 

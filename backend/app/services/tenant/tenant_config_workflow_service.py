@@ -7,6 +7,9 @@ from typing import Any
 
 from app.captcha.provider import CaptchaProviderMetadata
 from app.captcha.registry import registry as captcha_registry
+from app.configs.definitions.platform.storage import (
+    PLATFORM_STORAGE_ALLOWED_CUSTOM_DRIVERS,
+)
 from app.configs.registry import config_registry
 from app.configs.service import ConfigService
 from app.core.i18n import _, get_locale
@@ -412,17 +415,8 @@ class TenantConfigWorkflowService:
                 code=ErrorCode.INVALID_PARAMETER,
             )
 
-        allowed = await self._config_service.get_platform_config(
-            "platform_storage_allowed_custom_drivers",
-            default=["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"],
-        )
-        if (mode == "custom" or "tenant_storage_driver" in data) and (
-            not isinstance(allowed, list) or driver not in allowed
-        ):
-            raise BusinessException(
-                message=_("config.storage.driver_not_allowed"),
-                code=ErrorCode.INVALID_PARAMETER,
-            )
+        if mode == "custom" or "tenant_storage_driver" in data:
+            await self._require_storage_driver(driver)
 
         prepared = dict(data)
         same_custom_driver = (
@@ -487,15 +481,7 @@ class TenantConfigWorkflowService:
                 code=ErrorCode.INVALID_PARAMETER,
             )
 
-        allowed = await self._config_service.get_platform_config(
-            "platform_storage_allowed_custom_drivers",
-            default=["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"],
-        )
-        if not isinstance(allowed, list) or driver not in allowed:
-            raise BusinessException(
-                message=_("config.storage.driver_not_allowed"),
-                code=ErrorCode.INVALID_PARAMETER,
-            )
+        await self._require_storage_driver(driver)
 
         saved_options = current["tenant_storage_options"]
         reusable_options = (
@@ -512,25 +498,35 @@ class TenantConfigWorkflowService:
             options=merge_storage_options(reusable_options, config),
         )
 
-    async def list_storage_drivers(self) -> list[dict[str, Any]]:
-        from app.storage import storage_manager
-
+    async def _allowed_storage_driver_names(self) -> set[str]:
         allowed = await self._config_service.get_platform_config(
-            "platform_storage_allowed_custom_drivers",
-            default=["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"],
+            PLATFORM_STORAGE_ALLOWED_CUSTOM_DRIVERS.key,
+            default=PLATFORM_STORAGE_ALLOWED_CUSTOM_DRIVERS.default_value,
+            refresh=True,
         )
         if not isinstance(allowed, list):
-            allowed = ["aliyun-oss", "qiniu-kodo", "tencent-cos", "s3"]
+            return set()
+        return {name for name in allowed if isinstance(name, str) and name != "local"}
 
-        known_plugin_drivers = await PluginReadModelService(
-            self._db
-        ).get_known_storage_drivers()
-        all_drivers = storage_manager.get_all_driver_info_list(known_plugin_drivers)
-        return [
-            driver
-            for driver in all_drivers
-            if driver["name"] in allowed and driver["name"] != "local"
-        ]
+    async def _require_storage_driver(self, driver: str) -> None:
+        if driver not in await self._allowed_storage_driver_names():
+            raise BusinessException(
+                message=_("config.storage.driver_not_allowed"),
+                code=ErrorCode.INVALID_PARAMETER,
+            )
+        catalog = await PluginReadModelService(self._db).get_storage_driver_catalog(
+            names={driver}
+        )
+        if not any(item["is_available"] for item in catalog):
+            raise BusinessException(
+                message=_("config.storage.driver_not_available"),
+                code=ErrorCode.INVALID_PARAMETER,
+            )
+
+    async def list_storage_drivers(self) -> list[dict[str, Any]]:
+        return await PluginReadModelService(self._db).get_storage_driver_catalog(
+            names=await self._allowed_storage_driver_names()
+        )
 
 
 __all__ = ["TenantConfigWorkflowService"]

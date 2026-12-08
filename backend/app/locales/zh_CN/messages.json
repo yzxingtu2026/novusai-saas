@@ -2932,6 +2932,7 @@
             "self_config_not_enabled": "企业自主存储配置未开启，请联系平台管理员",
             "local_not_allowed_for_tenant": "企业不能使用本地存储驱动",
             "driver_not_allowed": "该存储驱动不在允许列表中",
+      "driver_not_available": "该存储驱动当前不可用，请刷新驱动列表或联系平台管理员",
             "mode": {
                 "platform": "平台托管存储",
                 "admin_override": "管理端指定存储",

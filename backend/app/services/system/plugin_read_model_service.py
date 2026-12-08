@@ -399,34 +399,74 @@ class PluginReadModelService:
     async def get_known_storage_drivers(self) -> list[dict[str, Any]]:
         """Load declared plugin storage drivers for config pages."""
         result = await self._db.execute(
-            select(Plugin).where(
-                Plugin.is_deleted.is_(False),
+            select(Plugin.name, Plugin.status, Plugin.manifest).where(
+                Plugin.is_deleted.is_(False)
             )
         )
-        plugins = result.scalars().all()
-
         drivers: list[dict[str, Any]] = []
-        for plugin in plugins:
-            manifest = plugin.manifest or {}
-            extensions = manifest.get("extensions", {})
-            for storage_driver in extensions.get("storage_drivers", []):
-                code = storage_driver.get("code", "")
-                if not code:
+        for plugin_name, plugin_status, manifest in result.all():
+            extensions = (
+                manifest.get("extensions") if isinstance(manifest, dict) else None
+            )
+            storage_drivers = (
+                extensions.get("storage_drivers")
+                if isinstance(extensions, dict)
+                else None
+            )
+            if not isinstance(storage_drivers, list):
+                continue
+            for storage_driver in storage_drivers:
+                if not isinstance(storage_driver, dict):
                     continue
-                display = storage_driver.get("display_name", {})
-                if isinstance(display, dict):
-                    display_str = display.get("zh-CN") or display.get("en") or code
-                else:
-                    display_str = str(display) if display else code
+                code = storage_driver.get("code")
+                if not isinstance(code, str) or not code.strip():
+                    continue
+                code = code.strip()
+                display = storage_driver.get("display_name")
+                candidates = (
+                    (display.get("zh-CN"), display.get("en"))
+                    if isinstance(display, dict)
+                    else (display,)
+                )
+                display_str = next(
+                    (label for label in candidates if isinstance(label, str) and label),
+                    code,
+                )
                 drivers.append(
                     {
                         "name": code,
                         "display_name": display_str,
-                        "plugin_name": plugin.name,
-                        "plugin_status": plugin.status,
+                        "plugin_name": plugin_name,
+                        "plugin_status": plugin_status,
                     }
                 )
         return drivers
+
+    async def get_storage_driver_catalog(
+        self, *, names: set[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Combine current plugin state with this process's registered drivers."""
+        from app.plugins.runtime_registration import (
+            ensure_enabled_storage_driver_runtime_registered,
+        )
+        from app.storage import storage_manager
+
+        if names is not None and not names:
+            return []
+        known_drivers = [
+            driver
+            for driver in await self.get_known_storage_drivers()
+            if names is None or driver["name"] in names
+        ]
+        await ensure_enabled_storage_driver_runtime_registered(
+            self._db, drivers=known_drivers
+        )
+        return [
+            driver
+            for driver in storage_manager.get_all_driver_info_list(known_drivers)
+            if (names is None or driver["name"] in names)
+            and (driver["is_builtin"] or driver.get("plugin_name"))
+        ]
 
     async def collect_dependency_states(
         self,
