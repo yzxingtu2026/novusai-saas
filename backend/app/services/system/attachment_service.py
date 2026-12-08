@@ -28,6 +28,11 @@ from app.enums.attachment import (
 from app.exceptions import BusinessException, NotFoundException
 from app.models.tenant.attachment import Attachment
 from app.repositories.system.attachment_repository import AdminAttachmentRepository
+from app.services.common.attachment_upload_transaction import (
+    remove_chunk_session_after_commit,
+    tracked_object_put,
+    tracked_temp_file,
+)
 from app.services.common.file_validator import FileValidator, validate_result_or_raise
 from app.services.common.storage_config_resolver import (
     StorageConfigResolver,
@@ -299,7 +304,10 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
         )
         if existing:
             await self._remove_temp_file(temp_path)
-            await self._remove_session(upload_id)
+            if not remove_chunk_session_after_commit(
+                lambda: self._remove_session(upload_id)
+            ):
+                await self._remove_session(upload_id)
             return {
                 "attachment": existing,
                 "url": self._build_client_access_url(existing),
@@ -328,7 +336,10 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
             storage_config=storage_config,
             storage_scope="platform",
         )
-        await self._remove_session(upload_id)
+        if not remove_chunk_session_after_commit(
+            lambda: self._remove_session(upload_id)
+        ):
+            await self._remove_session(upload_id)
         return {
             "attachment": attachment,
             "url": self._build_client_access_url(attachment),
@@ -390,16 +401,20 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
             size = 0
             hasher = hashlib.sha256()
             with tempfile.NamedTemporaryFile(delete=False) as temp:
-                while True:
-                    chunk = content.read(8192)
-                    if not chunk:
-                        break
-                    temp.write(chunk)
-                    hasher.update(chunk)
-                    size += len(chunk)
+                try:
+                    while True:
+                        chunk = content.read(8192)
+                        if not chunk:
+                            break
+                        temp.write(chunk)
+                        hasher.update(chunk)
+                        size += len(chunk)
+                except BaseException:
+                    Path(temp.name).unlink(missing_ok=True)
+                    raise
                 return temp.name, size, hasher.hexdigest()
 
-        return await anyio.to_thread.run_sync(_write)
+        return await tracked_temp_file(anyio.to_thread.run_sync(_write))
 
     async def _remove_temp_file(self, temp_path: str) -> None:
         """
@@ -425,12 +440,16 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
         """
         driver = storage_manager.get_driver(storage_config)
         with open(temp_path, "rb") as f:
-            upload_result = await driver.put(
+            upload_result = await tracked_object_put(
+                driver,
                 storage_path,
-                f,
-                mime_type=mime_type,
-                visibility=StorageVisibility(visibility.value),
-                metadata=metadata,
+                driver.put(
+                    storage_path,
+                    f,
+                    mime_type=mime_type,
+                    visibility=StorageVisibility(visibility.value),
+                    metadata=metadata,
+                ),
             )
         await self._remove_temp_file(temp_path)
         return upload_result
@@ -588,19 +607,23 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
             size = 0
             hasher = hashlib.sha256()
             with tempfile.NamedTemporaryFile(delete=False) as temp:
-                for index in range(chunk_count):
-                    chunk_path = self._get_chunk_path(upload_id, index)
-                    with open(chunk_path, "rb") as f:
-                        while True:
-                            chunk = f.read(8192)
-                            if not chunk:
-                                break
-                            temp.write(chunk)
-                            hasher.update(chunk)
-                            size += len(chunk)
+                try:
+                    for index in range(chunk_count):
+                        chunk_path = self._get_chunk_path(upload_id, index)
+                        with open(chunk_path, "rb") as f:
+                            while True:
+                                chunk = f.read(8192)
+                                if not chunk:
+                                    break
+                                temp.write(chunk)
+                                hasher.update(chunk)
+                                size += len(chunk)
+                except BaseException:
+                    Path(temp.name).unlink(missing_ok=True)
+                    raise
                 return temp.name, size, hasher.hexdigest()
 
-        return await anyio.to_thread.run_sync(_merge)
+        return await tracked_temp_file(anyio.to_thread.run_sync(_merge))
 
     def _calc_chunk_count(self, total_size: int, chunk_size: int) -> int:
         if chunk_size <= 0:

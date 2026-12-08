@@ -398,6 +398,73 @@ async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private
     )
 
 
+@pytest.mark.asyncio
+async def test_qiniu_native_key_is_compensated_after_database_rejection(monkeypatch):
+    from app.services.common.attachment_upload_transaction import (
+        attachment_upload_transaction,
+        tracked_object_put,
+    )
+    from app.storage.base import StorageConfig, StorageVisibility
+
+    module = _load_plugin_driver_module("qiniu-kodo")
+    stored: dict[str, bytes] = {}
+
+    def upload(*, key, data, **_kwargs):
+        stored[key] = data.read()
+        return {"key": key}, SimpleNamespace(status_code=200)
+
+    def delete(_bucket, key):
+        stored.pop(key)
+        return {}, SimpleNamespace(status_code=200)
+
+    manager = SimpleNamespace(delete=delete)
+    monkeypatch.setattr(
+        module,
+        "qiniu",
+        SimpleNamespace(
+            Auth=lambda *_: SimpleNamespace(upload_token=lambda *_: "fixture-token"),
+            BucketManager=lambda *_args, **_kwargs: manager,
+        ),
+    )
+    monkeypatch.setattr(
+        module,
+        "ResumeUploaderV1",
+        lambda *_args, **_kwargs: SimpleNamespace(upload=upload),
+    )
+    driver = module.KodoStorageDriver(
+        StorageConfig(
+            driver="qiniu-kodo",
+            root_path="fixture-bucket",
+            base_url="https://download.example.invalid",
+            options={
+                "access_key": "fixture-ak",
+                "secret_key": "fixture-sk",
+                "prefix": "objects",
+                "is_private": False,
+            },
+        )
+    )
+    db = SimpleNamespace(
+        flush=AsyncMock(side_effect=RuntimeError("database rejected")),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
+    )
+
+    with pytest.raises(RuntimeError, match="database rejected"):
+        async with attachment_upload_transaction(db):
+            await tracked_object_put(
+                driver,
+                "tests/unique.txt",
+                driver.put(
+                    "tests/unique.txt",
+                    io.BytesIO(b"new"),
+                    visibility=StorageVisibility.PUBLIC,
+                ),
+            )
+            assert stored == {"objects/tests/unique.txt": b"new"}
+    assert stored == {}
+
+
 @pytest.mark.behavioral
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
