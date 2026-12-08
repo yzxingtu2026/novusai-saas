@@ -13,6 +13,15 @@ def test_get_module_codes_for_side_includes_periodic_tasks() -> None:
     assert "periodic_tasks" in registry.get_module_codes_for_side("admin")
 
 
+def test_organization_recycle_modules_are_registered_for_their_sides() -> None:
+    assert "admin_org_nodes" in registry.get_module_codes_for_side("admin")
+    assert "tenant_org_nodes" in registry.get_module_codes_for_side("admin")
+    assert "tenant_org_nodes" in registry.get_module_codes_for_side("tenant")
+    assert "admin_org_nodes" not in registry.get_module_codes_for_side("tenant")
+    assert "tenant_org_nodes" in registry.get_cleanup_module_codes_for_side("tenant")
+    assert "tenant_org_nodes" not in registry.get_cleanup_module_codes_for_side("admin")
+
+
 def test_get_module_config_rejects_missing_module() -> None:
     with pytest.raises(ValidationException):
         registry.get_module_config("missing_module", "admin")

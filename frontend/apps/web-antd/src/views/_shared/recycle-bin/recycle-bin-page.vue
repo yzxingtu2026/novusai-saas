@@ -9,12 +9,22 @@ import type {
   RecycleBinModuleSummary,
 } from '#/api/shared/recycle-bin';
 
-import { computed, nextTick, onMounted, ref, toRaw } from 'vue';
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onMounted,
+  ref,
+  toRaw,
+  watch,
+} from 'vue';
+import { useRoute } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
 
 import {
+  Alert,
   Button,
   Card,
   Empty,
@@ -56,6 +66,9 @@ interface Props {
 }
 
 const configFetching = ref(true);
+const summaryError = ref(false);
+const initialized = ref(false);
+const route = useRoute();
 const summary = ref<RecycleBinModuleSummary[]>([]);
 const moduleMeta = ref<Record<string, RecycleBinModuleMeta>>({});
 const activeListModule = ref('');
@@ -116,6 +129,8 @@ function buildModuleSelectOptions() {
 }
 
 function defaultModuleCode() {
+  const requested = String(route.query.module ?? '');
+  if (requested && moduleMeta.value[requested]) return requested;
   for (const item of summary.value) {
     if (item.module && moduleMeta.value[item.module]) {
       return item.module;
@@ -315,8 +330,24 @@ async function refreshSummaryOnly() {
   try {
     const result = await props.api.getSummary();
     summary.value = result ?? [];
+    summaryError.value = false;
   } catch {
-    summary.value = [];
+    summaryError.value = true;
+  }
+}
+
+async function refreshPage() {
+  await refreshSummaryOnly();
+  await patchModuleSelectOptions();
+  const requested = String(route.query.module ?? '');
+  if (
+    requested &&
+    moduleMeta.value[requested] &&
+    requested !== lastSyncedRecycleModule.value
+  ) {
+    await applyModuleChange(requested);
+  } else if (lastSyncedRecycleModule.value) {
+    await syncSubmissionAndReload();
   }
 }
 
@@ -429,7 +460,19 @@ onMounted(async () => {
   await nextTick();
   await nextTick();
   await bootstrapGridForm();
+  initialized.value = true;
 });
+
+onActivated(() => {
+  if (initialized.value) void refreshPage();
+});
+
+watch(
+  () => route.query.module,
+  () => {
+    if (initialized.value) void refreshPage();
+  },
+);
 
 function isActiveModule(moduleCode: string) {
   return activeListModule.value === moduleCode;
@@ -437,7 +480,9 @@ function isActiveModule(moduleCode: string) {
 
 function formatEnumValue(value: unknown) {
   if (value === undefined || value === null || value === '') return '—';
-  return String(value).replaceAll('_', ' ');
+  const key = `common.recycleBin.values.${String(value)}`;
+  const translated = $t(key);
+  return translated === key ? String(value).replaceAll('_', ' ') : translated;
 }
 
 function getEnumTagColor(value: unknown) {
@@ -506,6 +551,18 @@ function hasDateValue(value: unknown) {
     <Spin v-else-if="configFetching" class="block py-24" />
 
     <template v-else>
+      <Alert
+        v-if="summaryError"
+        type="error"
+        show-icon
+        :message="$t('common.recycleBin.summaryFailed')"
+      >
+        <template #action>
+          <Button size="small" @click="refreshPage">
+            {{ $t('common.recycleBin.refresh') }}
+          </Button>
+        </template>
+      </Alert>
       <div
         class="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_repeat(2,minmax(0,0.8fr))]"
       >
@@ -651,7 +708,7 @@ function hasDateValue(value: unknown) {
       </Card>
 
       <Card
-        v-if="!hasDeletedItems"
+        v-if="!hasDeletedItems && !summaryError"
         class="overflow-hidden border-dashed shadow-none"
         :body-style="{ padding: '40px 24px' }"
       >
@@ -678,6 +735,9 @@ function hasDateValue(value: unknown) {
           <div class="mt-6 text-xs text-muted-foreground">
             {{ $t(`${i18nPrefix}.modules`) }} · {{ availableModuleCount }}
           </div>
+          <Button class="mt-5 !rounded-xl" @click="refreshPage">
+            {{ $t('common.recycleBin.refresh') }}
+          </Button>
         </div>
       </Card>
 

@@ -7,6 +7,7 @@ import pytest
 import app.core.base_service as base_service_module
 from app.core.base_service import BaseService
 from app.core.dependency_checker import DependencyCheckResult, DependencyInfo
+from app.enums.common import RecycleStageEnum
 from app.exceptions import DependencyBlockedException
 
 
@@ -73,3 +74,24 @@ async def test_delete_soft_propagates_dependency_block_exception(
     assert instance.deleted_with is None
     mock_db.flush.assert_not_called()
     service._after_delete.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_permanent_delete_skips_cleanup_hook_for_unqualified_record(
+    mock_db,
+) -> None:
+    service = _DummyService.__new__(_DummyService)
+    service.db = mock_db
+    service.repo = AsyncMock()
+    service._before_permanent_delete = AsyncMock()
+    service.repo.lock_recycle_item = AsyncMock(
+        return_value=type(
+            "DeletedRow",
+            (),
+            {"recycle_stage": RecycleStageEnum.MODULE.value, "delete_level": "admin"},
+        )()
+    )
+
+    assert await service.permanent_delete(7) is False
+    service._before_permanent_delete.assert_not_awaited()
+    service.repo.permanent_delete.assert_not_awaited()

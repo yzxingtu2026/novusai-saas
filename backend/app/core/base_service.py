@@ -553,12 +553,23 @@ class BaseService(Generic[ModelType, RepoType]):
         Returns:
             是否删除成功 / Whether deletion was successful
         """
-        await self._before_permanent_delete(id)
         effective_delete_level = (
             self._default_delete_level
             if delete_level is _USE_SERVICE_DEFAULT_DELETE_LEVEL
             else delete_level
         )
+        # Hooks may remove files. Validate eligibility under a row lock first.
+        instance = await self.repo.lock_recycle_item(id)
+        if (
+            instance is None
+            or instance.recycle_stage != RecycleStageEnum.GLOBAL.value
+            or (
+                effective_delete_level is not None
+                and instance.delete_level != effective_delete_level
+            )
+        ):
+            return False
+        await self._before_permanent_delete(id)
         return await self.repo.permanent_delete(
             id,
             delete_level=effective_delete_level,

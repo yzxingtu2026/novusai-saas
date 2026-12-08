@@ -32,6 +32,7 @@ defineOptions({ name: 'RecycleBinDrawer' });
 
 const props = withDefaults(defineProps<Props>(), {
   globalBinPath: undefined,
+  moduleCode: undefined,
   nameField: 'name',
   columns: undefined,
 });
@@ -50,7 +51,22 @@ interface Props {
   columns?: Array<{ dataIndex: string; title: string; width?: number }>;
   /** Optional global recycle-bin route / 可选：总回收站路由 */
   globalBinPath?: string;
+  /** Global recycle-bin module identifier / 总回收站模块编码 */
+  moduleCode?: string;
 }
+
+const MODULE_BY_RESOURCE: Record<string, string> = {
+  '/admin/ai/agents': 'agents',
+  '/admin/ai/api-keys': 'ai_api_keys',
+  '/admin/ai/knowledge-bases': 'knowledge_bases',
+  '/admin/ai/models': 'ai_models',
+  '/admin/ai/providers': 'ai_providers',
+  '/admin/ai/skill-packages': 'skill_packages',
+  '/admin/organization': 'admin_org_nodes',
+  '/admin/periodic-tasks': 'periodic_tasks',
+  '/admin/plans': 'tenant_plans',
+  '/admin/tenants': 'tenants',
+};
 
 const router = useRouter();
 const visible = ref(false);
@@ -106,7 +122,11 @@ function close() {
 function openGlobalBin() {
   if (!globalBinPath.value) return;
   visible.value = false;
-  void router.push(globalBinPath.value);
+  const module = props.moduleCode ?? MODULE_BY_RESOURCE[props.resource];
+  void router.push({
+    path: globalBinPath.value,
+    query: module ? { module } : {},
+  });
 }
 
 /** Refresh count (for external calls) / 刷新计数（供外部调用） */
