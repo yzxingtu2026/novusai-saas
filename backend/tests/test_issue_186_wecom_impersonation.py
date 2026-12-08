@@ -64,14 +64,12 @@ async def test_projected_role_view_is_read_only_and_secret_is_redacted(monkeypat
         )
     )
     monkeypatch.setattr(
-        management,
-        "PermissionService",
-        lambda _db: SimpleNamespace(
-            get_tenant_plan_permissions=AsyncMock(
-                return_value=(
-                    {permissions[0].code},
-                    set(),
-                )
+        management.PermissionService,
+        "_get_tenant_plan_permissions",
+        AsyncMock(
+            return_value=(
+                {permissions[0].code},
+                set(),
             ),
         ),
     )
@@ -132,11 +130,9 @@ async def test_projected_role_cannot_read_without_view_or_configure(monkeypatch)
         )
     )
     monkeypatch.setattr(
-        management,
-        "PermissionService",
-        lambda _db: SimpleNamespace(
-            get_tenant_plan_permissions=AsyncMock(return_value=(set(), set())),
-        ),
+        management.PermissionService,
+        "_get_tenant_plan_permissions",
+        AsyncMock(return_value=(set(), set())),
     )
     assert not await management._has_config_permission(
         db, "tenant", SimpleNamespace(id=7), 3, "view", projected_role_id=12

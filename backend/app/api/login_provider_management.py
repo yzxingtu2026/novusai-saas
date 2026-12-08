@@ -98,7 +98,7 @@ async def _has_config_permission(
             .options(selectinload(TenantAdminRole.permissions))
         )
         role = result.scalar_one_or_none()
-        plan = await PermissionService(db).get_tenant_plan_permissions(tenant_id)
+        plan = await PermissionService(db)._get_tenant_plan_permissions(tenant_id)
         code = f"plugin.wecom-admin-login.wecom_login_config_tenant:{action}"
         return bool(
             role
