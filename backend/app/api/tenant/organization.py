@@ -351,6 +351,14 @@ class TenantOrganizationController(TenantController):
                 message=_("common.reorder_success"),
             )
 
+        # Keep static recycle-bin paths ahead of /{org_node_id}; otherwise
+        # "recycle-bin" is parsed as an organization ID and returns 422.
+        register_tenant_recycle_bin_routes(
+            router=router,
+            service_class=TenantOrgNodeService,
+            resource_name="organization",
+        )
+
         @router.get("/{org_node_id}", summary="获取组织节点详情")
         @action_read("action.organization.detail")
         async def get_org_node(
@@ -796,12 +804,6 @@ class TenantOrganizationController(TenantController):
             return success(
                 data=_serialize_org_node(org_node), message=_("role.leader_set")
             )
-
-        register_tenant_recycle_bin_routes(
-            router=router,
-            service_class=TenantOrgNodeService,
-            resource_name="organization",
-        )
 
 
 register_ai_switch_operation_permission(
