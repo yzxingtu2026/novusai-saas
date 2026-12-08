@@ -19,6 +19,9 @@ _CONTENT = b"NovusAI storage connection test"
 _CONFIGURATION_MESSAGES = {
     "qiniu_base_url_required": "config.storage.qiniu_base_url_required",
     "qiniu_s3_base_url": "config.storage.qiniu_s3_base_url",
+    "qiniu_cname_base_url": "config.storage.qiniu_cname_base_url",
+    "qiniu_origin_unavailable": "config.storage.qiniu_origin_unavailable",
+    "qiniu_invalid_visibility": "config.storage.qiniu_invalid_visibility",
 }
 
 
@@ -56,6 +59,11 @@ class StorageConnectionProbeService:
                 if type(removed) is not bool or still_exists is not False:
                     raise StorageError()
 
+            async def verify_download() -> None:
+                with await storage.get(key) as content:
+                    if content.read(len(_CONTENT) + 1) != _CONTENT:
+                        raise StorageError()
+
             try:
                 stage = "upload"
                 await finish_upload_io(upload())
@@ -64,6 +72,9 @@ class StorageConnectionProbeService:
                     return build_inline_error_result(
                         fallback_message=_("config.storage.test_file_not_found")
                     )
+                if driver == "qiniu-kodo":
+                    stage = "verify_download"
+                    await finish_upload_io(verify_download())
             finally:
                 if uploaded:
                     try:
@@ -77,6 +88,8 @@ class StorageConnectionProbeService:
             )
             if stage == "cleanup":
                 message_key = "config.storage.test_cleanup_failed"
+            elif stage == "verify_download" and not isinstance(exc, StorageConfigError):
+                message_key = "config.storage.qiniu_download_failed"
             elif isinstance(exc, StorageConfigError):
                 details = exc.data if isinstance(exc.data, dict) else {}
                 message_key = _CONFIGURATION_MESSAGES.get(

@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 # ──────────────────────────────────────────────
@@ -325,6 +326,7 @@ def test_qiniu_bucket_visibility_must_match_attachment_visibility():
         private_bucket_driver._validate_visibility(StorageVisibility.PUBLIC)
 
 
+@pytest.mark.behavioral
 @pytest.mark.asyncio
 @pytest.mark.parametrize("is_private", [False, True])
 async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private):
@@ -333,17 +335,15 @@ async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private
     module = _load_plugin_driver_module("qiniu-kodo")
     calls = []
 
-    def put_stream(
-        up_token, key, input_stream, file_name, data_size, *, params, mime_type
-    ):
+    def upload(*, up_token, key, data, file_name, data_size, custom_vars, mime_type):
         calls.append(
             (
                 up_token,
                 key,
-                input_stream.read(),
+                data.read(),
                 file_name,
                 data_size,
-                params,
+                custom_vars,
                 mime_type,
             )
         )
@@ -353,14 +353,13 @@ async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private
         upload_token=lambda bucket, key, ttl: (bucket, key, ttl),
         private_download_url=lambda url, *, expires: f"{url}?signed=fixture-{expires}",
     )
+    uploader = MagicMock(return_value=SimpleNamespace(upload=upload))
+    bucket_manager = MagicMock(return_value=object())
+    monkeypatch.setattr(module, "ResumeUploaderV1", uploader)
     monkeypatch.setattr(
         module,
         "qiniu",
-        SimpleNamespace(
-            Auth=lambda *_: auth,
-            BucketManager=lambda _: object(),
-            put_stream=put_stream,
-        ),
+        SimpleNamespace(Auth=lambda *_: auth, BucketManager=bucket_manager),
     )
     driver = module.KodoStorageDriver(
         StorageConfig(
@@ -380,6 +379,8 @@ async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private
     result = await driver.put(
         "tests/probe.txt", io.BytesIO(b"probe"), "text/plain", visibility=visibility
     )
+    bucket_manager.assert_called_once_with(auth, preferred_scheme="https")
+    uploader.assert_called_once_with("fixture-bucket", preferred_scheme="https")
     assert calls == [
         (
             ("fixture-bucket", "objects/tests/probe.txt", 3600),
@@ -397,48 +398,298 @@ async def test_qiniu_upload_uses_the_sdk_stream_contract(monkeypatch, is_private
     )
 
 
+@pytest.mark.behavioral
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "url",
+    ("url", "is_private", "reason"),
     [
-        None,
-        "https://s3.cn-east-1.qiniucs.com",
-        "https://fixture.s3.cn-east-1.qiniucs.com",
+        (None, False, "qiniu_base_url_required"),
+        ("/", True, "qiniu_base_url_required"),
+        ("https://s3.cn-east-1.qiniucs.com", True, "qiniu_s3_base_url"),
+        ("https://fixture.s3.cn-east-1.qiniucs.com", True, "qiniu_s3_base_url"),
+        (
+            "https://fixture.kodo.cn-south-1.qiniucloud.net",
+            True,
+            "qiniu_cname_base_url",
+        ),
     ],
 )
-async def test_qiniu_rejects_invalid_download_domain_before_sending(monkeypatch, url):
+async def test_qiniu_rejects_invalid_download_domain_before_sending(
+    monkeypatch, url, is_private, reason
+):
     from app.exceptions import StorageConfigError
+    from app.storage.base import StorageVisibility
+
+    driver, _ = _qiniu_test_driver(monkeypatch, base_url=url, is_private=is_private)
+    uploader = MagicMock()
+    client = MagicMock()
+    module = _load_plugin_driver_module("qiniu-kodo")
+    monkeypatch.setattr(module, "ResumeUploaderV1", uploader)
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    visibility = StorageVisibility.PRIVATE if is_private else StorageVisibility.PUBLIC
+
+    with pytest.raises(StorageConfigError) as failure:
+        await driver.put("fixture.txt", io.BytesIO(b"fixture"), visibility=visibility)
+
+    assert failure.value.data == {"reason": reason}
+    uploader.assert_not_called()
+    client.assert_not_called()
+
+
+def _qiniu_test_driver(monkeypatch, *, base_url=None, is_private=True):
     from app.storage.base import StorageConfig
 
+    def sign(url, *, expires):
+        separator = "&" if "?" in url else "?"
+        return f"{url}{separator}e={expires}&token=fixture"
+
     module = _load_plugin_driver_module("qiniu-kodo")
-    put_stream = MagicMock()
+    auth = SimpleNamespace(
+        get_access_key=lambda: "fixture-ak",
+        private_download_url=MagicMock(side_effect=sign),
+        upload_token=lambda bucket, key, ttl: (bucket, key, ttl),
+    )
     monkeypatch.setattr(
         module,
         "qiniu",
-        SimpleNamespace(
-            Auth=MagicMock(),
-            BucketManager=MagicMock(),
-            put_stream=put_stream,
-        ),
+        SimpleNamespace(Auth=lambda *_: auth, BucketManager=MagicMock()),
     )
     driver = module.KodoStorageDriver(
         StorageConfig(
             driver="qiniu-kodo",
             root_path="fixture-bucket",
-            base_url=url,
+            base_url=base_url,
             options={
                 "access_key": "fixture-ak",
                 "secret_key": "fixture-sk",
-                "is_private": True,
+                "prefix": "objects",
+                "is_private": is_private,
             },
         )
     )
-    with pytest.raises(StorageConfigError) as failure:
-        await driver.put("fixture.txt", io.BytesIO(b"fixture"))
-    assert failure.value.data["reason"] == (
-        "qiniu_s3_base_url" if url else "qiniu_base_url_required"
+    return driver, auth
+
+
+@pytest.mark.behavioral
+@pytest.mark.parametrize("is_private", ["false", None])
+def test_qiniu_visibility_requires_a_real_boolean(monkeypatch, is_private):
+    from app.exceptions import StorageConfigError
+
+    with pytest.raises(StorageConfigError) as error:
+        _qiniu_test_driver(monkeypatch, is_private=is_private)
+    assert error.value.data == {"reason": "qiniu_invalid_visibility"}
+
+
+@pytest.mark.behavioral
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upstream_status", [503, None])
+async def test_qiniu_upload_failures_do_not_expose_sdk_details(
+    monkeypatch, upstream_status
+):
+    from app.exceptions import StorageError
+
+    driver, auth = _qiniu_test_driver(
+        monkeypatch, base_url="https://cdn.example.invalid"
     )
-    put_stream.assert_not_called()
+    module = _load_plugin_driver_module("qiniu-kodo")
+    upload = MagicMock()
+    if upstream_status:
+        upload.return_value = (
+            {"error": "upstream detail"},
+            SimpleNamespace(status_code=upstream_status),
+        )
+    else:
+        upload.side_effect = RuntimeError("upstream detail")
+    monkeypatch.setattr(
+        module,
+        "ResumeUploaderV1",
+        MagicMock(return_value=SimpleNamespace(upload=upload)),
+    )
+
+    with pytest.raises(StorageError) as error:
+        await driver.put("asset.png", io.BytesIO(b"private image"))
+
+    assert "upstream detail" not in str(error.value)
+    assert error.value.data == (
+        {"provider_status": upstream_status} if upstream_status else None
+    )
+    auth.private_download_url.assert_not_called()
+
+
+def _qiniu_mock_transport(monkeypatch, handler):
+    async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: async_client(transport=transport, **kwargs),
+    )
+
+
+@pytest.mark.behavioral
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "origin_domains",
+    [
+        {
+            "domains": ["fixture.origin.qiniucs.com"],
+            "old": ["backup.qiniucs.com"],
+        },
+        {
+            "domains": ["invalid.example"],
+            "old": ["fixture.origin.qiniucs.com"],
+        },
+    ],
+    ids=["preferred-origin", "backup-origin"],
+)
+async def test_qiniu_private_managed_origin_download_and_image_use_short_signatures(
+    monkeypatch, origin_domains
+):
+    from app.utils.image import ImageProcessParams
+
+    driver, auth = _qiniu_test_driver(monkeypatch)
+    driver.get_info = AsyncMock(return_value=None)
+    requests = []
+    object_url = "https://fixture.origin.qiniucs.com/objects/images/a%20%23.png"
+
+    def handle(request):
+        requests.append(request)
+        if request.url.host == "uc.qiniuapi.com":
+            assert request.method == "GET"
+            assert request.url.scheme == "https"
+            assert request.url.path == "/v4/query"
+            assert dict(request.url.params) == {
+                "ak": "fixture-ak",
+                "bucket": "fixture-bucket",
+            }
+            return httpx.Response(
+                200,
+                json={
+                    "hosts": [
+                        {
+                            "io": {"domains": ["regular.qiniucs.com"]},
+                            "io_src": origin_domains,
+                        }
+                    ]
+                },
+            )
+        assert str(request.url) == f"{object_url}?e=300&token=fixture"
+        return httpx.Response(200, content=b"private image")
+
+    _qiniu_mock_transport(monkeypatch, handle)
+
+    def upload(**kwargs):
+        assert [request.url.host for request in requests] == ["uc.qiniuapi.com"]
+        assert kwargs["data"].read() == b"private image"
+        auth.private_download_url.assert_not_called()
+        return {"key": kwargs["key"]}, SimpleNamespace(status_code=200)
+
+    module = _load_plugin_driver_module("qiniu-kodo")
+    monkeypatch.setattr(
+        module,
+        "ResumeUploaderV1",
+        MagicMock(return_value=SimpleNamespace(upload=upload)),
+    )
+    uploaded = await driver.put("images/a #.png", io.BytesIO(b"private image"))
+    assert uploaded.url == f"{object_url}?e=300&token=fixture"
+    assert (await driver.get("images/a #.png")).read() == b"private image"
+    assert (
+        await driver.get_image_url(
+            "images/a #.png", ImageProcessParams(width=32), expires=45
+        )
+        == f"{object_url}?imageView2/2/w/32/q/85&e=45&token=fixture"
+    )
+    assert auth.private_download_url.call_args_list == [
+        ((object_url,), {"expires": 300}),
+        ((object_url,), {"expires": 300}),
+        ((f"{object_url}?imageView2/2/w/32/q/85",), {"expires": 45}),
+    ]
+    assert [request.url.host for request in requests] == [
+        "uc.qiniuapi.com",
+        "fixture.origin.qiniucs.com",
+    ]
+    assert driver.get_base_url() == ""
+
+
+@pytest.mark.behavioral
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_private", [False, True])
+async def test_qiniu_custom_domain_keeps_the_requested_expiry(monkeypatch, is_private):
+    from app.utils.image import ImageProcessParams
+
+    driver, _ = _qiniu_test_driver(
+        monkeypatch, base_url="https://cdn.example.invalid/", is_private=is_private
+    )
+    driver.get_info = AsyncMock(return_value=None)
+    client = MagicMock()
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+
+    suffix = "&e=3600&token=fixture" if is_private else ""
+    assert (
+        await driver.get_image_url("image.png", ImageProcessParams(width=32))
+        == f"https://cdn.example.invalid/objects/image.png?imageView2/2/w/32/q/85{suffix}"
+    )
+    client.assert_not_called()
+
+
+@pytest.mark.behavioral
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure", ["timeout", "redirect", "invalid-json", "untrusted"]
+)
+async def test_qiniu_managed_origin_failure_does_not_sign_or_follow_redirects(
+    monkeypatch, failure
+):
+    from app.exceptions import StorageConfigError
+
+    driver, auth = _qiniu_test_driver(monkeypatch)
+    module = _load_plugin_driver_module("qiniu-kodo")
+    uploader = MagicMock()
+    monkeypatch.setattr(module, "ResumeUploaderV1", uploader)
+    requests = []
+
+    def handle(request):
+        requests.append(request.url.host)
+        if failure == "timeout":
+            raise httpx.ConnectTimeout("upstream detail", request=request)
+        if failure == "redirect":
+            return httpx.Response(
+                302, headers={"Location": "https://elsewhere.invalid"}
+            )
+        if failure == "invalid-json":
+            return httpx.Response(200, content=b"invalid body")
+        return httpx.Response(
+            200,
+            json={
+                "hosts": [
+                    {
+                        "io": {"domains": ["unrelated.qiniucs.com"]},
+                        "io_src": {
+                            "domains": [
+                                "qiniucs.com",
+                                "http://fixture.qiniucs.com",
+                                "fixture.qiniucs.com:8443",
+                                "tag@fixture.qiniucs.com",
+                                "fixture.qiniucs.com/elsewhere",
+                                "fixture.qiniucs.com.elsewhere.invalid",
+                            ],
+                        },
+                    }
+                ]
+            },
+        )
+
+    _qiniu_mock_transport(monkeypatch, handle)
+
+    with pytest.raises(StorageConfigError) as error:
+        await driver.put("asset.png", io.BytesIO(b"private image"))
+
+    assert error.value.data == {"reason": "qiniu_origin_unavailable"}
+    assert "upstream detail" not in str(error.value)
+    assert "fixture-ak" not in str(error.value)
+    assert requests == ["uc.qiniuapi.com"]
+    auth.private_download_url.assert_not_called()
+    uploader.assert_not_called()
 
 
 def test_qiniu_private_bucket_does_not_store_direct_base_url():
