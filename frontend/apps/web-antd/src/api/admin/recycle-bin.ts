@@ -12,17 +12,25 @@ import type {
 import { requestClient } from '#/utils/request';
 
 const BASE_URL = '/admin/recycle-bin';
+const PAGE_READ_OPTIONS = {
+  showCodeMessage: false,
+  showErrorMessage: false,
+} as const;
 
 /** Get all recyclable module metadata (columns, search fields, is_tenant) / 获取所有可回收模块元数据 */
 export function getRecycleBinModulesApi() {
   return requestClient.get<Record<string, RecycleBinModuleMeta>>(
     `${BASE_URL}/modules`,
+    PAGE_READ_OPTIONS,
   );
 }
 
 /** Get deleted record count statistics per module / 获取各模块已删除记录数统计 */
 export function getRecycleBinSummaryApi() {
-  return requestClient.get<RecycleBinModuleSummary[]>(`${BASE_URL}/summary`);
+  return requestClient.get<RecycleBinModuleSummary[]>(
+    `${BASE_URL}/summary`,
+    PAGE_READ_OPTIONS,
+  );
 }
 
 /** Query deleted records by module (supports filter/sort/page) / 按模块查询已删除记录 */
@@ -32,7 +40,7 @@ export function getRecycleBinListApi(
 ) {
   return requestClient.get<{ items: RecycleBinItem[]; total: number }>(
     BASE_URL,
-    { params: { module, ...params } },
+    { ...PAGE_READ_OPTIONS, params: { ...params, module } },
   );
 }
 

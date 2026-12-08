@@ -441,8 +441,8 @@ _DEFAULT_SORT_ORDER = 99
 
 def register_action_permissions(controller_cls: type, router: Any) -> None:
     """
-    Scan routes on router and auto-register operation permissions.
-    扫描路由器上的路由，自动注册操作权限。
+    Bind router actions to their resource and register operation permissions.
+    将路由操作绑定到所属资源，并自动注册操作权限。
 
     Called after controller's _register_routes, scans all route handlers with
     _permission_action attribute and registers them to permission_registry.
@@ -503,6 +503,7 @@ def register_action_permissions(controller_cls: type, router: Any) -> None:
         if not action_info:
             continue
 
+        endpoint._permission_resource = resource
         action = action_info["action"]
 
         # Avoid duplicate registration / 避免重复注册

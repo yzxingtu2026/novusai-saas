@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from app.api.shared.recycle_bin_registry import (
+    RecycleBinSide,
     get_cleanup_module_codes_for_side,
     get_delete_scope,
     get_model,
@@ -28,8 +30,15 @@ from app.tasks.base import BaseTask, register_task
 
 logger = LogManager.get_logger("task")
 
-_SIDE_ORDER: tuple[str, ...] = ("tenant", "admin")
+_SIDE_ORDER: tuple[RecycleBinSide, ...] = ("tenant", "admin")
 _BATCH_SIZE = 100
+
+
+@dataclass(frozen=True)
+class _ExpiredRow:
+    id: int
+    tenant_id: int | None
+    timestamp: datetime
 
 
 def _resolve_retention_days(
@@ -47,162 +56,156 @@ async def _fetch_expired_rows(
     db: Any,
     *,
     module_code: str,
-    side: str,
+    side: RecycleBinSide,
     recycle_stage: str,
-    cutoff,
-    after_id: int = 0,
-    limit: int = _BATCH_SIZE,
-) -> list[dict[str, int | None]]:
+    cutoff: datetime,
+    after: _ExpiredRow | None,
+    limit: int | None = None,
+) -> list[_ExpiredRow]:
     model_cls = get_model(module_code)
     tenant_field = get_tenant_field_name(model_cls) if side == "tenant" else None
-    time_field_name = (
-        "deleted_at"
+    time_field = (
+        model_cls.deleted_at
         if recycle_stage == RecycleStageEnum.MODULE.value
-        else "promoted_to_global_at"
+        else model_cls.promoted_to_global_at
     )
-    time_field = getattr(model_cls, time_field_name)
-
-    columns = [model_cls.id]
+    columns = [model_cls.id, time_field]
     if tenant_field:
-        columns.append(getattr(model_cls, tenant_field).label("tenant_id"))
+        columns.append(getattr(model_cls, tenant_field))
 
-    stmt = (
-        select(*columns)
-        .where(
-            model_cls.is_deleted.is_(True),
-            model_cls.delete_level == get_delete_scope(side),
-            model_cls.recycle_stage == recycle_stage,
-            time_field.is_not(None),
-            time_field < cutoff,
-            model_cls.id > after_id,
+    stmt = select(*columns).where(
+        model_cls.is_deleted.is_(True),
+        model_cls.delete_level == get_delete_scope(side),
+        model_cls.recycle_stage == recycle_stage,
+        time_field < cutoff,
+    )
+    if after is not None:
+        stmt = stmt.where(
+            or_(
+                time_field > after.timestamp,
+                and_(time_field == after.timestamp, model_cls.id > after.id),
+            )
         )
-        .order_by(model_cls.id.asc())
-        .limit(limit)
+    stmt = stmt.order_by(time_field.asc(), model_cls.id.asc()).limit(
+        _BATCH_SIZE if limit is None else limit
     )
     rows = (await db.execute(stmt)).all()
-    result: list[dict[str, int | None]] = []
-    for row in rows:
-        result.append(
-            {
-                "id": int(row[0]),
-                "tenant_id": int(row[1])
-                if len(row) > 1 and row[1] is not None
-                else None,
-            }
+    return [
+        _ExpiredRow(
+            id=row[0], timestamp=row[1], tenant_id=row[2] if tenant_field else None
         )
-    return result
+        for row in rows
+    ]
 
 
-async def _is_still_expired(service: Any, item_id: int, stage: str, cutoff) -> bool:
-    """Recheck stage, ownership and age after locking the row for this action."""
-    item = await service.repo.lock_recycle_item(item_id)
-    if item is None or item.delete_level != service._default_delete_level:
-        return False
-    if item.recycle_stage != stage:
-        return False
-    field = (
-        "deleted_at"
-        if stage == RecycleStageEnum.MODULE.value
-        else "promoted_to_global_at"
+async def _process_expired_row(
+    db: Any,
+    *,
+    module_code: str,
+    side: RecycleBinSide,
+    recycle_stage: str,
+    cutoff: datetime,
+    row: _ExpiredRow,
+) -> tuple[int, int]:
+    """Recheck the candidate under its write lock before the domain command."""
+    if side == "tenant" and row.tenant_id is None:
+        await db.rollback()
+        logger.warning(
+            "Recycle bin item has no owner module={} side={} stage={} item_id={}",
+            module_code,
+            side,
+            recycle_stage,
+            row.id,
+        )
+        return 0, 1
+
+    try:
+        service = get_service(module_code, side, db, tenant_id=row.tenant_id)
+        item = await service.repo.lock_recycle_item(
+            row.id,
+            delete_level=get_delete_scope(side),
+            recycle_stage=recycle_stage,
+            expired_before=cutoff,
+            skip_locked=True,
+        )
+        result = None
+        if item is not None:
+            if recycle_stage == RecycleStageEnum.MODULE.value:
+                result = await service.promote_to_global(row.id)
+            else:
+                result = await service.permanent_delete(row.id)
+        if result:
+            await db.commit()
+            return 1, 0
+        await db.rollback()
+        if item is None:
+            return 0, 0
+        failure = "command_refused"
+    except Exception as exc:
+        await db.rollback()
+        failure = type(exc).__name__
+
+    logger.warning(
+        "Recycle bin item failed module={} side={} stage={} item_id={} reason={}",
+        module_code,
+        side,
+        recycle_stage,
+        row.id,
+        failure,
     )
-    value = getattr(item, field, None)
-    return value is not None and value < cutoff
+    return 0, 1
 
 
-async def _promote_rows(
-    db: Any,
-    *,
-    module_code: str,
-    side: str,
-    rows: list[dict[str, int | None]],
-    cutoff,
-) -> int:
-    if not rows:
-        return 0
+async def _process_recycle_stage(
+    db: Any, *, recycle_stage: str, cutoff: datetime
+) -> tuple[dict[str, int], dict[str, int]]:
+    processed: dict[str, int] = {}
+    failures: dict[str, int] = {}
+    for side in _SIDE_ORDER:
+        for module_code in get_cleanup_module_codes_for_side(side):
+            module_key = f"{side}:{module_code}"
+            after = None
+            while True:
+                try:
+                    rows = await _fetch_expired_rows(
+                        db,
+                        module_code=module_code,
+                        side=side,
+                        recycle_stage=recycle_stage,
+                        cutoff=cutoff,
+                        after=after,
+                    )
+                except Exception as exc:
+                    await db.rollback()
+                    failures[module_key] = failures.get(module_key, 0) + 1
+                    logger.error(
+                        "Recycle bin page failed module={} side={} stage={} reason={}",
+                        module_code,
+                        side,
+                        recycle_stage,
+                        type(exc).__name__,
+                    )
+                    break
+                if not rows:
+                    await db.rollback()
+                    break
 
-    success_count = 0
-    for row in rows:
-        item_id = int(row["id"])
-        tenant_id = row.get("tenant_id") if side == "tenant" else None
-        if side == "tenant" and tenant_id is None:
-            logger.warning(
-                "Recycle-bin promote skipped module={} side={} item_id={} reason=missing_tenant_id",
-                module_code,
-                side,
-                item_id,
-            )
-            continue
-        try:
-            service = get_service(module_code, side, db, tenant_id=tenant_id)
-            if await _is_still_expired(
-                service, item_id, RecycleStageEnum.MODULE.value, cutoff
-            ):
-                instance = await service.promote_to_global(item_id)
-                if instance:
-                    await db.commit()
-                    success_count += 1
-                    continue
-            await db.rollback()
-        except Exception as exc:
-            await db.rollback()
-            logger.error(
-                "Recycle-bin promote failed module={} side={} tenant_id={} item_id={} error={}",
-                module_code,
-                side,
-                tenant_id,
-                item_id,
-                exc,
-            )
-
-    return success_count
-
-
-async def _permanently_delete_rows(
-    db: Any,
-    *,
-    module_code: str,
-    side: str,
-    rows: list[dict[str, int | None]],
-    cutoff,
-) -> int:
-    if not rows:
-        return 0
-
-    success_count = 0
-    for row in rows:
-        item_id = int(row["id"])
-        tenant_id = row.get("tenant_id") if side == "tenant" else None
-        if side == "tenant" and tenant_id is None:
-            logger.warning(
-                "Recycle-bin final delete skipped module={} side={} item_id={} reason=missing_tenant_id",
-                module_code,
-                side,
-                item_id,
-            )
-            continue
-        try:
-            service = get_service(module_code, side, db, tenant_id=tenant_id)
-            if await _is_still_expired(
-                service, item_id, RecycleStageEnum.GLOBAL.value, cutoff
-            ):
-                result = await service.permanent_delete(item_id)
-                if result:
-                    await db.commit()
-                    success_count += 1
-                    continue
-            await db.rollback()
-        except Exception as exc:
-            await db.rollback()
-            logger.error(
-                "Recycle-bin final delete failed module={} side={} tenant_id={} item_id={} error={}",
-                module_code,
-                side,
-                tenant_id,
-                item_id,
-                exc,
-            )
-
-    return success_count
+                # Advance even on a blocked item. It remains eligible in the next run.
+                after = rows[-1]
+                for row in rows:
+                    ok, failed = await _process_expired_row(
+                        db,
+                        module_code=module_code,
+                        side=side,
+                        recycle_stage=recycle_stage,
+                        cutoff=cutoff,
+                        row=row,
+                    )
+                    if ok:
+                        processed[module_key] = processed.get(module_key, 0) + ok
+                    if failed:
+                        failures[module_key] = failures.get(module_key, 0) + failed
+    return processed, failures
 
 
 async def _run_cleanup(
@@ -210,109 +213,28 @@ async def _run_cleanup(
     module_retention_days: int,
     global_retention_days: int,
 ) -> dict[str, Any]:
-    module_cutoff = utc_now() - timedelta(days=module_retention_days)
-    global_cutoff = utc_now() - timedelta(days=global_retention_days)
-    promote_details: dict[str, int] = {}
-    delete_details: dict[str, int] = {}
-    total_promoted = 0
-    total_deleted = 0
-
+    now = utc_now()
     async with _task_async_session() as db:
-        for side in _SIDE_ORDER:
-            for module_code in get_cleanup_module_codes_for_side(side):
-                module_promoted = 0
-                after_id = 0
-                while True:
-                    try:
-                        rows = await _fetch_expired_rows(
-                            db,
-                            module_code=module_code,
-                            side=side,
-                            recycle_stage=RecycleStageEnum.MODULE.value,
-                            cutoff=module_cutoff,
-                            after_id=after_id,
-                        )
-                    except Exception as exc:
-                        await db.rollback()
-                        logger.error(
-                            "Recycle-bin scan failed module={} side={} stage=module error={}",
-                            module_code,
-                            side,
-                            exc,
-                        )
-                        break
-                    if not rows:
-                        break
-                    after_id = int(rows[-1]["id"])
-                    module_promoted += await _promote_rows(
-                        db,
-                        module_code=module_code,
-                        side=side,
-                        rows=rows,
-                        cutoff=module_cutoff,
-                    )
-
-                if module_promoted > 0:
-                    promote_details[f"{side}:{module_code}"] = module_promoted
-                    total_promoted += module_promoted
-                    logger.info(
-                        "Recycle-bin promote phase module={} side={} count={} cutoff={}",
-                        module_code,
-                        side,
-                        module_promoted,
-                        module_cutoff.isoformat(),
-                    )
-
-        for side in _SIDE_ORDER:
-            for module_code in get_cleanup_module_codes_for_side(side):
-                module_deleted = 0
-                after_id = 0
-                while True:
-                    try:
-                        rows = await _fetch_expired_rows(
-                            db,
-                            module_code=module_code,
-                            side=side,
-                            recycle_stage=RecycleStageEnum.GLOBAL.value,
-                            cutoff=global_cutoff,
-                            after_id=after_id,
-                        )
-                    except Exception as exc:
-                        await db.rollback()
-                        logger.error(
-                            "Recycle-bin scan failed module={} side={} stage=global error={}",
-                            module_code,
-                            side,
-                            exc,
-                        )
-                        break
-                    if not rows:
-                        break
-                    after_id = int(rows[-1]["id"])
-                    module_deleted += await _permanently_delete_rows(
-                        db,
-                        module_code=module_code,
-                        side=side,
-                        rows=rows,
-                        cutoff=global_cutoff,
-                    )
-
-                if module_deleted > 0:
-                    delete_details[f"{side}:{module_code}"] = module_deleted
-                    total_deleted += module_deleted
-                    logger.info(
-                        "Recycle-bin final-delete phase module={} side={} count={} cutoff={}",
-                        module_code,
-                        side,
-                        module_deleted,
-                        global_cutoff.isoformat(),
-                    )
+        promoted, promotion_failures = await _process_recycle_stage(
+            db,
+            recycle_stage=RecycleStageEnum.MODULE.value,
+            cutoff=now - timedelta(days=module_retention_days),
+        )
+        deleted, deletion_failures = await _process_recycle_stage(
+            db,
+            recycle_stage=RecycleStageEnum.GLOBAL.value,
+            cutoff=now - timedelta(days=global_retention_days),
+        )
 
     return {
-        "total_promoted": total_promoted,
-        "total_deleted": total_deleted,
-        "promote_details": promote_details,
-        "delete_details": delete_details,
+        "total_promoted": sum(promoted.values()),
+        "total_deleted": sum(deleted.values()),
+        "total_failed": sum(promotion_failures.values())
+        + sum(deletion_failures.values()),
+        "promote_details": promoted,
+        "delete_details": deleted,
+        "promotion_failures": promotion_failures,
+        "deletion_failures": deletion_failures,
         "module_retention_days": module_retention_days,
         "global_retention_days": global_retention_days,
     }

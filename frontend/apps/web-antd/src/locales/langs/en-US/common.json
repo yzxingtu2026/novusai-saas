@@ -814,8 +814,9 @@
     "history": "Conversation History"
   },
   "recycleBin": {
-    "refresh": "Refresh",
-    "summaryFailed": "Failed to load recycle bin summary. Try again.",
+    "globalLoadFailed": "Couldn't load the global recycle bin. Please try again.",
+    "globalListLoadFailed": "Couldn't load this module in the global recycle bin. Please try again.",
+    "moduleLoadFailed": "Couldn't load the module recycle bin. Please try again.",
     "values": {
       "active": "Active",
       "api": "API",

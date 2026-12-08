@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Generic
 
 from sqlalchemy import delete, desc, func, select, update
@@ -36,24 +37,6 @@ class RepositoryRecycleBinMixin(Generic[ModelType]):
         id: int,
         include_deleted: bool = False,
     ) -> ModelType | None: ...
-
-    async def lock_recycle_item(self, id: int) -> ModelType | None:
-        """Lock and refresh a deleted row within the caller's transaction and scope."""
-        query = select(self.model).where(
-            self.model.id == id, self.model.is_deleted.is_(True)
-        )
-        if hasattr(self, "tenant_id") and self.tenant_id is not None:
-            tenant_field = (
-                "owner_tenant_id"
-                if hasattr(self.model, "owner_tenant_id")
-                else "tenant_id"
-            )
-            query = query.where(getattr(self.model, tenant_field) == self.tenant_id)
-        query = self._apply_data_permission_if_needed(query)
-        result = await self.db.execute(
-            query.with_for_update().execution_options(populate_existing=True)
-        )
-        return result.scalar_one_or_none()
 
     async def query_deleted(
         self,
@@ -128,18 +111,57 @@ class RepositoryRecycleBinMixin(Generic[ModelType]):
         result = await self.db.execute(query)
         return result.scalar() or 0
 
+    async def lock_recycle_item(
+        self,
+        id: int,
+        *,
+        delete_level: str | None = None,
+        recycle_stage: str | None = None,
+        expired_before: datetime | None = None,
+        skip_locked: bool = False,
+    ) -> ModelType | None:
+        """Acquire a caller-owned row lock for a currently eligible recycle item."""
+        # Preserve repository-specific visibility, including checks on related rows.
+        if await self.get_by_id(id, include_deleted=True) is None:
+            return None
+
+        query = select(self.model).where(
+            self.model.id == id,
+            self.model.is_deleted.is_(True),
+        )
+        if delete_level:
+            query = query.where(self.model.delete_level == delete_level)
+        if recycle_stage:
+            query = query.where(self.model.recycle_stage == recycle_stage)
+        if expired_before is not None:
+            timestamp = (
+                self.model.promoted_to_global_at
+                if recycle_stage == RecycleStageEnum.GLOBAL.value
+                else self.model.deleted_at
+            )
+            query = query.where(timestamp < expired_before)
+
+        result = await self.db.execute(
+            query.with_for_update(
+                of=self.model, skip_locked=skip_locked
+            ).execution_options(populate_existing=True)
+        )
+        if result.unique().scalar_one_or_none() is None:
+            return None
+
+        # Ownership or a related visibility predicate may have changed while waiting.
+        return await self.get_by_id(id, include_deleted=True)
+
     async def restore_by_id(
         self,
         id: int,
         delete_level: str | None = None,
         recycle_stage: str | None = None,
     ) -> ModelType | None:
-        instance = await self.lock_recycle_item(id)
-        if instance is None or not instance.is_deleted:
-            return None
-        if delete_level and getattr(instance, "delete_level", None) != delete_level:
-            return None
-        if recycle_stage and getattr(instance, "recycle_stage", None) != recycle_stage:
+        instance = await self.lock_recycle_item(
+            id, delete_level=delete_level, recycle_stage=recycle_stage
+        )
+        if instance is None:
             return None
 
         instance.restore()
@@ -152,13 +174,11 @@ class RepositoryRecycleBinMixin(Generic[ModelType]):
         id: int,
         delete_level: str | None = None,
     ) -> ModelType | None:
-        instance = await self.lock_recycle_item(id)
-        if instance is None or not instance.is_deleted:
+        instance = await self.lock_recycle_item(id, delete_level=delete_level)
+        if instance is None:
             return None
-        if delete_level and getattr(instance, "delete_level", None) != delete_level:
-            return None
-        if getattr(instance, "recycle_stage", None) != RecycleStageEnum.MODULE.value:
-            return None
+        if getattr(instance, "recycle_stage", None) == RecycleStageEnum.GLOBAL.value:
+            return instance
 
         instance.promote_to_global()
         await self.db.flush()
@@ -171,12 +191,10 @@ class RepositoryRecycleBinMixin(Generic[ModelType]):
         delete_level: str | None = None,
         recycle_stage: str | None = RecycleStageEnum.GLOBAL.value,
     ) -> bool:
-        instance = await self.lock_recycle_item(id)
-        if instance is None or not instance.is_deleted:
-            return False
-        if delete_level and getattr(instance, "delete_level", None) != delete_level:
-            return False
-        if recycle_stage and getattr(instance, "recycle_stage", None) != recycle_stage:
+        instance = await self.lock_recycle_item(
+            id, delete_level=delete_level, recycle_stage=recycle_stage
+        )
+        if instance is None:
             return False
 
         await self.db.delete(instance)

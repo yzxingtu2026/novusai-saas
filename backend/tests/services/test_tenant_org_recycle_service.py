@@ -25,11 +25,20 @@ async def test_admin_tenant_org_restore_uses_record_owner_service(
     monkeypatch.setattr(recycle_service, "TenantOrgNodeService", owner_service)
     service = recycle_service.AdminTenantOrgRecycleService(db)
 
-    result = await service.restore(9, recycle_stage="global", delete_level=None)
+    result = await service.restore(9, delete_level=None)
 
     assert result.id == 9
     assert constructed == [42]
     owner.restore.assert_awaited_once_with(9, recycle_stage="global", delete_level=None)
+
+
+@pytest.mark.asyncio
+async def test_admin_tenant_org_rejects_module_stage_restore() -> None:
+    db = AsyncMock()
+    service = recycle_service.AdminTenantOrgRecycleService(db)
+
+    assert await service.restore(9, recycle_stage="module") is None
+    db.execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio

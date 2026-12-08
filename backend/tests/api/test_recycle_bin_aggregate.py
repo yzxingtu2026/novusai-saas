@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import FastAPI, Request
+from httpx import ASGITransport, AsyncClient
 
 from app.api.admin import recycle_bin as admin_recycle_bin
+from app.core.deps import get_current_active_admin, get_db
 from app.enums.common import RecycleStageEnum
+from app.enums.rbac import PermissionScope
+from app.rbac.registry import permission_registry
+from tests.route_test_helpers import make_authenticated_request
 
 
 @pytest.mark.asyncio
@@ -38,7 +44,7 @@ async def test_admin_global_recycle_bin_list_queries_global_stage_without_level_
 
     query = SimpleNamespace(page=1, size=20)
     response = await admin_recycle_bin.recycle_bin_list(
-        MagicMock(),
+        make_authenticated_request("recycle_bin:read"),
         AsyncMock(),
         SimpleNamespace(id=1),
         query,
@@ -85,7 +91,7 @@ async def test_admin_global_recycle_bin_restore_and_clear_cover_all_delete_level
     admin = SimpleNamespace(id=1)
 
     await admin_recycle_bin.recycle_bin_restore(
-        MagicMock(),
+        make_authenticated_request("recycle_bin:delete", method="POST"),
         db,
         admin,
         module="agents",
@@ -99,7 +105,7 @@ async def test_admin_global_recycle_bin_restore_and_clear_cover_all_delete_level
     )
 
     response = await admin_recycle_bin.recycle_bin_clear_module(
-        MagicMock(),
+        make_authenticated_request("recycle_bin:delete", method="DELETE"),
         db,
         admin,
         module="agents",
@@ -115,3 +121,65 @@ async def test_admin_global_recycle_bin_restore_and_clear_cover_all_delete_level
     for call in service.permanent_delete.await_args_list:
         assert call.kwargs == {"delete_level": None}
     assert response["data"]["count"] == 1
+
+
+def test_admin_recycle_bin_operations_are_registered_under_the_menu() -> None:
+    for action in ("read", "delete"):
+        permission = permission_registry.get(
+            f"recycle_bin:{action}", PermissionScope.ADMIN
+        )
+        assert permission is not None
+        assert (permission.action, permission.parent_code) == (
+            action,
+            "menu:admin.recycle_bin",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("permissions", "read_status", "write_status"),
+    [
+        ({"recycle_bin:read"}, 200, 403),
+        ({"recycle_bin:delete"}, 403, 200),
+        ({"menu:admin.recycle_bin"}, 403, 403),
+    ],
+    ids=["read-only", "may-delete", "menu-only"],
+)
+async def test_admin_recycle_bin_requires_distinct_read_and_delete_permissions(
+    monkeypatch: pytest.MonkeyPatch,
+    permissions: set[str],
+    read_status: int,
+    write_status: int,
+) -> None:
+    db = SimpleNamespace(commit=AsyncMock())
+    service = SimpleNamespace(permanent_delete=AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        admin_recycle_bin,
+        "get_service",
+        lambda _module, _side, _db: service,
+    )
+
+    async def current_admin(request: Request) -> SimpleNamespace:
+        request.state.user_permissions = permissions
+        return SimpleNamespace(id=1)
+
+    app = FastAPI()
+    app.dependency_overrides[get_current_active_admin] = current_admin
+    app.dependency_overrides[get_db] = lambda: db
+    app.include_router(admin_recycle_bin.router)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        read = await client.get("/recycle-bin/modules")
+        write = await client.delete("/recycle-bin/tenants/7")
+
+    assert read.status_code == read_status
+    if read_status == 200:
+        assert "tenants" in read.json()["data"]
+    assert write.status_code == write_status
+    if write_status == 200:
+        service.permanent_delete.assert_awaited_once_with(7, delete_level=None)
+        db.commit.assert_awaited_once()
+    else:
+        service.permanent_delete.assert_not_awaited()
+        db.commit.assert_not_awaited()

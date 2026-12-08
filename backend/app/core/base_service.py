@@ -435,6 +435,10 @@ class BaseService(Generic[ModelType, RepoType]):
         """永久删除前钩子 / Pre-permanent-delete hook"""
         pass
 
+    async def _after_permanent_delete(self, id: int) -> None:
+        """Run after the row is deleted within the caller's open transaction."""
+        pass
+
     # ========================================
     # 回收站方法 / Recycle Bin Methods
     # ========================================
@@ -496,12 +500,17 @@ class BaseService(Generic[ModelType, RepoType]):
         Returns:
             恢复后的模型实例或 None / Restored model instance or None
         """
-        await self._before_restore(id)
         effective_delete_level = (
             self._default_delete_level
             if delete_level is _USE_SERVICE_DEFAULT_DELETE_LEVEL
             else delete_level
         )
+        eligible = await self.repo.lock_recycle_item(
+            id, delete_level=effective_delete_level, recycle_stage=recycle_stage
+        )
+        if eligible is None:
+            return None
+        await self._before_restore(id)
         instance = await self.repo.restore_by_id(
             id,
             delete_level=effective_delete_level,
@@ -558,23 +567,22 @@ class BaseService(Generic[ModelType, RepoType]):
             if delete_level is _USE_SERVICE_DEFAULT_DELETE_LEVEL
             else delete_level
         )
-        # Hooks may remove files. Validate eligibility under a row lock first.
-        instance = await self.repo.lock_recycle_item(id)
-        if (
-            instance is None
-            or instance.recycle_stage != RecycleStageEnum.GLOBAL.value
-            or (
-                effective_delete_level is not None
-                and instance.delete_level != effective_delete_level
-            )
-        ):
-            return False
-        await self._before_permanent_delete(id)
-        return await self.repo.permanent_delete(
+        eligible = await self.repo.lock_recycle_item(
             id,
             delete_level=effective_delete_level,
             recycle_stage=RecycleStageEnum.GLOBAL.value,
         )
+        if eligible is None:
+            return False
+        await self._before_permanent_delete(id)
+        deleted = await self.repo.permanent_delete(
+            id,
+            delete_level=effective_delete_level,
+            recycle_stage=RecycleStageEnum.GLOBAL.value,
+        )
+        if deleted:
+            await self._after_permanent_delete(id)
+        return deleted
 
     async def batch_restore(self, ids: list[int]) -> int:
         """批量恢复（逐条执行，触发级联恢复） / Batch restore (per-item to trigger cascade)"""

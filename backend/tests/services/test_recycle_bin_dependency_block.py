@@ -84,14 +84,11 @@ async def test_permanent_delete_skips_cleanup_hook_for_unqualified_record(
     service.db = mock_db
     service.repo = AsyncMock()
     service._before_permanent_delete = AsyncMock()
-    service.repo.lock_recycle_item = AsyncMock(
-        return_value=type(
-            "DeletedRow",
-            (),
-            {"recycle_stage": RecycleStageEnum.MODULE.value, "delete_level": "admin"},
-        )()
-    )
+    service.repo.lock_recycle_item = AsyncMock(return_value=None)
 
     assert await service.permanent_delete(7) is False
+    service.repo.lock_recycle_item.assert_awaited_once_with(
+        7, delete_level="admin", recycle_stage=RecycleStageEnum.GLOBAL.value
+    )
     service._before_permanent_delete.assert_not_awaited()
     service.repo.permanent_delete.assert_not_awaited()

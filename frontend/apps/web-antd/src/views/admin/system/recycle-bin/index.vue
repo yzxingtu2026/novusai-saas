@@ -1,4 +1,7 @@
 <script lang="ts" setup>
+import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+
 import { select } from '#/adapter/form';
 import {
   clearRecycleBinModuleApi,
@@ -18,6 +21,14 @@ import { useAdminRecycleBinAdapters } from './adapters';
 defineOptions({ name: 'AdminSystemRecycleBin' });
 
 const adapters = useAdminRecycleBinAdapters();
+const route = useRoute();
+const preferredModule = computed(() => {
+  const module = route.query.module;
+  return route.path === '/admin/system/recycle-bin' &&
+    typeof module === 'string'
+    ? module
+    : undefined;
+});
 
 function tenantFieldSchema(fieldName: string) {
   return select(`filter[${fieldName}]`, $t('admin.system.recycleBin.tenant'), {
@@ -40,6 +51,7 @@ function tenantFieldSchema(fieldName: string) {
     }"
     i18n-prefix="admin.system.recycleBin"
     :module-adapters="adapters"
+    :preferred-module="preferredModule"
     :show-cleanup="true"
     :tenant-field-schema="tenantFieldSchema"
   />

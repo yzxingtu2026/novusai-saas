@@ -102,7 +102,7 @@ const {
   nameField: 'name',
   defaultSort: 'name',
   rowHeight: 84,
-  recycleBin: true,
+  recycleBin: { globalModule: 'periodic_tasks' },
   createPermission: 'periodic_task:create',
   customActions: {
     trigger: onTriggerTask,

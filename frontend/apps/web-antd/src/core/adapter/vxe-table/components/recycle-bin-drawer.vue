@@ -8,12 +8,20 @@ import type { Key } from 'ant-design-vue/es/table/interface';
  * Displays deleted records list, supports restore/permanent delete/batch operations.
  * 展示已删除记录列表，支持恢复/永久删除/批量操作。
  */
-import { computed, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRouter } from 'vue-router';
 
 import { IconifyIcon } from '@vben/icons';
 
 import {
+  Alert,
   Button,
   Drawer,
   message,
@@ -25,16 +33,18 @@ import {
 } from 'ant-design-vue';
 
 import { $t } from '#/locales';
+import { useAccess } from '#/utils/access';
 import { formatDate, formatRelativeTime } from '#/utils/common';
 import { requestClient } from '#/utils/request';
 
 defineOptions({ name: 'RecycleBinDrawer' });
 
 const props = withDefaults(defineProps<Props>(), {
-  globalBinPath: undefined,
-  moduleCode: undefined,
-  nameField: 'name',
   columns: undefined,
+  globalBinPath: undefined,
+  globalModule: undefined,
+  nameField: 'name',
+  permission: undefined,
 });
 
 // Emit for parent to know if restored / 通知父组件已恢复
@@ -51,26 +61,21 @@ interface Props {
   columns?: Array<{ dataIndex: string; title: string; width?: number }>;
   /** Optional global recycle-bin route / 可选：总回收站路由 */
   globalBinPath?: string;
-  /** Global recycle-bin module identifier / 总回收站模块编码 */
-  moduleCode?: string;
+  /** Module code from the global recycle-bin API / 来自总回收站 API 的模块编码 */
+  globalModule?: string;
+  /** Permission required by the resource's module recycle bin / 模块回收站权限 */
+  permission?: string;
 }
 
-const MODULE_BY_RESOURCE: Record<string, string> = {
-  '/admin/ai/agents': 'agents',
-  '/admin/ai/api-keys': 'ai_api_keys',
-  '/admin/ai/knowledge-bases': 'knowledge_bases',
-  '/admin/ai/models': 'ai_models',
-  '/admin/ai/providers': 'ai_providers',
-  '/admin/ai/skill-packages': 'skill_packages',
-  '/admin/organization': 'admin_org_nodes',
-  '/admin/periodic-tasks': 'periodic_tasks',
-  '/admin/plans': 'tenant_plans',
-  '/admin/tenants': 'tenants',
-};
-
 const router = useRouter();
+const { hasAccessByCodes } = useAccess();
 const visible = ref(false);
 const loading = ref(false);
+const loadFailed = ref(false);
+const canReadModule = computed(
+  () => !props.permission || hasAccessByCodes([props.permission]),
+);
+let listRequest = 0;
 const items = ref<Record<string, unknown>[]>([]);
 const total = ref(0);
 const page = ref(1);
@@ -81,37 +86,46 @@ const hasRestored = ref(false);
 const hasItems = computed(() => items.value.length > 0);
 const hasSelection = computed(() => selectedRowKeys.value.length > 0);
 const globalBinPath = computed(() => {
-  if (props.globalBinPath) return props.globalBinPath;
-  if (props.resource.startsWith('/admin/')) return '/admin/system/recycle-bin';
-  return '';
+  if (!props.resource.startsWith('/admin/')) return '';
+  return props.globalBinPath || '/admin/system/recycle-bin';
 });
-const canOpenGlobalBin = computed(() => globalBinPath.value.length > 0);
+const isAdminModule = computed(() => Boolean(globalBinPath.value));
+const canOpenGlobalBin = computed(
+  () =>
+    isAdminModule.value &&
+    hasAccessByCodes(['recycle_bin:read']) &&
+    router
+      .resolve(globalBinPath.value)
+      .matched.some((route) => route.path === globalBinPath.value),
+);
 const moduleStageHintKey = computed(() =>
-  canOpenGlobalBin.value
+  isAdminModule.value
     ? 'common.recycleBin.moduleStageHintAdmin'
     : 'common.recycleBin.moduleStageHintManaged',
 );
 const globalRetentionHintKey = computed(() =>
-  canOpenGlobalBin.value
+  isAdminModule.value
     ? 'common.recycleBin.globalRetentionDays'
     : 'common.recycleBin.globalRetentionDaysManaged',
 );
 const moveToGlobalConfirmKey = computed(() =>
-  canOpenGlobalBin.value
+  isAdminModule.value
     ? 'common.recycleBin.confirmMoveToGlobal'
     : 'common.recycleBin.confirmMoveToGlobalManaged',
 );
 const batchMoveToGlobalConfirmKey = computed(() =>
-  canOpenGlobalBin.value
+  isAdminModule.value
     ? 'common.recycleBin.confirmBatchMoveToGlobal'
     : 'common.recycleBin.confirmBatchMoveToGlobalManaged',
 );
 
 /** Open drawer / 打开抽屉 */
 function open() {
+  if (!canReadModule.value) return;
   visible.value = true;
   hasRestored.value = false;
-  fetchList();
+  page.value = 1;
+  void fetchList();
 }
 
 /** Close drawer / 关闭抽屉 */
@@ -120,28 +134,37 @@ function close() {
 }
 
 function openGlobalBin() {
-  if (!globalBinPath.value) return;
+  if (!canOpenGlobalBin.value) return;
   visible.value = false;
-  const module = props.moduleCode ?? MODULE_BY_RESOURCE[props.resource];
   void router.push({
     path: globalBinPath.value,
-    query: module ? { module } : {},
+    query: props.globalModule ? { module: props.globalModule } : undefined,
   });
 }
 
 /** Refresh count (for external calls) / 刷新计数（供外部调用） */
 async function refreshCount() {
+  if (!canReadModule.value) return;
   try {
-    const res = await requestClient.get(`${props.resource}/recycle-bin/count`);
-    deletedCount.value = res?.count ?? res?.data?.count ?? 0;
+    const res = await requestClient.get(`${props.resource}/recycle-bin/count`, {
+      showCodeMessage: false,
+      showErrorMessage: false,
+    });
+    if (canReadModule.value) {
+      deletedCount.value = res?.count ?? res?.data?.count ?? 0;
+    }
   } catch {
-    deletedCount.value = 0;
+    // The drawer's list reports read failures when opened.
   }
 }
 
 /** Fetch recycle bin list / 获取回收站列表 */
 async function fetchList() {
+  if (!canReadModule.value || !visible.value) return;
+  const currentRequest = ++listRequest;
   loading.value = true;
+  loadFailed.value = false;
+  selectedRowKeys.value = [];
   try {
     const res = await requestClient.get(`${props.resource}/recycle-bin`, {
       params: {
@@ -149,20 +172,22 @@ async function fetchList() {
         'page[size]': pageSize.value,
         sort: '-deleted_at',
       },
+      showCodeMessage: false,
+      showErrorMessage: false,
     });
+    if (currentRequest !== listRequest) return;
     items.value = res?.items ?? [];
     total.value = res?.total ?? 0;
-    selectedRowKeys.value = [];
   } catch {
-    items.value = [];
-    total.value = 0;
+    if (currentRequest === listRequest) loadFailed.value = true;
   } finally {
-    loading.value = false;
+    if (currentRequest === listRequest) loading.value = false;
   }
 }
 
 /** Restore single record / 恢复单条记录 */
 async function handleRestore(record: Record<string, unknown>) {
+  if (!canReadModule.value || loading.value || loadFailed.value) return;
   try {
     await requestClient.post(
       `${props.resource}/recycle-bin/${record.id}/restore`,
@@ -179,6 +204,7 @@ async function handleRestore(record: Record<string, unknown>) {
 
 /** Move a single record into global recycle bin / 将单条记录推进到总回收站 */
 function handleDelete(record: Record<string, unknown>) {
+  if (!canReadModule.value || loading.value || loadFailed.value) return;
   const displayName = String(record[props.nameField] || record.id);
   const title = $t('common.recycleBin.moveToGlobal');
   const content = $t(moveToGlobalConfirmKey.value, {
@@ -191,6 +217,7 @@ function handleDelete(record: Record<string, unknown>) {
     content,
     okType: 'danger',
     onOk: async () => {
+      if (!canReadModule.value || !visible.value) return;
       await requestClient.delete(`${props.resource}/recycle-bin/${record.id}`);
       message.success(successMsg);
       page.value = 1;
@@ -202,6 +229,7 @@ function handleDelete(record: Record<string, unknown>) {
 
 /** Batch restore / 批量恢复 */
 async function handleBatchRestore() {
+  if (!canReadModule.value || loading.value || loadFailed.value) return;
   if (selectedRowKeys.value.length === 0) return;
   try {
     await requestClient.post(`${props.resource}/recycle-bin/batch-restore`, {
@@ -219,10 +247,12 @@ async function handleBatchRestore() {
 
 /** Batch move records into global recycle bin / 批量推进到总回收站 */
 function handleBatchDelete() {
-  if (selectedRowKeys.value.length === 0) return;
+  if (!canReadModule.value || loading.value || loadFailed.value) return;
+  const ids = [...selectedRowKeys.value];
+  if (ids.length === 0) return;
   const title = $t('common.recycleBin.moveToGlobal');
   const content = $t(batchMoveToGlobalConfirmKey.value, {
-    count: selectedRowKeys.value.length,
+    count: ids.length,
   });
   const successMsg = $t('common.recycleBin.moveToGlobalSuccess');
 
@@ -231,8 +261,9 @@ function handleBatchDelete() {
     content,
     okType: 'danger',
     onOk: async () => {
+      if (!canReadModule.value || !visible.value) return;
       await requestClient.delete(`${props.resource}/recycle-bin/batch`, {
-        data: { ids: selectedRowKeys.value },
+        data: { ids },
       });
       message.success(successMsg);
       page.value = 1;
@@ -308,13 +339,26 @@ const pagination = computed(() => ({
 }));
 
 watch(visible, (val) => {
-  if (!val && hasRestored.value) {
-    emit('restored');
-  }
+  if (val) return;
+  listRequest++;
+  loading.value = false;
+  if (hasRestored.value) emit('restored');
 });
 
-// Initialize count on mount (delay to avoid API errors during setup) / 初始化获取计数（延迟到 mounted）
-onMounted(() => refreshCount());
+watch(canReadModule, (allowed) => {
+  if (allowed) {
+    void refreshCount();
+    return;
+  }
+  deletedCount.value = 0;
+  close();
+});
+
+onMounted(() => {
+  void refreshCount();
+});
+onDeactivated(close);
+onBeforeUnmount(close);
 
 defineExpose({ open, close, refreshCount, deletedCount });
 </script>
@@ -344,8 +388,7 @@ defineExpose({ open, close, refreshCount, deletedCount });
 
     <template #extra>
       <Button
-        v-if="globalBinPath"
-        v-access:code="['recycle_bin:read']"
+        v-if="canOpenGlobalBin"
         size="small"
         class="!rounded-xl"
         @click="openGlobalBin"
@@ -399,7 +442,7 @@ defineExpose({ open, close, refreshCount, deletedCount });
                 {{ $t('common.recycleBin.itemCountLabel') }}
               </div>
               <div class="mt-2 text-2xl font-semibold text-foreground">
-                {{ total }}
+                {{ loadFailed ? '—' : total }}
               </div>
             </div>
             <div
@@ -456,8 +499,21 @@ defineExpose({ open, close, refreshCount, deletedCount });
         class="overflow-hidden rounded-3xl border border-border/60 bg-card/80 shadow-sm"
       >
         <Spin :spinning="loading">
+          <Alert
+            v-if="loadFailed"
+            :message="$t('common.recycleBin.moduleLoadFailed')"
+            class="m-4"
+            type="error"
+            show-icon
+          >
+            <template #action>
+              <Button size="small" @click="fetchList">
+                {{ $t('common.refresh') }}
+              </Button>
+            </template>
+          </Alert>
           <Table
-            v-if="hasItems"
+            v-else-if="hasItems"
             :columns="tableColumns"
             :data-source="items"
             :row-selection="rowSelection"
@@ -518,8 +574,7 @@ defineExpose({ open, close, refreshCount, deletedCount });
               {{ $t('common.recycleBin.emptyDesc') }}
             </p>
             <Button
-              v-if="globalBinPath"
-              v-access:code="['recycle_bin:read']"
+              v-if="canOpenGlobalBin"
               class="mt-5 !rounded-xl"
               @click="openGlobalBin"
             >

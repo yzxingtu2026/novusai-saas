@@ -223,7 +223,7 @@ const { Grid, FormDrawer, ExportModal, onRefresh, handleActionClick } =
     formComponent: Form,
     i18nPrefix: 'admin.tenant',
     nameField: 'name',
-    recycleBin: true,
+    recycleBin: { globalModule: 'tenants' },
     createPermission: 'tenant:create',
     gridOptions: {
       expandConfig: {

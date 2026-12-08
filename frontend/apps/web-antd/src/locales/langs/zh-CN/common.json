@@ -814,8 +814,9 @@
     "history": "对话历史"
   },
   "recycleBin": {
-    "refresh": "刷新",
-    "summaryFailed": "回收站汇总加载失败，请重试。",
+    "globalLoadFailed": "总回收站记录加载失败，请重试。",
+    "globalListLoadFailed": "当前模块在总回收站中的记录加载失败，请重试。",
+    "moduleLoadFailed": "模块回收站加载失败，请重试。",
     "values": {
       "active": "启用",
       "api": "API",

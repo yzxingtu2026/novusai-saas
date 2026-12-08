@@ -24,6 +24,7 @@ from app.rbac.decorators import (
     action_delete,
     action_read,
     permission_resource,
+    register_action_permissions,
 )
 
 logger = LogManager.get_logger("db")
@@ -209,3 +210,6 @@ async def recycle_bin_cleanup(
         data={"task_id": str(result.id)},
         message=_("recycle_bin.cleanup_triggered"),
     )
+
+
+register_action_permissions(AdminRecycleBinController, router)

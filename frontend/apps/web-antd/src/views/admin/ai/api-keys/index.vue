@@ -85,7 +85,7 @@ const { Grid, FormDrawer, onRefresh } = useCrudPage<AIApiKeyInfo>({
   nameField: 'name',
   defaultSort: '-created_at',
   createPermission: 'ai_api_key:create',
-  recycleBin: true,
+  recycleBin: { globalModule: 'ai_api_keys' },
 });
 </script>
 

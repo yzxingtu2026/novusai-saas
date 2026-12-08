@@ -78,7 +78,7 @@ const { Grid, FormDrawer, ExportModal, gridApi, onRefresh } =
     i18nPrefix: 'admin.tenant.plan',
     nameField: 'name',
     defaultSort: 'sort_order',
-    recycleBin: true,
+    recycleBin: { globalModule: 'tenant_plans' },
     createPermission: 'tenant_plan:create',
     customActions: {
       permissions: handleSetPermissions,

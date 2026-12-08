@@ -60,6 +60,7 @@ const setRecycleBinRef: VNodeRef = (value) => {
     <RecycleBinDrawer
       :ref="setRecycleBinRef"
       resource="/tenant/ai/agents"
+      permission="agent:recycle_bin"
       @restored="page.loadList"
     />
 

@@ -11,6 +11,7 @@ import pytest
 
 from app.api.admin import recycle_bin as recycle_bin_api
 from app.exceptions import ValidationException
+from tests.route_test_helpers import make_authenticated_request
 
 
 @pytest.mark.asyncio
@@ -18,7 +19,9 @@ from app.exceptions import ValidationException
 async def test_recycle_bin_cleanup_rejects_retired_retention_days_query(
     retired_param: str,
 ) -> None:
-    request = SimpleNamespace(query_params={retired_param: "30"})
+    request = make_authenticated_request(
+        "recycle_bin:delete", method="DELETE", query_string=f"{retired_param}=30"
+    )
 
     with pytest.raises(ValidationException, match="retention"):
         await recycle_bin_api.recycle_bin_cleanup(
@@ -41,7 +44,7 @@ async def test_recycle_bin_cleanup_dispatches_stage_retention_kwargs(
             return SimpleNamespace(id="cleanup-task")
 
     monkeypatch.setattr("app.tasks.recycle_bin.cleanup_recycle_bin", _Task)
-    request = SimpleNamespace(query_params={})
+    request = make_authenticated_request("recycle_bin:delete", method="DELETE")
 
     response = await recycle_bin_api.recycle_bin_cleanup(
         request=request,

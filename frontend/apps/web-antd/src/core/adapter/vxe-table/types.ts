@@ -222,6 +222,8 @@ export interface UseCrudPageOptions<T extends BaseRow = BaseRow> {
  * Recycle bin configuration / 回收站配置
  */
 export interface RecycleBinConfig {
+  /** Module code from the admin global recycle-bin API / 总回收站模块编码 */
+  globalModule?: string;
   /** Name field, default 'name' / 名称字段，默认 'name' */
   nameField?: string;
   /** Custom column config / 自定义列配置 */
