@@ -12,6 +12,7 @@ import { IconifyIcon } from '@vben/icons';
 
 import {
   Alert,
+  Checkbox,
   Form,
   FormItem,
   Input,
@@ -41,13 +42,14 @@ import {
   updateTenantOrganizationNodeApi,
 } from '#/api/tenant/organization';
 import { getTenantPermissionTreeApi } from '#/api/tenant/permission';
-import { PermissionSelector } from '#/components/business/permission-selector';
+import {
+  getAllPermissionIds,
+  PermissionSelector,
+} from '#/components/business/permission-selector';
 import { $t } from '#/locales';
 
 import {
   filterPermissionTree,
-  intersectPermissionIds,
-  permissionTreeIds,
   requirePermissionIds,
 } from './permission-boundary';
 import {
@@ -100,9 +102,13 @@ const loading = ref(false);
 const submitting = ref(false);
 const deptTreeLoading = ref(false);
 const deptTreeData = ref<DeptTreeOption[]>([]);
-const permissionTreeLoading = ref(false);
-const permissionTree = ref<PermissionNode[]>([]);
 const permissionLoadFailed = ref(false);
+const parentPermissionsChanged = ref(false);
+const currentParentId = ref<null | number>(null);
+const permissionCatalog = ref<PermissionNode[]>([]);
+const parentPermissionIds = ref<Set<number>>(new Set());
+const currentGrants = ref<Map<number, string>>(new Map());
+let formGeneration = 0;
 
 const formData = ref<OrgNodeFormData>({
   name: '',
@@ -120,6 +126,44 @@ const leaderScopeOptions = computed(() => getLeaderScopeOptions());
 const showCustomDeptSelector = computed(
   () => formData.value.dataScope === 'custom',
 );
+const permissionTree = computed(() =>
+  currentParentId.value === null
+    ? permissionCatalog.value
+    : filterPermissionTree(
+        permissionCatalog.value,
+        new Set([...currentGrants.value.keys(), ...parentPermissionIds.value]),
+      ),
+);
+const visiblePermissionIds = computed(
+  () => new Set(getAllPermissionIds(permissionTree.value)),
+);
+const hasPreviousParentGrants = computed(
+  () =>
+    currentParentId.value !== null &&
+    [...currentGrants.value.keys()].some(
+      (id) => !parentPermissionIds.value.has(id),
+    ),
+);
+const grantsOutsideCatalog = computed(() =>
+  [...currentGrants.value].filter(
+    ([id]) => !visiblePermissionIds.value.has(id),
+  ),
+);
+const treeSelection = computed({
+  get: () =>
+    formData.value.permissionIds.filter((id) =>
+      visiblePermissionIds.value.has(id),
+    ),
+  set(ids: number[]) {
+    formData.value.permissionIds = [
+      ...ids,
+      ...formData.value.permissionIds.filter(
+        (id) =>
+          currentGrants.value.has(id) && !visiblePermissionIds.value.has(id),
+      ),
+    ];
+  },
+});
 
 const formRulesWithScope = computed(() => ({
   ...formRules,
@@ -178,7 +222,7 @@ const allowedTypes = computed(() => {
 const typeOptions = computed(() => getNodeTypeOptions(allowedTypes.value));
 const canCreateChild = computed(() => allowedTypes.value.length > 0);
 
-async function loadDeptTree() {
+async function loadDeptTree(generation: number) {
   deptTreeLoading.value = true;
   try {
     const nodes = await api.value.getTree();
@@ -208,80 +252,25 @@ async function loadDeptTree() {
         }));
     };
 
-    deptTreeData.value = buildTree(nodes as never);
-  } catch {
-    deptTreeData.value = [];
-  } finally {
-    deptTreeLoading.value = false;
-  }
-}
-
-async function loadPermissionTree() {
-  if (!props.canAssignPermissions) {
-    permissionTree.value = [];
-    permissionLoadFailed.value = false;
-    return;
-  }
-
-  permissionTreeLoading.value = true;
-  permissionLoadFailed.value = false;
-  try {
-    const catalog =
-      props.apiPrefix === 'tenant'
-        ? await getTenantPermissionTreeApi()
-        : await getPermissionTreeApi();
-    const parentId =
-      props.mode === 'edit' ? currentParentId.value : props.parentId;
-    if (parentId === null) {
-      permissionTree.value = catalog;
-    } else {
-      const parent = await api.value.getNodeDetail(parentId);
-      const allowed = requirePermissionIds(parent);
-      permissionTree.value = filterPermissionTree(catalog, allowed);
-      const selectable = permissionTreeIds(permissionTree.value);
-      formData.value.permissionIds =
-        props.mode === 'create' &&
-        props.initialData?.permissionIds === undefined
-          ? [...selectable]
-          : intersectPermissionIds(formData.value.permissionIds, selectable);
+    if (generation === formGeneration) {
+      deptTreeData.value = buildTree(nodes as never);
     }
   } catch {
-    permissionTree.value = [];
-    permissionLoadFailed.value = true;
+    if (generation === formGeneration) deptTreeData.value = [];
   } finally {
-    permissionTreeLoading.value = false;
+    if (generation === formGeneration) deptTreeLoading.value = false;
   }
 }
 
-const currentParentId = ref<null | number>(null);
-
-async function loadNodeDetail() {
-  if (!props.nodeId) return;
-
-  loading.value = true;
-  try {
-    const detail = await api.value.getNodeDetail(props.nodeId);
-    currentParentId.value = detail.parentId ?? null;
-    const permissionIds = Array.isArray(
-      (detail as { permissionIds?: number[] }).permissionIds,
-    )
-      ? (((detail as { permissionIds?: number[] }).permissionIds ??
-          []) as number[])
-      : [];
-    formData.value = {
-      name: detail.name,
-      description: detail.description || '',
-      type: detail.type || 'department',
-      allowMembers: detail.allowMembers ?? true,
-      isActive: detail.isActive,
-      sortOrder: detail.sortOrder,
-      permissionIds,
-      dataScope: detail.dataScope || 'self',
-      customDeptIds: detail.customDeptIds || [],
-    };
-  } finally {
-    loading.value = false;
+function toggleExistingGrant(id: number, checked: boolean) {
+  if (loading.value || submitting.value) return;
+  const ids = new Set(formData.value.permissionIds);
+  if (checked) {
+    ids.add(id);
+  } else {
+    ids.delete(id);
   }
+  formData.value.permissionIds = [...ids];
 }
 
 function resetForm() {
@@ -310,31 +299,54 @@ function handleClose() {
 }
 
 async function handleSubmit() {
-  if (props.canAssignPermissions && permissionLoadFailed.value) return;
-  try {
-    await formRef.value?.validate();
-  } catch {
+  if (
+    !props.open ||
+    loading.value ||
+    submitting.value ||
+    permissionLoadFailed.value ||
+    (props.mode === 'create' && !canCreateChild.value)
+  ) {
     return;
   }
 
+  const generation = formGeneration;
+  const requestApi = api.value;
+  const nodeId = props.mode === 'edit' ? props.nodeId : null;
   submitting.value = true;
   try {
-    if (props.canAssignPermissions && currentParentId.value !== null) {
-      try {
-        const parent = await api.value.getNodeDetail(currentParentId.value);
-        const allowed = requirePermissionIds(parent);
-        formData.value.permissionIds = intersectPermissionIds(
-          formData.value.permissionIds,
-          allowed,
-        );
-        permissionTree.value = filterPermissionTree(
-          permissionTree.value,
-          allowed,
-        );
-      } catch {
-        permissionLoadFailed.value = true;
-        return;
+    try {
+      await formRef.value?.validate();
+    } catch {
+      return;
+    }
+    if (generation !== formGeneration) return;
+
+    const selected = formData.value.permissionIds;
+    const added = selected.filter((id) => !currentGrants.value.has(id));
+    const hasGrantChanges =
+      added.length > 0 || selected.length !== currentGrants.value.size;
+    let permissionIds: number[] | undefined;
+    if (props.canAssignPermissions && (nodeId === null || hasGrantChanges)) {
+      if (currentParentId.value !== null) {
+        const parentId = currentParentId.value;
+        try {
+          const parent = await requestApi.getNodeDetail(parentId);
+          if (generation !== formGeneration) return;
+          const allowedIds = requirePermissionIds(parent);
+          parentPermissionIds.value = allowedIds;
+          if (added.some((id) => !allowedIds.has(id))) {
+            formData.value.permissionIds = selected.filter(
+              (id) => currentGrants.value.has(id) || allowedIds.has(id),
+            );
+            parentPermissionsChanged.value = true;
+            return;
+          }
+        } catch {
+          if (generation === formGeneration) permissionLoadFailed.value = true;
+          return;
+        }
       }
+      permissionIds = selected;
     }
     const requestData = {
       name: formData.value.name,
@@ -344,9 +356,7 @@ async function handleSubmit() {
       is_active: formData.value.isActive,
       sort_order: formData.value.sortOrder,
       parent_id: props.mode === 'create' ? props.parentId : undefined,
-      permission_ids: props.canAssignPermissions
-        ? formData.value.permissionIds
-        : undefined,
+      ...(permissionIds === undefined ? {} : { permission_ids: permissionIds }),
       data_scope: formData.value.dataScope,
       custom_dept_ids:
         formData.value.dataScope === 'custom'
@@ -354,10 +364,11 @@ async function handleSubmit() {
           : undefined,
     };
 
-    const result = await (props.mode === 'edit' && props.nodeId
-      ? api.value.updateNode(props.nodeId, requestData)
-      : api.value.createNode(requestData));
+    const result = await (nodeId === null
+      ? requestApi.createNode(requestData)
+      : requestApi.updateNode(nodeId, requestData));
 
+    if (generation !== formGeneration) return;
     emit('success', {
       id: result.id,
       name: result.name,
@@ -370,39 +381,96 @@ async function handleSubmit() {
 }
 
 watch(
-  () => props.open,
-  async (open) => {
+  () =>
+    [
+      props.open,
+      props.apiPrefix,
+      props.mode,
+      props.nodeId,
+      props.parentId,
+      props.canAssignPermissions,
+    ] as const,
+  async ([open, apiPrefix, mode, nodeId, parentId, canAssignPermissions]) => {
+    const generation = ++formGeneration;
     if (!open) return;
 
-    if (props.mode === 'edit' && props.nodeId) {
-      try {
-        await loadNodeDetail();
-      } catch {
-        permissionLoadFailed.value = true;
-        return;
-      }
-    } else if (props.initialData) {
-      currentParentId.value = props.parentId;
-      formData.value = {
-        name: props.initialData.name || '',
-        description: props.initialData.description || '',
-        type: props.initialData.type || allowedTypes.value[0] || 'department',
-        allowMembers:
-          props.initialData.allowMembers ??
-          getDefaultAllowMembers(allowedTypes.value[0] || 'department'),
-        isActive: props.initialData.isActive ?? true,
-        sortOrder: props.initialData.sortOrder ?? 0,
-        permissionIds: props.initialData.permissionIds || [],
-        dataScope: props.initialData.dataScope || 'self',
-        customDeptIds: props.initialData.customDeptIds || [],
-      };
-    } else {
-      currentParentId.value = props.parentId;
-      resetForm();
-    }
+    const requestApi = api.value;
+    loading.value = true;
+    permissionLoadFailed.value = false;
+    parentPermissionsChanged.value = false;
+    deptTreeData.value = [];
+    permissionCatalog.value = [];
+    currentGrants.value = new Map();
+    parentPermissionIds.value = new Set();
+    currentParentId.value = parentId;
+    resetForm();
+    void loadDeptTree(generation);
 
-    await Promise.all([loadDeptTree(), loadPermissionTree()]);
+    try {
+      const detail =
+        mode === 'edit' && nodeId !== null
+          ? await requestApi.getNodeDetail(nodeId)
+          : null;
+      if (generation !== formGeneration) return;
+      if (mode === 'edit' && !detail)
+        throw new TypeError('Missing organization detail');
+
+      const effectiveParentId = detail ? (detail.parentId ?? null) : parentId;
+      currentParentId.value = effectiveParentId;
+      if (detail) {
+        const existingIds = canAssignPermissions
+          ? [...requirePermissionIds(detail)]
+          : [];
+        currentGrants.value = new Map(
+          (detail.permissionIds ?? []).map((id, index) => [
+            id,
+            detail.permissionCodes?.[index] ?? `#${id}`,
+          ]),
+        );
+        formData.value = {
+          name: detail.name,
+          description: detail.description || '',
+          type: detail.type || 'department',
+          allowMembers: detail.allowMembers ?? true,
+          isActive: detail.isActive,
+          sortOrder: detail.sortOrder,
+          permissionIds: existingIds,
+          dataScope: detail.dataScope || 'self',
+          customDeptIds: detail.customDeptIds || [],
+        };
+      } else if (props.initialData) {
+        formData.value = {
+          ...formData.value,
+          ...props.initialData,
+        };
+      }
+
+      if (!canAssignPermissions) return;
+      const [catalog, parent] = await Promise.all([
+        apiPrefix === 'tenant'
+          ? getTenantPermissionTreeApi()
+          : getPermissionTreeApi(),
+        effectiveParentId === null
+          ? null
+          : requestApi.getNodeDetail(effectiveParentId),
+      ]);
+      if (generation !== formGeneration) return;
+      parentPermissionIds.value = parent
+        ? requirePermissionIds(parent)
+        : new Set();
+      permissionCatalog.value = catalog;
+      if (mode === 'create') {
+        formData.value.permissionIds = (
+          props.initialData?.permissionIds ?? []
+        ).filter((id) => visiblePermissionIds.value.has(id));
+      }
+    } catch {
+      if (generation === formGeneration) permissionLoadFailed.value = true;
+    } finally {
+      if (generation === formGeneration) loading.value = false;
+    }
   },
+  { immediate: true },
 );
 </script>
 
@@ -412,6 +480,9 @@ watch(
     :title="dialogTitle"
     :width="680"
     :confirm-loading="submitting"
+    :ok-button-props="{
+      disabled: loading || submitting || permissionLoadFailed,
+    }"
     :mask-closable="false"
     :ok-text="$t('shared.orgNode.save')"
     :cancel-text="$t('shared.orgNode.cancel')"
@@ -441,6 +512,13 @@ watch(
       show-icon
       class="mb-4"
     />
+    <Alert
+      v-else-if="parentPermissionsChanged"
+      :message="$t('shared.orgNode.parentPermissionsChanged')"
+      type="warning"
+      show-icon
+      class="mb-4"
+    />
 
     <Spin :spinning="loading">
       <Form
@@ -448,7 +526,9 @@ watch(
         :model="formData"
         :rules="formRulesWithScope"
         layout="vertical"
-        :disabled="mode === 'create' && !canCreateChild"
+        :disabled="
+          loading || submitting || (mode === 'create' && !canCreateChild)
+        "
       >
         <FormItem :label="$t('shared.orgNode.nodeType')" name="type" required>
           <RadioGroup
@@ -552,13 +632,37 @@ watch(
                 })
               }}
             </div>
+            <p
+              v-if="hasPreviousParentGrants"
+              class="mt-1 text-xs text-muted-foreground"
+            >
+              {{ $t('shared.orgNode.previousParentGrants') }}
+            </p>
           </div>
           <PermissionSelector
-            v-model="formData.permissionIds"
+            v-model="treeSelection"
             :permissions="permissionTree"
-            :loading="permissionTreeLoading"
+            :check-strictly="currentParentId !== null"
+            :loading="loading || submitting"
             :show-inherited-badge="false"
           />
+          <div v-if="grantsOutsideCatalog.length > 0" class="mt-3">
+            <p class="text-xs text-muted-foreground">
+              {{ $t('shared.orgNode.existingGrantsOutsideCatalog') }}
+            </p>
+            <div class="flex flex-wrap gap-2">
+              <Checkbox
+                v-for="[id, label] in grantsOutsideCatalog"
+                :key="id"
+                :checked="formData.permissionIds.includes(id)"
+                @change="
+                  ({ target }) => toggleExistingGrant(id, target.checked)
+                "
+              >
+                {{ label }}
+              </Checkbox>
+            </div>
+          </div>
         </div>
 
         <div class="rounded-lg border border-border/60 p-4">

@@ -39,6 +39,8 @@ import {
 // Props / 属性
 const props = withDefaults(
   defineProps<{
+    /** Enable independent selection of menu and operation IDs. */
+    checkStrictly?: boolean;
     /** Default expanded level / 默认展开层级 */
     defaultExpandedLevel?: number;
     /** Inherited permission source mapping Map<permissionId, roleName> / 继承权限的来源映射 */
@@ -59,6 +61,7 @@ const props = withDefaults(
     showSelectAll?: boolean;
   }>(),
   {
+    checkStrictly: false,
     modelValue: () => [],
     inheritedPermissionIds: () => [],
     inheritMenuOperations: false,
@@ -495,7 +498,7 @@ defineExpose({
         checkable
         :selectable="false"
         :block-node="true"
-        :check-strictly="inheritMenuOperations"
+        :check-strictly="checkStrictly || inheritMenuOperations"
         @check="handleCheck"
         @expand="handleExpand"
       >

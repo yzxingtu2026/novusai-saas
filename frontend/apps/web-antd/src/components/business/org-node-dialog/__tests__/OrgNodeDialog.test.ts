@@ -45,15 +45,19 @@ vi.mock('#/api/tenant/permission', () => ({
   getTenantPermissionTreeApi: mocks.permissionTree,
 }));
 
-vi.mock('#/components/business/permission-selector', () => ({
-  PermissionSelector: defineComponent({
-    name: 'PermissionSelectorStub',
-    props: ['permissions', 'modelValue'],
-    render() {
-      return h('div', { 'data-testid': 'permission-selector' });
-    },
+vi.mock(
+  '#/components/business/permission-selector',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    PermissionSelector: defineComponent({
+      name: 'PermissionSelectorStub',
+      props: ['permissions', 'modelValue'],
+      render() {
+        return h('div', { 'data-testid': 'permission-selector' });
+      },
+    }),
   }),
-}));
+);
 
 vi.mock('ant-design-vue', () => {
   const passthrough = (name: string) =>
@@ -65,6 +69,7 @@ vi.mock('ant-design-vue', () => {
     });
   return {
     Alert: passthrough('AlertStub'),
+    Checkbox: passthrough('CheckboxStub'),
     Form: defineComponent({
       name: 'FormStub',
       setup(_, { expose, slots }) {
@@ -159,7 +164,7 @@ describe('org node dialog parent permission boundary', () => {
     ).toEqual([20]);
   });
   it.each(['admin', 'tenant'] as const)(
-    'defaults new %s children to parent grants and sends direct IDs',
+    'starts new %s children unchecked and sends the chosen direct IDs',
     async (apiPrefix) => {
       const wrapper = openDialog({ apiPrefix });
       await wrapper.setProps({ open: true });
@@ -172,30 +177,94 @@ describe('org node dialog parent permission boundary', () => {
           (node) => node.id,
         ),
       ).toEqual([10, 20]);
+      expect(selector.props('modelValue')).toEqual([]);
+      selector.vm.$emit('update:modelValue', [20]);
       await wrapper.find('[data-testid="save"]').trigger('click');
       await flushPromises();
       expect(mocks.create).toHaveBeenCalledWith(
-        expect.objectContaining({ permission_ids: [10, 20] }),
+        expect.objectContaining({ permission_ids: [20] }),
       );
     },
   );
 
-  it('intersects legacy child grants and rechecks a shrinking parent on save', async () => {
-    const wrapper = openDialog({ mode: 'edit' });
-    await wrapper.setProps({ open: true });
+  it('filters explicit initial choices to the available parent scope', async () => {
+    const wrapper = openDialog();
+    await wrapper.setProps({
+      initialData: { permissionIds: [10, 99] },
+      open: true,
+    });
     await flushPromises();
     expect(
       wrapper
-        .findComponent({ name: 'PermissionSelectorStub' })
+        .getComponent({ name: 'PermissionSelectorStub' })
         .props('modelValue'),
     ).toEqual([10]);
-    mocks.detail.mockResolvedValueOnce({ id: 1, permissionIds: [] });
+  });
+
+  it('shows the legacy child grants and omits permissions from a metadata save', async () => {
+    const wrapper = openDialog({ mode: 'edit' });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    const selector = wrapper.getComponent({ name: 'PermissionSelectorStub' });
+    expect(selector.props('modelValue')).toEqual([10, 99]);
     await wrapper.find('[data-testid="save"]').trigger('click');
+    await flushPromises();
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+      2,
+      expect.not.objectContaining({ permission_ids: expect.anything() }),
+    );
+    expect(mocks.update.mock.calls[0]?.[1]).not.toHaveProperty(
+      'permission_ids',
+    );
+  });
+
+  it('persists explicit removal and keeps the other existing grant', async () => {
+    const wrapper = openDialog({ mode: 'edit' });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    const selector = wrapper.getComponent({ name: 'PermissionSelectorStub' });
+    selector.vm.$emit('update:modelValue', [99]);
+    await wrapper.get('[data-testid="save"]').trigger('click');
     await flushPromises();
     expect(mocks.update).toHaveBeenCalledWith(
       2,
-      expect.objectContaining({ permission_ids: [] }),
+      expect.objectContaining({ permission_ids: [99] }),
     );
+  });
+
+  it('blocks new grants removed from the parent while preserving legacy selections', async () => {
+    const wrapper = openDialog({ mode: 'edit' });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    const selector = wrapper.getComponent({ name: 'PermissionSelectorStub' });
+    selector.vm.$emit('update:modelValue', [10, 99, 20]);
+    mocks.detail.mockResolvedValueOnce({ id: 1, permissionIds: [10] });
+    await wrapper.get('[data-testid="save"]').trigger('click');
+    await flushPromises();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(selector.props('modelValue')).toEqual([10, 99]);
+  });
+
+  it('ignores save until the permission scope has loaded', async () => {
+    let resolveParent: (value: { permissionIds: number[] }) => void = () => {};
+    const pendingParent = new Promise<{ permissionIds: number[] }>(
+      (resolve) => {
+        resolveParent = resolve;
+      },
+    );
+    mocks.detail.mockReturnValueOnce(pendingParent);
+    const wrapper = openDialog();
+    await wrapper.setProps({ open: true });
+    await wrapper.get('[data-testid="save"]').trigger('click');
+    await flushPromises();
+    expect(mocks.create).not.toHaveBeenCalled();
+    resolveParent({ permissionIds: [20] });
+    await flushPromises();
+    expect(
+      wrapper
+        .getComponent({ name: 'PermissionSelectorStub' })
+        .props('modelValue'),
+    ).toEqual([]);
   });
 
   it('keeps an explicitly empty selection and blocks save when parent refresh fails', async () => {
