@@ -1669,6 +1669,7 @@
         "no_permission_to_view": "No permission to view this role",
         "no_permission_to_manage": "No permission to manage this role",
         "cannot_assign_permission": "Cannot assign this permission, you can only assign permissions you have",
+        "permission_outside_parent": "Child organization permissions must stay within the direct parent's current permissions",
         "parent_must_be_visible": "Parent role must be your role or its descendant",
         "invalid_child_type": "Cannot add child of this type to current node",
         "only_department_can_set_leader": "Only department nodes can have a leader",

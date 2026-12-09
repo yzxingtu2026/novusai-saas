@@ -21,9 +21,11 @@ from app.models.org.admin_org_node import (
     AdminOrgNode,
     AdminOrgScopePolicy,
     AdminOrgScopeTarget,
+    admin_org_node_permissions,
 )
 from app.models.system.admin import Admin
 from app.repositories.system.admin_org_node_repository import AdminOrgNodeRepository
+from app.services.common.org_permission_boundary import OrgPermissionBoundary
 from app.services.common.role_tree_mixin import MAX_ROLE_DEPTH, RoleTreeMixin
 from app.services.system.admin_service import AdminService
 
@@ -177,8 +179,13 @@ class AdminOrgNodeService(
         custom_dept_ids: list[int] | None = None,
         permission_ids: list[int] | None = None,
     ) -> AdminOrgNode:
+        boundary = OrgPermissionBoundary(
+            self.db, AdminOrgNode, admin_org_node_permissions
+        )
+        await boundary.lock()
         self._validate_org_node_type(type)
         parent_path, parent_level = await self.validate_parent(parent_id)
+        await boundary.validate(parent_id, permission_ids or [])
 
         if parent_id:
             parent = await self.repo.get_by_id(parent_id)
@@ -224,9 +231,14 @@ class AdminOrgNodeService(
     async def update_org_node(
         self, org_node_id: int, data: dict[str, Any]
     ) -> AdminOrgNode:
+        boundary = OrgPermissionBoundary(
+            self.db, AdminOrgNode, admin_org_node_permissions
+        )
+        await boundary.lock()
         org_node = await self.repo.get_by_id(org_node_id)
         if not org_node:
             raise NotFoundException(message=_("role.not_found"))
+        await self.db.refresh(org_node)
 
         if org_node.is_system and "parent_id" in data:
             raise BusinessException(
@@ -237,6 +249,7 @@ class AdminOrgNodeService(
         scope_mode = data.pop("data_scope", None)
         custom_org_node_ids = data.pop("custom_dept_ids", None)
         permission_ids = data.pop("permission_ids", None)
+        next_parent_id = data.get("parent_id", org_node.parent_id)
 
         if "type" in data and data["type"] is not None:
             self._validate_org_node_type(data["type"])
@@ -263,17 +276,27 @@ class AdminOrgNodeService(
                     )
 
             old_path = org_node.path or f"/{org_node_id}/"
+            descendants = await self.repo.get_descendants(org_node_id)
+            old_level = org_node.level
             new_path = self._build_path(parent_path, org_node_id)
             data["path"] = new_path
             data["level"] = new_level
             updated = await self.repo.update(org_node_id, data)
             await self._update_descendants_path(
-                org_node_id, old_path, new_path, new_level
+                org_node_id,
+                old_path,
+                new_path,
+                new_level,
+                descendants=descendants,
+                old_level=old_level,
             )
             org_node = updated or await self.repo.get_by_id(org_node_id)
         elif data:
             updated = await self.repo.update(org_node_id, data)
             org_node = updated or await self.repo.get_by_id(org_node_id)
+
+        if permission_ids is not None:
+            await boundary.validate(next_parent_id, permission_ids)
 
         if scope_mode is not None or custom_org_node_ids is not None:
             await self._upsert_scope_policy(
@@ -285,6 +308,12 @@ class AdminOrgNodeService(
             )
         if permission_ids is not None:
             await self._assign_permissions(org_node, permission_ids)
+
+        await boundary.converge(org_node_id, next_parent_id)
+        self.db.expire(org_node, ["permissions"])
+        await boundary.converge_descendants(
+            await self.repo.get_descendants(org_node_id)
+        )
 
         return await self.repo.get_with_members(org_node_id)
 
@@ -368,7 +397,21 @@ class AdminOrgNodeService(
     async def move_org_node(
         self, org_node_id: int, new_parent_id: int | None
     ) -> AdminOrgNode:
+        boundary = OrgPermissionBoundary(
+            self.db, AdminOrgNode, admin_org_node_permissions
+        )
+        await boundary.lock()
+        moving = await self.repo.get_by_id(org_node_id)
+        if moving:
+            await self.db.refresh(moving)
         await self.move_node(org_node_id, new_parent_id)
+        await boundary.converge(org_node_id, new_parent_id)
+        moved = await self.repo.get_by_id(org_node_id)
+        if moved:
+            self.db.expire(moved, ["permissions"])
+        await boundary.converge_descendants(
+            await self.repo.get_descendants(org_node_id)
+        )
         return await self.repo.get_with_members(org_node_id)
 
     async def set_leader(self, org_node_id: int, leader_id: int | None) -> AdminOrgNode:

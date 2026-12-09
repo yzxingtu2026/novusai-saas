@@ -63,7 +63,7 @@ async def test_tenant_admin_permissions_use_org_node_permissions_when_available(
     tenant_admin = SimpleNamespace(
         tenant_id=7,
         org_node_id=3,
-        role_id=22,
+        role_id=None,
         is_owner=False,
     )
 
@@ -95,7 +95,7 @@ async def test_tenant_admin_effective_permission_ids_use_org_node_permissions_wh
     tenant_admin = SimpleNamespace(
         tenant_id=7,
         org_node_id=3,
-        role_id=22,
+        role_id=None,
         is_owner=False,
     )
 

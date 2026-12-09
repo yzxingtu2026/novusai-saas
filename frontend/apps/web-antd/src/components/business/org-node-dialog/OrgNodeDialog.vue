@@ -45,6 +45,12 @@ import { PermissionSelector } from '#/components/business/permission-selector';
 import { $t } from '#/locales';
 
 import {
+  filterPermissionTree,
+  intersectPermissionIds,
+  permissionTreeIds,
+  requirePermissionIds,
+} from './permission-boundary';
+import {
   formRules,
   getAllowedChildTypes,
   getDefaultAllowMembers,
@@ -96,6 +102,7 @@ const deptTreeLoading = ref(false);
 const deptTreeData = ref<DeptTreeOption[]>([]);
 const permissionTreeLoading = ref(false);
 const permissionTree = ref<PermissionNode[]>([]);
+const permissionLoadFailed = ref(false);
 
 const formData = ref<OrgNodeFormData>({
   name: '',
@@ -212,21 +219,41 @@ async function loadDeptTree() {
 async function loadPermissionTree() {
   if (!props.canAssignPermissions) {
     permissionTree.value = [];
+    permissionLoadFailed.value = false;
     return;
   }
 
   permissionTreeLoading.value = true;
+  permissionLoadFailed.value = false;
   try {
-    permissionTree.value =
+    const catalog =
       props.apiPrefix === 'tenant'
         ? await getTenantPermissionTreeApi()
         : await getPermissionTreeApi();
+    const parentId =
+      props.mode === 'edit' ? currentParentId.value : props.parentId;
+    if (parentId === null) {
+      permissionTree.value = catalog;
+    } else {
+      const parent = await api.value.getNodeDetail(parentId);
+      const allowed = requirePermissionIds(parent);
+      permissionTree.value = filterPermissionTree(catalog, allowed);
+      const selectable = permissionTreeIds(permissionTree.value);
+      formData.value.permissionIds =
+        props.mode === 'create' &&
+        props.initialData?.permissionIds === undefined
+          ? [...selectable]
+          : intersectPermissionIds(formData.value.permissionIds, selectable);
+    }
   } catch {
     permissionTree.value = [];
+    permissionLoadFailed.value = true;
   } finally {
     permissionTreeLoading.value = false;
   }
 }
+
+const currentParentId = ref<null | number>(null);
 
 async function loadNodeDetail() {
   if (!props.nodeId) return;
@@ -234,6 +261,7 @@ async function loadNodeDetail() {
   loading.value = true;
   try {
     const detail = await api.value.getNodeDetail(props.nodeId);
+    currentParentId.value = detail.parentId ?? null;
     const permissionIds = Array.isArray(
       (detail as { permissionIds?: number[] }).permissionIds,
     )
@@ -282,6 +310,7 @@ function handleClose() {
 }
 
 async function handleSubmit() {
+  if (props.canAssignPermissions && permissionLoadFailed.value) return;
   try {
     await formRef.value?.validate();
   } catch {
@@ -290,6 +319,23 @@ async function handleSubmit() {
 
   submitting.value = true;
   try {
+    if (props.canAssignPermissions && currentParentId.value !== null) {
+      try {
+        const parent = await api.value.getNodeDetail(currentParentId.value);
+        const allowed = requirePermissionIds(parent);
+        formData.value.permissionIds = intersectPermissionIds(
+          formData.value.permissionIds,
+          allowed,
+        );
+        permissionTree.value = filterPermissionTree(
+          permissionTree.value,
+          allowed,
+        );
+      } catch {
+        permissionLoadFailed.value = true;
+        return;
+      }
+    }
     const requestData = {
       name: formData.value.name,
       description: formData.value.description || undefined,
@@ -328,14 +374,15 @@ watch(
   async (open) => {
     if (!open) return;
 
-    await Promise.all([loadDeptTree(), loadPermissionTree()]);
-
     if (props.mode === 'edit' && props.nodeId) {
-      await loadNodeDetail();
-      return;
-    }
-
-    if (props.initialData) {
+      try {
+        await loadNodeDetail();
+      } catch {
+        permissionLoadFailed.value = true;
+        return;
+      }
+    } else if (props.initialData) {
+      currentParentId.value = props.parentId;
       formData.value = {
         name: props.initialData.name || '',
         description: props.initialData.description || '',
@@ -349,10 +396,12 @@ watch(
         dataScope: props.initialData.dataScope || 'self',
         customDeptIds: props.initialData.customDeptIds || [],
       };
-      return;
+    } else {
+      currentParentId.value = props.parentId;
+      resetForm();
     }
 
-    resetForm();
+    await Promise.all([loadDeptTree(), loadPermissionTree()]);
   },
 );
 </script>
@@ -382,6 +431,13 @@ watch(
       :message="$t('shared.orgNode.scopeHintTitle')"
       :description="$t('shared.orgNode.scopeHintDescription')"
       type="info"
+      show-icon
+      class="mb-4"
+    />
+    <Alert
+      v-if="permissionLoadFailed"
+      :message="$t('shared.orgNode.parentPermissionLoadFailed')"
+      type="error"
       show-icon
       class="mb-4"
     />

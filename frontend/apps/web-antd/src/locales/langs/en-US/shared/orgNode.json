@@ -15,6 +15,7 @@
   "isActive": "Active Status",
   "sortOrder": "Sort Order",
   "permissions": "Permission Settings",
+  "parentPermissionLoadFailed": "Could not load the permission scope. Reopen this dialog before saving.",
   "selectedCount": "{count} selected",
   "noPermissions": "No permissions assigned",
   "scopeHintTitle": "Leader Data Scope",

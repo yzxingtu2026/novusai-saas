@@ -15,6 +15,7 @@
   "isActive": "启用状态",
   "sortOrder": "排序号",
   "permissions": "权限分配",
+  "parentPermissionLoadFailed": "权限范围读取失败，请重新打开弹窗后再保存",
   "selectedCount": "已选 {count} 项",
   "noPermissions": "暂无分配权限",
   "scopeHintTitle": "负责人数据范围",

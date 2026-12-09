@@ -243,6 +243,8 @@ class RoleTreeMixin(Generic[RoleType]):
 
         # 更新当前角色 / Persist moved node
         old_path = role.path or f"/{role_id}/"
+        descendants = await self.repo.get_descendants(role_id)
+        old_level = role.level
 
         await self.repo.update(
             role_id,
@@ -254,7 +256,14 @@ class RoleTreeMixin(Generic[RoleType]):
         )
 
         # 更新所有后代的 path 和 level / Fix descendants after move
-        await self._update_descendants_path(role_id, old_path, new_path, new_level)
+        await self._update_descendants_path(
+            role_id,
+            old_path,
+            new_path,
+            new_level,
+            descendants=descendants,
+            old_level=old_level,
+        )
 
         # 刷新并返回更新后的角色 / Reload role
         return await self.repo.get_by_id(role_id)
@@ -290,6 +299,9 @@ class RoleTreeMixin(Generic[RoleType]):
         old_path: str,
         new_path: str,
         new_level: int,
+        *,
+        descendants: list[RoleType] | None = None,
+        old_level: int | None = None,
     ) -> None:
         """
         更新所有后代的 path 和 level / Update path and level for all descendants.
@@ -300,7 +312,11 @@ class RoleTreeMixin(Generic[RoleType]):
             new_path: 新 path
             new_level: 新 level
         """
-        descendants = await self.repo.get_descendants(role_id)
+        if descendants is None:
+            descendants = await self.repo.get_descendants(role_id)
+        if old_level is None:
+            old_level = (await self.repo.get_by_id(role_id)).level
+        level_diff = new_level - old_level
 
         for desc in descendants:
             # 计算新 path: 替换前缀 / Rewrite path prefix
@@ -309,7 +325,6 @@ class RoleTreeMixin(Generic[RoleType]):
             )
 
             # 计算新 level: 基于深度差 / Shift level by delta
-            level_diff = new_level - (await self.repo.get_by_id(role_id)).level
             desc_new_level = (desc.level or 1) + level_diff
 
             await self.repo.update(
