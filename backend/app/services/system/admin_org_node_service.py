@@ -405,12 +405,9 @@ class AdminOrgNodeService(
     async def move_org_node(
         self, org_node_id: int, new_parent_id: int | None
     ) -> AdminOrgNode:
-        boundary = OrgPermissionBoundary(
-            self.db, AdminOrgNode.__table__, admin_org_node_permissions
-        )
-        await boundary.lock()
-        await self.move_node(org_node_id, new_parent_id)
-        return await self.repo.get_with_members(org_node_id)
+        # Keep the dedicated move endpoint on the same validation and
+        # transaction path as editing parent_id.
+        return await self.update_org_node(org_node_id, {"parent_id": new_parent_id})
 
     async def set_leader(self, org_node_id: int, leader_id: int | None) -> AdminOrgNode:
         org_node = await self.repo.get_by_id(org_node_id)

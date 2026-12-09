@@ -144,24 +144,14 @@ async def test_edit_preserves_old_ids_and_checks_only_additions(
 
 
 @pytest.mark.asyncio
-async def test_parent_move_is_serialized_without_rewriting_existing_grants(mock_db):
-    boundary = MagicMock()
-    boundary.lock = AsyncMock()
+async def test_dedicated_move_uses_the_same_update_validation_path(mock_db):
     node = SimpleNamespace(id=2, parent_id=1)
     service = object.__new__(AdminOrgNodeService)
-    service.db = mock_db
-    service.repo = MagicMock()
-    service.repo.get_with_members = AsyncMock(return_value=node)
-    service.move_node = AsyncMock()
+    service.update_org_node = AsyncMock(return_value=node)
 
-    with patch(
-        "app.services.system.admin_org_node_service.OrgPermissionBoundary",
-        return_value=boundary,
-    ):
-        result = await service.move_org_node(2, 4)
+    result = await service.move_org_node(2, 4)
 
-    boundary.lock.assert_awaited_once_with()
-    service.move_node.assert_awaited_once_with(2, 4)
+    service.update_org_node.assert_awaited_once_with(2, {"parent_id": 4})
     assert result is node
 
 

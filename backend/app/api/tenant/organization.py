@@ -512,6 +512,7 @@ class TenantOrganizationController(TenantController):
                 TenantOrgNodeService(db, current_admin.tenant_id).move_org_node(
                     org_node_id,
                     data.new_parent_id,
+                    actor_id=current_admin.id,
                 ),
             )
             return success(data=_serialize_org_node(org_node), message=_("role.moved"))

@@ -326,10 +326,28 @@ class TenantOrgNodeService(
                 org_node.is_active
             )
             if actor_id is not None and (grants_change or active_changed):
+                checked_ids = current | requested if active_changed else changed
+                if not active_changed and permission_ids is not None:
+                    removed_ids = current - requested
+                    if removed_ids:
+                        from app.rbac.services.permission_service import (
+                            PermissionService,
+                        )
+
+                        plan_permissions = await PermissionService(
+                            self.db
+                        )._get_tenant_plan_permissions(self.tenant_id)
+                        # Only a confirmed plan snapshot can distinguish old
+                        # associations from currently grantable permissions.
+                        # A missing snapshot leaves the regular authorization
+                        # check intact and therefore fails closed.
+                        if plan_permissions is not None:
+                            plan_permission_ids = plan_permissions[1]
+                            checked_ids -= removed_ids - plan_permission_ids
                 await grant.require_node_permissions(
                     actor_id,
                     org_node_id,
-                    (current | requested) if active_changed else changed,
+                    checked_ids,
                 )
             await boundary.require_new_grants(next_parent_id, requested - current)
 
@@ -467,17 +485,17 @@ class TenantOrgNodeService(
         return await self.delete(org_node_id)
 
     async def move_org_node(
-        self, org_node_id: int, new_parent_id: int | None
+        self,
+        org_node_id: int,
+        new_parent_id: int | None,
+        *,
+        actor_id: int | None = None,
     ) -> TenantOrgNode:
-        boundary = OrgPermissionBoundary(
-            self.db,
-            TenantOrgNode.__table__,
-            tenant_org_node_permissions,
-            tenant_id=self.tenant_id,
+        # Keep the dedicated move endpoint on the same validation and
+        # transaction path as editing parent_id.
+        return await self.update_org_node(
+            org_node_id, {"parent_id": new_parent_id}, actor_id=actor_id
         )
-        await boundary.lock()
-        await self.move_node(org_node_id, new_parent_id)
-        return await self.repo.get_with_members(org_node_id)
 
     async def set_leader(
         self, org_node_id: int, leader_id: int | None
