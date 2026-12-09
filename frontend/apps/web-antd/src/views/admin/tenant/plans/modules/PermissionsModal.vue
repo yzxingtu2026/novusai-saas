@@ -16,7 +16,6 @@ import { Spin } from 'ant-design-vue';
 
 import { adminApi as admin } from '#/api';
 import { PermissionSelector } from '#/components/business/permission-selector';
-import { getPlanSelection } from '#/components/business/permission-selector/plan-selection';
 import { $t } from '#/locales';
 
 type TenantPlanInfo = adminApi.TenantPlanInfo;
@@ -47,10 +46,7 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock();
     try {
       await admin.setTenantPlanPermissionsApi(currentPlan.value.id, {
-        permission_ids: getPlanSelection(
-          permissionTree.value,
-          selectedPermissionIds.value,
-        ).explicitIds,
+        permission_ids: selectedPermissionIds.value,
       });
       emits('success');
       modalApi.close();
@@ -94,10 +90,7 @@ async function loadData() {
     permissionTree.value = transformPermissions(availablePermissions);
 
     // Extract assigned permission IDs / 提取已分配权限的 ID
-    selectedPermissionIds.value = getPlanSelection(
-      permissionTree.value,
-      assignedPermissions.map((p) => p.id),
-    ).explicitIds;
+    selectedPermissionIds.value = assignedPermissions.map(({ id }) => id);
   } catch {
   } finally {
     loading.value = false;

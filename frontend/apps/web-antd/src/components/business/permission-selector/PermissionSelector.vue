@@ -17,16 +17,24 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
-import { Button, Empty, Spin, Tag, Tooltip, Tree } from 'ant-design-vue';
+import {
+  Button,
+  Checkbox,
+  Empty,
+  Spin,
+  Tag,
+  Tooltip,
+  Tree,
+} from 'ant-design-vue';
 
 import { $t } from '#/locales';
 
+import { getMenuGrantedOperationIds } from './plan-selection';
 import {
   getAllPermissionIds,
   getExpandedKeys,
   transformToAntTreeData,
 } from './types';
-import { getAllPlanExplicitIds, getPlanSelection } from './plan-selection';
 
 // Props / 属性
 const props = withDefaults(
@@ -112,14 +120,15 @@ const descendantKeyMap = computed(() => {
 
 // Computed: inherited permission ID set / 继承权限 ID 集合
 const inheritedIdSet = computed(() => new Set(props.inheritedPermissionIds));
-const planSelection = computed(() =>
-  getPlanSelection(props.permissions, checkedKeys.value),
-);
-const menuGrantedIds = computed(() =>
-  props.inheritMenuOperations
-    ? planSelection.value.inherited
-    : new Set<number>(),
-);
+const explicitIds = computed(() => new Set(checkedKeys.value));
+const menuGrantedIds = computed(() => {
+  if (!props.inheritMenuOperations) return new Set<number>();
+  const granted = getMenuGrantedOperationIds(
+    props.permissions,
+    explicitIds.value,
+  );
+  return new Set([...granted].filter((id) => !explicitIds.value.has(id)));
+});
 const displayInheritedIds = computed(
   () => new Set([...inheritedIdSet.value, ...menuGrantedIds.value]),
 );
@@ -142,33 +151,21 @@ const selectableIds = computed(() =>
   allPermissionIds.value.filter((id) => !inheritedIdSet.value.has(id)),
 );
 
-// Computed: whether all selected / 是否全选
-const isAllSelected = computed(() => {
-  if (props.inheritMenuOperations) return planSelection.value.isAllSelected;
-  if (selectableIds.value.length === 0) return false;
-  return selectableIds.value.every((id) => checkedKeys.value.includes(id));
-});
-const isIndeterminate = computed(() =>
-  props.inheritMenuOperations
-    ? planSelection.value.isIndeterminate
-    : !isAllSelected.value &&
-      selectableIds.value.some((id) => checkedKeys.value.includes(id)),
-);
-
-// Stats: total and selected count (excluding inherited) / 统计：总数与已选数量
 const totalCount = computed(() => allPermissionIds.value.length);
-const selectedCount = computed(() =>
-  props.inheritMenuOperations
-    ? planSelection.value.selectedCount
-    : checkedKeys.value.length,
-);
 const displayedCheckedKeys = computed(() =>
-  props.inheritMenuOperations
-    ? {
-        checked: [...planSelection.value.effectiveIds],
-        halfChecked: [...planSelection.value.partialIds],
-      }
-    : checkedKeys.value,
+  allPermissionIds.value.filter(
+    (id) => explicitIds.value.has(id) || displayInheritedIds.value.has(id),
+  ),
+);
+const selectedPermissionKeySet = computed(
+  () => new Set(displayedCheckedKeys.value),
+);
+const selectedCount = computed(() => selectedPermissionKeySet.value.size);
+const isAllSelected = computed(
+  () => totalCount.value > 0 && selectedCount.value === totalCount.value,
+);
+const isIndeterminate = computed(
+  () => selectedCount.value > 0 && !isAllSelected.value,
 );
 const expandedKeySet = computed(
   () =>
@@ -178,11 +175,16 @@ const expandedKeySet = computed(
       ),
     ),
 );
-const selectedPermissionKeySet = computed(() =>
-  props.inheritMenuOperations
-    ? planSelection.value.effectiveIds
-    : new Set([...checkedKeys.value, ...props.inheritedPermissionIds]),
-);
+
+function isPartialBranch(id: number): boolean {
+  if (!props.inheritMenuOperations) return false;
+  const granted = selectedPermissionKeySet.value;
+  const descendants = descendantKeyMap.value.get(id) ?? [];
+  const selected =
+    descendants.filter((childId) => granted.has(childId)).length +
+    Number(granted.has(id));
+  return selected > 0 && selected < descendants.length + 1;
+}
 
 // Watch props.modelValue changes (deep watch to ensure array updates) / 监听 props.modelValue 变化
 watch(
@@ -321,13 +323,9 @@ function handleCheck(
   // Handle strict and non-strict mode / 处理严格模式和非严格模式
   const keys = Array.isArray(checked) ? checked : checked.checked;
   // Filter numeric keys and exclude inherited permissions / 过滤出数字类型的 key，并排除继承权限
-  let numericKeys = keys
+  const numericKeys = keys
     .filter((key): key is number => typeof key === 'number')
     .filter((id) => !displayInheritedIds.value.has(id));
-
-  if (props.inheritMenuOperations) {
-    numericKeys = getPlanSelection(props.permissions, numericKeys).explicitIds;
-  }
 
   checkedKeys.value = numericKeys;
   emit('update:modelValue', numericKeys);
@@ -338,12 +336,15 @@ function handleCheck(
  * Select all / 全选
  */
 function selectAll() {
-  const newKeys = props.inheritMenuOperations
-    ? getAllPlanExplicitIds(props.permissions)
-    : [...new Set([...checkedKeys.value, ...selectableIds.value])];
-  checkedKeys.value = newKeys;
-  emit('update:modelValue', newKeys);
-  emit('change', newKeys);
+  const newKeys = new Set([...checkedKeys.value, ...selectableIds.value]);
+  if (props.inheritMenuOperations) {
+    for (const id of getMenuGrantedOperationIds(props.permissions, newKeys)) {
+      if (!explicitIds.value.has(id)) newKeys.delete(id);
+    }
+  }
+  checkedKeys.value = [...newKeys];
+  emit('update:modelValue', checkedKeys.value);
+  emit('change', checkedKeys.value);
 }
 
 /**
@@ -447,36 +448,18 @@ defineExpose({
         class="mb-2 flex items-center justify-between"
       >
         <div class="flex items-center gap-3">
-          <Button
-            size="small"
-            type="link"
-            role="checkbox"
-            :aria-checked="
-              isAllSelected ? 'true' : isIndeterminate ? 'mixed' : 'false'
-            "
-            @click="toggleSelectAll"
+          <Checkbox
+            :checked="isAllSelected"
+            :disabled="selectableIds.length === 0"
+            :indeterminate="isIndeterminate"
+            @change="toggleSelectAll"
           >
-            <IconifyIcon
-              :icon="
-                isAllSelected
-                  ? 'lucide:square-check'
-                  : isIndeterminate
-                    ? 'lucide:square-minus'
-                    : 'lucide:square'
-              "
-              class="mr-1"
-              :aria-label="
-                isIndeterminate
-                  ? $t('component.permissionSelector.partiallySelected')
-                  : undefined
-              "
-            />
             {{
               isAllSelected
                 ? $t('shared.common.deselectAll')
                 : $t('shared.common.selectAll')
             }}
-          </Button>
+          </Checkbox>
           <span class="text-xs text-muted-foreground">
             {{
               $t('component.permissionSelector.selectedSummary', {
@@ -537,9 +520,6 @@ defineExpose({
             :class="{
               'is-expanded': isNodeExpanded(nodeData.key),
               'is-inherited': nodeData.isInherited,
-              'is-partial':
-                inheritMenuOperations &&
-                planSelection.partialIds.has(nodeData.key),
               'is-selected': selectedPermissionKeySet.has(nodeData.key),
             }"
           >
@@ -601,6 +581,12 @@ defineExpose({
                 }}
               </Tag>
             </Tooltip>
+            <Tag
+              v-if="isPartialBranch(nodeData.key)"
+              class="permission-node__badge !m-0 text-xs"
+            >
+              {{ $t('component.permissionSelector.partialBranch') }}
+            </Tag>
           </div>
         </template>
       </Tree>
@@ -765,11 +751,6 @@ defineExpose({
   &.is-inherited {
     background-color: hsl(var(--muted) / 55%);
     border-color: hsl(var(--border) / 70%);
-  }
-
-  &.is-partial:not(.is-selected) {
-    border-style: dashed;
-    border-color: hsl(var(--primary) / 50%);
   }
 }
 

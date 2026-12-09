@@ -3,7 +3,7 @@
     "inherited": "Inherited",
     "inheritedFrom": "Inherited from role \"{role}\"",
     "grantedByMenu": "Granted by selected menu",
-    "partiallySelected": "Partially selected",
+    "partialBranch": "Partially selected",
     "ownPermission": "Own Permission",
     "inheritedPermission": "Inherited Permission",
     "selectedSummary": "{selected}/{total} selected"

@@ -1,9 +1,9 @@
-// @vitest-environment happy-dom
+// Test type: behavioral
 import type { PermissionNode } from '../types';
 
 import { describe, expect, it } from 'vitest';
 
-import { getAllPlanExplicitIds, getPlanSelection } from '../plan-selection';
+import { getMenuGrantedOperationIds } from '../plan-selection';
 
 const operation = (id: number, parentId: number): PermissionNode => ({
   code: `operation:${id}`,
@@ -13,21 +13,20 @@ const operation = (id: number, parentId: number): PermissionNode => ({
   sortOrder: id,
   type: 'operation',
 });
-
 const permissions: PermissionNode[] = [
   {
     children: [
       operation(2, 1),
-      operation(3, 1),
       {
-        children: [operation(5, 4)],
-        code: 'menu:4',
-        id: 4,
+        children: [operation(4, 3)],
+        code: 'menu:3',
+        id: 3,
         name: 'Nested menu',
         parentId: 1,
-        sortOrder: 4,
+        sortOrder: 3,
         type: 'menu',
       },
+      operation(5, 999),
     ],
     code: 'menu:1',
     id: 1,
@@ -36,42 +35,24 @@ const permissions: PermissionNode[] = [
     sortOrder: 1,
     type: 'menu',
   },
-  operation(6, 999), // Assignable orphan remains a root in the catalog.
 ];
 
-describe('tenant plan permission selection', () => {
-  it('shows direct operations as inherited without adding IDs to the save list', () => {
-    const state = getPlanSelection(permissions, [1]);
-    expect([...state.inherited]).toEqual([2, 3]);
-    expect([...state.effectiveIds]).toEqual([1, 2, 3]);
-    expect(state.explicitIds).toEqual([1]);
-    expect(state.selectedCount).toBe(3);
-    expect(state.partialIds.has(4)).toBe(false);
-    expect(state.isIndeterminate).toBe(true);
+describe('plan menu operation grants', () => {
+  it('grants only direct operations with a matching parent', () => {
+    const ids = new Set([1]);
+    expect([...getMenuGrantedOperationIds(permissions, ids)]).toEqual([2]);
+    expect([...ids]).toEqual([1]);
   });
 
-  it('keeps an operation selected explicitly when its menu is not selected', () => {
-    const state = getPlanSelection(permissions, [5, 6]);
-    expect(state.inherited.size).toBe(0);
-    expect(state.explicitIds).toEqual([5, 6]);
-    expect([...state.partialIds]).toEqual([4, 1]);
-    expect(state.selectedCount).toBe(2);
+  it('resolves nested menus separately without discarding explicit operation IDs', () => {
+    const ids = new Set([1, 2, 3, 5]);
+    expect([...getMenuGrantedOperationIds(permissions, ids)]).toEqual([2, 4]);
+    expect([...ids]).toEqual([1, 2, 3, 5]);
   });
 
-  it('drops redundant explicit child IDs when their menu is selected', () => {
-    const state = getPlanSelection(permissions, [2, 1, 5]);
-    expect(state.explicitIds).toEqual([1, 5]);
-    expect(state.selectedCount).toBe(4);
-  });
-
-  it('reports empty, partial, and complete catalog states and minimal select-all IDs', () => {
-    expect(getPlanSelection(permissions, []).isIndeterminate).toBe(false);
-    expect(getPlanSelection(permissions, []).isAllSelected).toBe(false);
-    const allIds = getAllPlanExplicitIds(permissions);
-    expect(allIds).toEqual([1, 4, 6]);
-    const full = getPlanSelection(permissions, allIds);
-    expect(full.isAllSelected).toBe(true);
-    expect(full.isIndeterminate).toBe(false);
-    expect(full.selectedCount).toBe(6);
+  it('grants no extra operation from an operation-only selection', () => {
+    expect([...getMenuGrantedOperationIds(permissions, new Set([2]))]).toEqual(
+      [],
+    );
   });
 });

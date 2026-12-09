@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
+// Test type: behavioral. Actual selector and Ant Tree.
 import type { PermissionNode } from '../types';
 
-import { mount } from '@vue/test-utils';
-import { Tree } from 'ant-design-vue';
-import { nextTick } from 'vue';
-import { describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { defineComponent, h } from 'vue';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import PermissionSelector from '../PermissionSelector.vue';
 
@@ -12,43 +13,23 @@ vi.mock('#/locales', () => ({
   $t: (key: string, values?: { selected: number; total: number }) =>
     values ? `${values.selected}/${values.total}` : key,
 }));
-vi.mock('@vben/icons', () => ({ IconifyIcon: 'span' }));
-vi.mock('ant-design-vue', async () => {
-  const { defineComponent, h } = await import('vue');
-  const Content = defineComponent({
-    setup:
-      (_, { slots }) =>
-      () =>
-        h('div', slots.default?.()),
-  });
-  return {
-    Button: defineComponent({
-      setup:
-        (_, { attrs, slots }) =>
-        () =>
-          h('button', attrs, slots.default?.()),
-    }),
-    Empty: Content,
-    Spin: Content,
-    Tag: Content,
-    Tooltip: Content,
-    Tree: defineComponent({
-      props: ['checkedKeys', 'checkStrictly', 'treeData'],
-      emits: ['check', 'expand'],
-      setup: () => () => h('div'),
-    }),
-  };
-});
+vi.mock('@vben/icons', () => ({
+  IconifyIcon: defineComponent({
+    props: { icon: { default: '', type: String } },
+    setup: (props) => () => h('i', { 'data-icon': props.icon }),
+  }),
+}));
 
+enableAutoUnmount(afterEach);
 const permissions: PermissionNode[] = [
   {
     children: [
       {
-        code: 'op:2',
+        code: 'operation:2',
         id: 2,
-        name: 'Direct operation',
+        name: 'Configure',
         parentId: 1,
-        sortOrder: 1,
+        sortOrder: 2,
         type: 'operation',
       },
       {
@@ -56,64 +37,97 @@ const permissions: PermissionNode[] = [
         id: 3,
         name: 'Nested menu',
         parentId: 1,
-        sortOrder: 2,
+        sortOrder: 3,
         type: 'menu',
       },
     ],
     code: 'menu:1',
     id: 1,
-    name: 'Root menu',
+    name: 'WeCom login',
     parentId: null,
     sortOrder: 1,
     type: 'menu',
   },
 ];
 
-describe('plan permission selector', () => {
-  it('shows inherited operations while emitting only explicit saved IDs', async () => {
-    const wrapper = mount(PermissionSelector, {
-      props: { inheritMenuOperations: true, modelValue: [1], permissions },
-    });
-    const tree = wrapper.getComponent(Tree);
-    expect(tree.props('checkStrictly')).toBe(true);
-    expect(tree.props('checkedKeys')).toEqual({
-      checked: [1, 2],
-      halfChecked: [],
-    });
-    expect(tree.props('treeData')?.[0]?.children?.[0]).toMatchObject({
-      disabled: true,
-      isMenuGranted: true,
-      type: 'operation',
-    });
-    expect(wrapper.text()).toContain('2/3');
-    expect(wrapper.get('[role="checkbox"]').attributes('aria-checked')).toBe(
-      'mixed',
-    );
+function render(modelValue: number[]) {
+  return mount(PermissionSelector, {
+    props: {
+      defaultExpandedLevel: 1,
+      inheritMenuOperations: true,
+      modelValue,
+      permissions,
+    },
+  });
+}
 
-    await wrapper.get('[role="checkbox"]').trigger('click');
-    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[1, 3]]);
-    expect(wrapper.get('[role="checkbox"]').attributes('aria-checked')).toBe(
-      'true',
+function row(wrapper: ReturnType<typeof render>, label: string) {
+  const result = wrapper
+    .findAll('.ant-tree-treenode')
+    .find(
+      (node) =>
+        node.find('.permission-node__title').exists() &&
+        node.find('.permission-node__title').text() === label,
     );
-    wrapper.unmount();
+  if (!result) throw new Error(`Missing permission ${label}`);
+  return result;
+}
+
+describe('plan permission selector', () => {
+  it('shows inherited operations checked and read-only and marks a partially selected branch', () => {
+    const wrapper = render([1]);
+    const operation = row(wrapper, 'Configure').get('.ant-tree-checkbox');
+    expect(operation.classes()).toContain('ant-tree-checkbox-checked');
+    expect(operation.classes()).toContain('ant-tree-checkbox-disabled');
+    expect(row(wrapper, 'Configure').text()).toContain(
+      'component.permissionSelector.grantedByMenu',
+    );
+    expect(row(wrapper, 'WeCom login').text()).toContain(
+      'component.permissionSelector.partialBranch',
+    );
+    expect(wrapper.text()).toContain('2/3');
+    expect(
+      wrapper.get('input.ant-checkbox-input').attributes('aria-checked'),
+    ).toBe('mixed');
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
   });
 
-  it('keeps a child explicit until its parent menu is selected', async () => {
-    const wrapper = mount(PermissionSelector, {
-      props: { inheritMenuOperations: true, modelValue: [2], permissions },
-    });
-    const tree = wrapper.getComponent(Tree);
-    expect(tree.props('checkedKeys')).toEqual({
-      checked: [2],
-      halfChecked: [1],
-    });
-    tree.vm.$emit('check', { checked: [2, 1], halfChecked: [] }, {});
-    await nextTick();
-    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[1]]);
-    expect(tree.props('checkedKeys')).toEqual({
-      checked: [1, 2],
-      halfChecked: [],
-    });
-    wrapper.unmount();
+  it('keeps a historical explicit operation when its menu is deselected', async () => {
+    const wrapper = render([1, 2]);
+    expect(
+      row(wrapper, 'Configure').get('.ant-tree-checkbox').classes(),
+    ).not.toContain('ant-tree-checkbox-disabled');
+    await row(wrapper, 'WeCom login')
+      .get('.ant-tree-checkbox')
+      .trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[2]]);
+    expect(
+      row(wrapper, 'Configure').get('.ant-tree-checkbox').classes(),
+    ).toContain('ant-tree-checkbox-checked');
+  });
+
+  it('shows all effective grants after select-all and keeps the existing direct child grant', async () => {
+    const wrapper = render([2]);
+    await wrapper.get('input.ant-checkbox-input').setValue(true);
+    await flushPromises();
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([
+      2, 1, 3,
+    ]);
+    expect(wrapper.text()).toContain('3/3');
+    expect(
+      wrapper.get<HTMLInputElement>('input.ant-checkbox-input').element.checked,
+    ).toBe(true);
+    await wrapper.get('input.ant-checkbox-input').setValue(false);
+    await flushPromises();
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[]]);
+  });
+
+  it('keeps newly inherited IDs outside the select-all payload', async () => {
+    const wrapper = render([]);
+    await wrapper.get('input.ant-checkbox-input').setValue(true);
+    await flushPromises();
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[1, 3]]);
+    expect(wrapper.text()).toContain('3/3');
   });
 });

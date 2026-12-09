@@ -1,3 +1,4 @@
+// Test type: behavioral
 import { describe, expect, it, vi } from 'vitest';
 
 import { getAvailablePermissionsApi } from '#/api/admin/plan';

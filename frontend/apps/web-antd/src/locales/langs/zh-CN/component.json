@@ -3,7 +3,7 @@
     "inherited": "继承",
     "inheritedFrom": "继承自角色「{role}」",
     "grantedByMenu": "由已选菜单授予",
-    "partiallySelected": "部分选中",
+    "partialBranch": "部分勾选",
     "ownPermission": "自有权限",
     "inheritedPermission": "继承权限",
     "selectedSummary": "已选 {selected}/{total} 项"

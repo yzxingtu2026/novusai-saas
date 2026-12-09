@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
+// Test type: behavioral
 import { flushPromises, mount } from '@vue/test-utils';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import PermissionsModal from '../modules/PermissionsModal.vue';
@@ -80,12 +82,12 @@ describe('tenant plan permission modal', () => {
         ],
       }),
     ]);
-    expect(selector.props('modelValue')).toEqual([1]);
+    expect(selector.props('modelValue')).toEqual([1, 2]);
 
     await fixture.modal.onConfirm();
     expect(fixture.setTenantPlanPermissionsApi).toHaveBeenCalledExactlyOnceWith(
       42,
-      { permission_ids: [1] },
+      { permission_ids: [1, 2] },
     );
     wrapper.unmount();
   });
