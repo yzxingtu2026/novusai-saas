@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -18,6 +18,7 @@ from app.api.tenant.organization import _serialize_org_node_detail as tenant_det
 from app.core.base_model import Base
 from app.exceptions import BusinessException
 from app.models import Permission, Tenant, TenantAdmin, TenantPlan
+from app.models.tenant.tenant_plan import tenant_plan_permissions
 from app.services.system.admin_org_node_service import AdminOrgNodeService
 from app.services.tenant.tenant_org_node_service import TenantOrgNodeService
 
@@ -342,3 +343,116 @@ async def test_tenant_manager_can_add_current_grant_without_regranting_legacy_id
             child_id, {"permission_ids": [10, 20]}, actor_id=43
         )
         assert {p.id for p in updated.permissions} == {10, 20}
+
+
+@pytest.mark.parametrize("scope", ["admin", "tenant"])
+@pytest.mark.parametrize("method", ["update", "move"])
+async def test_edit_and_move_share_system_and_parent_type_guards(
+    organizations, scope, method
+):
+    async with organizations.begin() as db:
+        service, actor = _service(db, scope)
+        destination = await service.create_org_node("Destination", **actor)
+        system = await service.create_org_node("System", is_system=True, **actor)
+        position = await service.create_org_node("Position", type="position", **actor)
+        moving = await service.create_org_node("Moving", **actor)
+        system_id, destination_id = system.id, destination.id
+        position_id, moving_id = position.id, moving.id
+
+    async with organizations.begin() as db:
+        service, actor = _service(db, scope)
+        with pytest.raises(BusinessException):
+            if method == "update":
+                await service.update_org_node(
+                    system_id, {"parent_id": destination_id}, **actor
+                )
+            else:
+                await service.move_org_node(system_id, destination_id)
+
+        with pytest.raises(BusinessException):
+            if method == "update":
+                await service.update_org_node(
+                    moving_id, {"parent_id": position_id}, **actor
+                )
+            else:
+                await service.move_org_node(moving_id, position_id)
+
+
+@pytest.mark.parametrize("actor_id", [42, 43])
+async def test_tenant_owner_and_node_manager_can_remove_revoked_legacy_grant(
+    organizations, actor_id
+):
+    async with organizations.begin() as db:
+        service = TenantOrgNodeService(db, 7)
+        parent = await service.create_org_node(
+            "Parent", permission_ids=[10, 20], actor_id=42
+        )
+        child = await service.create_org_node(
+            "Child", parent_id=parent.id, permission_ids=[10], actor_id=42
+        )
+        if actor_id == 43:
+            manager = TenantAdmin(
+                id=43,
+                tenant_id=7,
+                username="manager",
+                email="manager@example.invalid",
+                password_hash="fixture",
+                org_node_id=parent.id,
+            )
+            db.add(manager)
+            await db.flush()
+            parent.leader_id = manager.id
+        child_id = child.id
+
+    async with organizations.begin() as db:
+        await db.execute(
+            delete(tenant_plan_permissions).where(
+                tenant_plan_permissions.c.plan_id == 2,
+                tenant_plan_permissions.c.permission_id == 10,
+            )
+        )
+
+    async with organizations.begin() as db:
+        service = TenantOrgNodeService(db, 7)
+        updated = await service.update_org_node(
+            child_id, {"permission_ids": [20]}, actor_id=actor_id
+        )
+        assert {permission.id for permission in updated.permissions} == {20}
+
+    async with organizations.begin() as db:
+        service = TenantOrgNodeService(db, 7)
+        with pytest.raises(BusinessException):
+            await service.update_org_node(
+                child_id, {"permission_ids": [10]}, actor_id=actor_id
+            )
+
+
+async def test_tenant_cannot_combine_revoked_grant_cleanup_with_node_deactivation(
+    organizations,
+):
+    async with organizations.begin() as db:
+        service = TenantOrgNodeService(db, 7)
+        parent = await service.create_org_node(
+            "Parent", permission_ids=[10], actor_id=42
+        )
+        child = await service.create_org_node(
+            "Child", parent_id=parent.id, permission_ids=[10], actor_id=42
+        )
+        child_id = child.id
+
+    async with organizations.begin() as db:
+        await db.execute(
+            delete(tenant_plan_permissions).where(
+                tenant_plan_permissions.c.plan_id == 2,
+                tenant_plan_permissions.c.permission_id == 10,
+            )
+        )
+
+    async with organizations.begin() as db:
+        service = TenantOrgNodeService(db, 7)
+        with pytest.raises(BusinessException):
+            await service.update_org_node(
+                child_id,
+                {"permission_ids": [], "is_active": False},
+                actor_id=42,
+            )

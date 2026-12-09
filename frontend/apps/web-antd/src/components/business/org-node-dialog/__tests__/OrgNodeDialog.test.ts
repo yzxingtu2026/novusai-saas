@@ -220,6 +220,24 @@ describe('org node dialog parent permission boundary', () => {
   });
 
   it.each(['admin', 'tenant'] as const)(
+    'sends an explicit removal when a %s editor unchecks an old grant',
+    async (apiPrefix) => {
+      const wrapper = openDialog({ apiPrefix, mode: 'edit' });
+      await wrapper.setProps({ open: true });
+      await flushPromises();
+      const selector = wrapper.getComponent({ name: 'PermissionSelectorStub' });
+      expect(selector.props('modelValue')).toEqual([10, 99]);
+      selector.vm.$emit('update:modelValue', [10]);
+      await wrapper.find('[data-testid="save"]').trigger('click');
+      await flushPromises();
+      expect(mocks.update).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({ permission_ids: [10] }),
+      );
+    },
+  );
+
+  it.each(['admin', 'tenant'] as const)(
     'allows %s detail edits with grants hidden when the parent cannot be read',
     async (apiPrefix) => {
       const wrapper = openDialog({ apiPrefix, mode: 'edit' });
