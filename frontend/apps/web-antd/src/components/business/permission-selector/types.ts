@@ -114,6 +114,9 @@ export interface AntTreeNode {
  * Permission Selector Component Props
  */
 export interface PermissionSelectorProps {
+  /** Select individual permission IDs independently. */
+  checkStrictly?: boolean;
+
   /**
    * 权限树数据
    * Permission tree data

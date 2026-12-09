@@ -204,8 +204,11 @@ class RoleTreeMixin(Generic[RoleType]):
         if role.parent_id == new_parent_id:
             return role
 
+        # Descendant lookups use the current path prefix.
+        descendants = await self.repo.get_descendants(role_id)
+        old_level = role.level or 1
+
         # 获取新父角色信息 / Resolve new parent
-        new_parent = None
         new_parent_path = ""
         new_parent_level = 0
 
@@ -218,8 +221,7 @@ class RoleTreeMixin(Generic[RoleType]):
             new_parent_level = new_parent.level or 1
 
             # 检测循环引用：新父角色不能是当前角色的后代 / Prevent cycle: parent not under self
-            descendant_ids = await self.repo.get_descendant_ids(role_id)
-            if new_parent_id in descendant_ids:
+            if any(descendant.id == new_parent_id for descendant in descendants):
                 raise BusinessException(
                     message=_("role.circular_reference"),
                     code=ErrorCode.ROLE_CIRCULAR_REFERENCE,
@@ -230,7 +232,7 @@ class RoleTreeMixin(Generic[RoleType]):
 
         # 检查深度限制 / Enforce max depth (include subtree)
         # 需要考虑该角色下的子树深度 / Account for descendants under this role
-        max_descendant_depth = await self._get_max_descendant_depth(role_id)
+        max_descendant_depth = self._get_max_descendant_depth(descendants, old_level)
         total_depth = new_level + max_descendant_depth
         if total_depth > MAX_ROLE_DEPTH:
             raise BusinessException(
@@ -254,54 +256,35 @@ class RoleTreeMixin(Generic[RoleType]):
         )
 
         # 更新所有后代的 path 和 level / Fix descendants after move
-        await self._update_descendants_path(role_id, old_path, new_path, new_level)
+        await self._update_descendants_path(
+            descendants, old_path, new_path, new_level - old_level
+        )
 
         # 刷新并返回更新后的角色 / Reload role
         return await self.repo.get_by_id(role_id)
 
-    async def _get_max_descendant_depth(self, role_id: int) -> int:
-        """
-        获取某角色下子树的最大相对深度 / Get max relative depth of subtree under role.
-
-        Args:
-            role_id: 角色 ID
-
-        Returns:
-            最大相对深度（相对于当前角色）
-        """
-        descendants = await self.repo.get_descendants(role_id)
-        if not descendants:
-            return 0
-
-        role = await self.repo.get_by_id(role_id)
-        role_level = role.level if role else 1
-
-        max_depth = 0
-        for desc in descendants:
-            relative_depth = (desc.level or 1) - role_level
-            if relative_depth > max_depth:
-                max_depth = relative_depth
-
-        return max_depth
+    @staticmethod
+    def _get_max_descendant_depth(descendants: list[RoleType], level: int) -> int:
+        """Get the maximum relative depth in the current subtree."""
+        max_level = max((desc.level or 1 for desc in descendants), default=level)
+        return max(0, max_level - level)
 
     async def _update_descendants_path(
         self,
-        role_id: int,
+        descendants: list[RoleType],
         old_path: str,
         new_path: str,
-        new_level: int,
+        level_diff: int,
     ) -> None:
         """
         更新所有后代的 path 和 level / Update path and level for all descendants.
 
         Args:
-            role_id: 角色 ID
+            descendants: 变更父节点前读取的后代 / Descendants read before the parent update
             old_path: 旧 path
             new_path: 新 path
-            new_level: 新 level
+            level_diff: 移动节点的层级变化 / Change in the moved node's level
         """
-        descendants = await self.repo.get_descendants(role_id)
-
         for desc in descendants:
             # 计算新 path: 替换前缀 / Rewrite path prefix
             desc_new_path = (
@@ -309,7 +292,6 @@ class RoleTreeMixin(Generic[RoleType]):
             )
 
             # 计算新 level: 基于深度差 / Shift level by delta
-            level_diff = new_level - (await self.repo.get_by_id(role_id)).level
             desc_new_level = (desc.level or 1) + level_diff
 
             await self.repo.update(
