@@ -11,8 +11,12 @@ export function filterPermissionTree(
   });
 }
 
-export function requirePermissionIds(detail: { permissionIds?: number[] }) {
+export function requirePermissionIds(
+  detail: null | { id: number; permissionIds?: number[] },
+  nodeId: number,
+) {
   if (
+    detail?.id !== nodeId ||
     !Array.isArray(detail.permissionIds) ||
     detail.permissionIds.some((id) => !Number.isInteger(id) || id <= 0)
   ) {

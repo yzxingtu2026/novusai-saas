@@ -45,6 +45,7 @@ export interface TenantOrgNodeInfoRaw {
   leader?: null | TenantLeaderInfo;
   permissions_count?: number;
   permission_ids?: number[];
+  inactive_permission_ids?: number[];
   permission_codes?: string[];
   can_assign_permissions?: boolean;
   can_manage_member_ai?: boolean;
@@ -74,6 +75,7 @@ export interface TenantOrgNodeInfo {
   leader?: null | TenantLeaderInfo;
   permissionsCount?: number;
   permissionIds?: number[];
+  inactivePermissionIds?: number[];
   permissionCodes?: string[];
   canAssignPermissions?: boolean;
   canManageMemberAi?: boolean;
@@ -237,6 +239,7 @@ function transformOrgNode(raw: TenantOrgNodeInfoRaw): TenantOrgNodeInfo {
     leader: raw.leader,
     permissionsCount: raw.permissions_count,
     permissionIds: raw.permission_ids,
+    inactivePermissionIds: raw.inactive_permission_ids,
     permissionCodes: raw.permission_codes,
     canAssignPermissions: raw.can_assign_permissions,
     canManageMemberAi: raw.can_manage_member_ai,

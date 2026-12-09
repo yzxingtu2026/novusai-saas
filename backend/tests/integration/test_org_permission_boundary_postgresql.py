@@ -13,6 +13,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.api.admin.organization import _serialize_org_node_detail as admin_detail
+from app.api.tenant.organization import _serialize_org_node_detail as tenant_detail
 from app.core.base_model import Base
 from app.exceptions import BusinessException
 from app.models import Permission, Tenant, TenantAdmin, TenantPlan
@@ -156,6 +158,111 @@ async def test_existing_grants_survive_parent_revocation_and_reparenting(
                 "Out of scope", parent_id=parent_id, permission_ids=[20], **actor
             )
         assert error.value.data == {"forbidden_permission_ids": [20]}
+
+
+@pytest.mark.parametrize("scope", ["admin", "tenant"])
+@pytest.mark.parametrize("method", ["update", "move"])
+async def test_moving_an_organization_rewrites_the_subtree_and_keeps_grants(
+    organizations, scope, method
+):
+    async with organizations.begin() as db:
+        service, actor = _service(db, scope)
+        source = await service.create_org_node("Source", permission_ids=[10], **actor)
+        destination = await service.create_org_node(
+            "Destination", permission_ids=[20], **actor
+        )
+        target = await service.create_org_node(
+            "Target", parent_id=destination.id, permission_ids=[20], **actor
+        )
+        node = await service.create_org_node(
+            "Moving node", parent_id=source.id, permission_ids=[10], **actor
+        )
+        child = await service.create_org_node(
+            "Child", parent_id=node.id, permission_ids=[10], **actor
+        )
+        grandchild = await service.create_org_node(
+            "Grandchild", parent_id=child.id, permission_ids=[10], **actor
+        )
+        source_id, destination_id, target_id = source.id, destination.id, target.id
+        node_id, child_id, grandchild_id = node.id, child.id, grandchild.id
+
+    for parent_id, prefix, level in (
+        (target_id, f"/{destination_id}/{target_id}/", 3),
+        (None, "/", 1),
+    ):
+        async with organizations.begin() as db:
+            service, actor = _service(db, scope)
+            if method == "update":
+                await service.update_org_node(
+                    node_id, {"parent_id": parent_id}, **actor
+                )
+            else:
+                await service.move_org_node(node_id, parent_id)
+
+        async with organizations() as db:
+            service, _ = _service(db, scope)
+            node = await service.get_org_node_detail(node_id)
+            assert (node.parent_id, node.path, node.level) == (
+                parent_id,
+                f"{prefix}{node_id}/",
+                level,
+            )
+            assert {permission.id for permission in node.permissions} == {10}
+            descendants = await service.repo.get_descendants(node_id)
+            assert [
+                (
+                    item.id,
+                    item.path,
+                    item.level,
+                    {permission.id for permission in item.permissions},
+                )
+                for item in descendants
+            ] == [
+                (child_id, f"{prefix}{node_id}/{child_id}/", level + 1, {10}),
+                (
+                    grandchild_id,
+                    f"{prefix}{node_id}/{child_id}/{grandchild_id}/",
+                    level + 2,
+                    {10},
+                ),
+            ]
+            assert not await service.repo.get_descendant_ids(source_id)
+
+
+@pytest.mark.parametrize("scope", ["admin", "tenant"])
+async def test_permission_update_preserves_existing_inactive_assignment(
+    organizations, scope
+):
+    async with organizations.begin() as db:
+        service, actor = _service(db, scope)
+        parent = await service.create_org_node(
+            "Parent", permission_ids=[10, 20], **actor
+        )
+        child = await service.create_org_node(
+            "Child", parent_id=parent.id, permission_ids=[10], **actor
+        )
+        child_id = child.id
+        historical = await db.get(Permission, 10)
+        historical.is_enabled = False
+
+    async with organizations.begin() as db:
+        service, actor = _service(db, scope)
+        await service.update_org_node(child_id, {"permission_ids": [10, 20]}, **actor)
+
+    async with organizations() as db:
+        service, _ = _service(db, scope)
+        child = await service.get_org_node_detail(child_id)
+        assert {p.id: p.is_enabled for p in child.permissions} == {
+            10: False,
+            20: True,
+        }
+        detail = (
+            tenant_detail(child, can_assign_permissions=True)
+            if scope == "tenant"
+            else admin_detail(child)
+        )
+        assert detail.permission_ids == [20]
+        assert detail.inactive_permission_ids == [10]
 
 
 @pytest.mark.parametrize("scope", ["admin", "tenant"])

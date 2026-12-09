@@ -143,16 +143,25 @@ class AdminOrgNodeService(
         self,
         org_node: AdminOrgNode,
         permission_ids: list[int] | None,
+        existing_ids: set[int] | None = None,
     ) -> None:
-        normalized_permission_ids = await self._normalize_permission_ids(permission_ids)
-        if not normalized_permission_ids:
+        requested_ids = list(dict.fromkeys(permission_ids or ()))
+        existing_ids = existing_ids or set()
+        await self._normalize_permission_ids(
+            [
+                permission_id
+                for permission_id in requested_ids
+                if permission_id not in existing_ids
+            ]
+        )
+        if not requested_ids:
             org_node.permissions = []
             await self.db.flush()
             return
 
         result = await self.db.execute(
             select(Permission).where(
-                Permission.id.in_(normalized_permission_ids),
+                Permission.id.in_(requested_ids),
                 Permission.is_deleted.is_(False),
             )
         )
@@ -160,7 +169,7 @@ class AdminOrgNodeService(
         permission_map = {permission.id: permission for permission in permissions}
         org_node.permissions = [
             permission_map[permission_id]
-            for permission_id in normalized_permission_ids
+            for permission_id in requested_ids
             if permission_id in permission_map
         ]
         await self.db.flush()
@@ -251,7 +260,8 @@ class AdminOrgNodeService(
         permission_ids = data.pop("permission_ids", None)
         next_parent_id = data.get("parent_id", org_node.parent_id)
 
-        if permission_ids is not None and next_parent_id is not None:
+        current_permission_ids: set[int] = set()
+        if permission_ids is not None:
             current_permission_ids = await boundary.direct_ids(
                 org_node_id, enabled_only=False
             )
@@ -268,7 +278,11 @@ class AdminOrgNodeService(
                 new_parent_id, exclude_id=org_node_id
             )
             new_level = self._calculate_level(parent_level)
-            max_descendant_depth = await self._get_max_descendant_depth(org_node_id)
+            old_level = org_node.level or 1
+            descendants = await self.repo.get_descendants(org_node_id)
+            max_descendant_depth = self._get_max_descendant_depth(
+                descendants, old_level
+            )
             if new_level + max_descendant_depth > MAX_ROLE_DEPTH:
                 raise BusinessException(
                     message=_("role.max_depth_exceeded"),
@@ -289,7 +303,7 @@ class AdminOrgNodeService(
             data["level"] = new_level
             updated = await self.repo.update(org_node_id, data)
             await self._update_descendants_path(
-                org_node_id, old_path, new_path, new_level
+                descendants, old_path, new_path, new_level - old_level
             )
             org_node = updated or await self.repo.get_by_id(org_node_id)
         elif data:
@@ -305,7 +319,9 @@ class AdminOrgNodeService(
                 else org_node.custom_org_node_ids,
             )
         if permission_ids is not None:
-            await self._assign_permissions(org_node, permission_ids)
+            await self._assign_permissions(
+                org_node, permission_ids, current_permission_ids
+            )
 
         return await self.repo.get_with_members(org_node_id)
 

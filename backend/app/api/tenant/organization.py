@@ -104,16 +104,24 @@ def _serialize_org_node_detail(
     can_assign_permissions: bool,
     can_manage_member_ai: bool = False,
 ) -> TenantOrgNodeDetailResponse:
-    permissions = [
+    assigned_permissions = [
         permission
         for permission in getattr(org_node, "permissions", [])
-        if permission.is_enabled and not permission.is_deleted
+        if not permission.is_deleted
+    ]
+    permissions = [
+        permission for permission in assigned_permissions if permission.is_enabled
     ]
     return TenantOrgNodeDetailResponse(
         **_serialize_org_node(
             org_node, can_manage_member_ai=can_manage_member_ai
         ).model_dump(),
         permission_ids=[permission.id for permission in permissions],
+        inactive_permission_ids=[
+            permission.id
+            for permission in assigned_permissions
+            if not permission.is_enabled
+        ],
         permission_codes=[permission.code for permission in permissions],
         can_assign_permissions=can_assign_permissions,
     )

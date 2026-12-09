@@ -175,16 +175,25 @@ class TenantOrgNodeService(
         self,
         org_node: TenantOrgNode,
         permission_ids: list[int] | None,
+        existing_ids: set[int] | None = None,
     ) -> None:
-        normalized_permission_ids = await self._normalize_permission_ids(permission_ids)
-        if not normalized_permission_ids:
+        requested_ids = list(dict.fromkeys(permission_ids or ()))
+        existing_ids = existing_ids or set()
+        await self._normalize_permission_ids(
+            [
+                permission_id
+                for permission_id in requested_ids
+                if permission_id not in existing_ids
+            ]
+        )
+        if not requested_ids:
             org_node.permissions = []
             await self.db.flush()
             return
 
         result = await self.db.execute(
             select(Permission).where(
-                Permission.id.in_(normalized_permission_ids),
+                Permission.id.in_(requested_ids),
                 Permission.is_deleted.is_(False),
             )
         )
@@ -192,7 +201,7 @@ class TenantOrgNodeService(
         permission_map = {permission.id: permission for permission in permissions}
         org_node.permissions = [
             permission_map[permission_id]
-            for permission_id in normalized_permission_ids
+            for permission_id in requested_ids
             if permission_id in permission_map
         ]
         await self.db.flush()
@@ -302,6 +311,7 @@ class TenantOrgNodeService(
         permission_ids = data.pop("permission_ids", None)
         next_parent_id = data.get("parent_id", org_node.parent_id)
         grants_change = False
+        current: set[int] = set()
         if permission_ids is not None or "is_active" in data:
             await self.db.refresh(
                 org_node,
@@ -332,7 +342,11 @@ class TenantOrgNodeService(
                 new_parent_id, exclude_id=org_node_id
             )
             new_level = self._calculate_level(parent_level)
-            max_descendant_depth = await self._get_max_descendant_depth(org_node_id)
+            old_level = org_node.level or 1
+            descendants = await self.repo.get_descendants(org_node_id)
+            max_descendant_depth = self._get_max_descendant_depth(
+                descendants, old_level
+            )
             if new_level + max_descendant_depth > MAX_ROLE_DEPTH:
                 raise BusinessException(
                     message=_("role.max_depth_exceeded"),
@@ -354,7 +368,7 @@ class TenantOrgNodeService(
             data["level"] = new_level
             updated = await self.repo.update(org_node_id, data)
             await self._update_descendants_path(
-                org_node_id, old_path, new_path, new_level
+                descendants, old_path, new_path, new_level - old_level
             )
         else:
             updated = await self.repo.update(org_node_id, data)
@@ -368,7 +382,7 @@ class TenantOrgNodeService(
             custom_dept_ids=custom_dept_ids,
         )
         if grants_change and permission_ids is not None:
-            await self._assign_permissions(updated, permission_ids)
+            await self._assign_permissions(updated, permission_ids, current)
         return await self.repo.get_with_members(org_node_id)
 
     async def update_authority_policy(

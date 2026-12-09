@@ -140,7 +140,7 @@ async def test_edit_preserves_old_ids_and_checks_only_additions(
     if service_type is AdminOrgNodeService:
         boundary.direct_ids.assert_awaited_once_with(2, enabled_only=False)
     boundary.require_new_grants.assert_awaited_once_with(1, {20})
-    service._assign_permissions.assert_awaited_once_with(node, [10, 20])
+    service._assign_permissions.assert_awaited_once_with(node, [10, 20], {10})
 
 
 @pytest.mark.asyncio

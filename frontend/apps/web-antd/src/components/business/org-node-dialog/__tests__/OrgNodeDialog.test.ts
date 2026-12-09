@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+// Test type: behavioral
 /* eslint-disable vue/one-component-per-file, vue/require-prop-types */
 import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
@@ -133,22 +134,22 @@ function openDialog(
   });
 }
 
+const childDetail = {
+  id: 2,
+  parentId: 1,
+  name: 'Child',
+  type: 'department',
+  permissionIds: [10, 99],
+  isActive: true,
+  sortOrder: 0,
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.tree.mockResolvedValue([]);
   mocks.permissionTree.mockResolvedValue(catalog);
   mocks.detail.mockImplementation(async (id: number) =>
-    id === 1
-      ? { id: 1, permissionIds: [10, 20] }
-      : {
-          id: 2,
-          parentId: 1,
-          name: 'Child',
-          type: 'department',
-          permissionIds: [10, 99],
-          isActive: true,
-          sortOrder: 0,
-        },
+    id === 1 ? { id: 1, permissionIds: [10, 20] } : childDetail,
   );
   mocks.create.mockResolvedValue({ id: 2, name: 'Child', type: 'department' });
   mocks.update.mockResolvedValue({ id: 2, name: 'Child', type: 'department' });
@@ -218,6 +219,37 @@ describe('org node dialog parent permission boundary', () => {
     );
   });
 
+  it.each(['admin', 'tenant'] as const)(
+    'allows %s detail edits with grants hidden when the parent cannot be read',
+    async (apiPrefix) => {
+      const wrapper = openDialog({ apiPrefix, mode: 'edit' });
+      await wrapper.setProps({ open: true });
+      await flushPromises();
+      expect(wrapper.find('[data-testid="permission-selector"]').exists()).toBe(
+        true,
+      );
+      await wrapper.setProps({ open: false });
+      mocks.detail
+        .mockResolvedValueOnce(childDetail)
+        .mockRejectedValueOnce(new Error('parent outside organization scope'));
+      await wrapper.setProps({ open: true });
+      await flushPromises();
+      expect(wrapper.find('[data-testid="permission-selector"]').exists()).toBe(
+        false,
+      );
+
+      await wrapper.get('[data-testid="save"]').trigger('click');
+      await flushPromises();
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        2,
+        expect.objectContaining({ name: childDetail.name }),
+      );
+      expect(mocks.update.mock.calls[0]?.[1]).not.toHaveProperty(
+        'permission_ids',
+      );
+    },
+  );
+
   it('persists explicit removal and keeps the other existing grant', async () => {
     const wrapper = openDialog({ mode: 'edit' });
     await wrapper.setProps({ open: true });
@@ -229,6 +261,26 @@ describe('org node dialog parent permission boundary', () => {
     expect(mocks.update).toHaveBeenCalledWith(
       2,
       expect.objectContaining({ permission_ids: [99] }),
+    );
+  });
+
+  it('keeps inactive assignments in a permission save and outside the choices', async () => {
+    mocks.detail.mockResolvedValueOnce({
+      ...childDetail,
+      inactivePermissionIds: [19],
+    });
+    const wrapper = openDialog({ mode: 'edit' });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    const selector = wrapper.getComponent({ name: 'PermissionSelectorStub' });
+    expect(selector.props('modelValue')).toEqual([10, 99]);
+    selector.vm.$emit('update:modelValue', [20, 99]);
+
+    await wrapper.get('[data-testid="save"]').trigger('click');
+    await flushPromises();
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+      2,
+      expect.objectContaining({ permission_ids: [20, 99, 19] }),
     );
   });
 
@@ -246,19 +298,18 @@ describe('org node dialog parent permission boundary', () => {
   });
 
   it('ignores save until the permission scope has loaded', async () => {
-    let resolveParent: (value: { permissionIds: number[] }) => void = () => {};
-    const pendingParent = new Promise<{ permissionIds: number[] }>(
-      (resolve) => {
-        resolveParent = resolve;
-      },
-    );
+    type ParentDetail = { id: number; permissionIds: number[] };
+    let resolveParent: (value: ParentDetail) => void = () => {};
+    const pendingParent = new Promise<ParentDetail>((resolve) => {
+      resolveParent = resolve;
+    });
     mocks.detail.mockReturnValueOnce(pendingParent);
     const wrapper = openDialog();
     await wrapper.setProps({ open: true });
     await wrapper.get('[data-testid="save"]').trigger('click');
     await flushPromises();
     expect(mocks.create).not.toHaveBeenCalled();
-    resolveParent({ permissionIds: [20] });
+    resolveParent({ id: 1, permissionIds: [20] });
     await flushPromises();
     expect(
       wrapper
@@ -290,6 +341,21 @@ describe('org node dialog parent permission boundary', () => {
     await wrapper.find('[data-testid="save"]').trigger('click');
     await flushPromises();
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('blocks a child write when refresh returns a different parent', async () => {
+    const wrapper = openDialog();
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    const selector = wrapper.getComponent({ name: 'PermissionSelectorStub' });
+    selector.vm.$emit('update:modelValue', [20]);
+    mocks.detail.mockResolvedValueOnce({ id: 99, permissionIds: [20] });
+    await wrapper.get('[data-testid="save"]').trigger('click');
+    await flushPromises();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="permission-selector"]').exists()).toBe(
+      false,
+    );
   });
 
   it('keeps the complete catalog for root nodes', async () => {

@@ -103,11 +103,13 @@ const submitting = ref(false);
 const deptTreeLoading = ref(false);
 const deptTreeData = ref<DeptTreeOption[]>([]);
 const permissionLoadFailed = ref(false);
+const permissionEditorUnavailable = ref(false);
 const parentPermissionsChanged = ref(false);
 const currentParentId = ref<null | number>(null);
 const permissionCatalog = ref<PermissionNode[]>([]);
 const parentPermissionIds = ref<Set<number>>(new Set());
 const currentGrants = ref<Map<number, string>>(new Map());
+const inactivePermissionIds = ref<number[]>([]);
 let formGeneration = 0;
 
 const formData = ref<OrgNodeFormData>({
@@ -326,13 +328,17 @@ async function handleSubmit() {
     const hasGrantChanges =
       added.length > 0 || selected.length !== currentGrants.value.size;
     let permissionIds: number[] | undefined;
-    if (props.canAssignPermissions && (nodeId === null || hasGrantChanges)) {
+    if (
+      props.canAssignPermissions &&
+      !permissionEditorUnavailable.value &&
+      (nodeId === null || hasGrantChanges)
+    ) {
       if (currentParentId.value !== null) {
         const parentId = currentParentId.value;
         try {
           const parent = await requestApi.getNodeDetail(parentId);
           if (generation !== formGeneration) return;
-          const allowedIds = requirePermissionIds(parent);
+          const allowedIds = requirePermissionIds(parent, parentId);
           parentPermissionIds.value = allowedIds;
           if (added.some((id) => !allowedIds.has(id))) {
             formData.value.permissionIds = selected.filter(
@@ -342,11 +348,14 @@ async function handleSubmit() {
             return;
           }
         } catch {
-          if (generation === formGeneration) permissionLoadFailed.value = true;
+          if (generation === formGeneration) {
+            if (nodeId === null) permissionLoadFailed.value = true;
+            else permissionEditorUnavailable.value = true;
+          }
           return;
         }
       }
-      permissionIds = selected;
+      permissionIds = [...selected, ...inactivePermissionIds.value];
     }
     const requestData = {
       name: formData.value.name,
@@ -397,14 +406,17 @@ watch(
     const requestApi = api.value;
     loading.value = true;
     permissionLoadFailed.value = false;
+    permissionEditorUnavailable.value = false;
     parentPermissionsChanged.value = false;
     deptTreeData.value = [];
     permissionCatalog.value = [];
     currentGrants.value = new Map();
+    inactivePermissionIds.value = [];
     parentPermissionIds.value = new Set();
     currentParentId.value = parentId;
     resetForm();
     void loadDeptTree(generation);
+    let editDetailLoaded = false;
 
     try {
       const detail =
@@ -412,15 +424,16 @@ watch(
           ? await requestApi.getNodeDetail(nodeId)
           : null;
       if (generation !== formGeneration) return;
-      if (mode === 'edit' && !detail)
+      if (mode === 'edit' && (!detail || detail.id !== nodeId))
         throw new TypeError('Missing organization detail');
 
       const effectiveParentId = detail ? (detail.parentId ?? null) : parentId;
       currentParentId.value = effectiveParentId;
       if (detail) {
         const existingIds = canAssignPermissions
-          ? [...requirePermissionIds(detail)]
+          ? [...requirePermissionIds(detail, detail.id)]
           : [];
+        inactivePermissionIds.value = detail.inactivePermissionIds ?? [];
         currentGrants.value = new Map(
           (detail.permissionIds ?? []).map((id, index) => [
             id,
@@ -438,6 +451,7 @@ watch(
           dataScope: detail.dataScope || 'self',
           customDeptIds: detail.customDeptIds || [],
         };
+        editDetailLoaded = true;
       } else if (props.initialData) {
         formData.value = {
           ...formData.value,
@@ -455,9 +469,12 @@ watch(
           : requestApi.getNodeDetail(effectiveParentId),
       ]);
       if (generation !== formGeneration) return;
-      parentPermissionIds.value = parent
-        ? requirePermissionIds(parent)
-        : new Set();
+      if (effectiveParentId !== null) {
+        parentPermissionIds.value = requirePermissionIds(
+          parent,
+          effectiveParentId,
+        );
+      }
       permissionCatalog.value = catalog;
       if (mode === 'create') {
         formData.value.permissionIds = (
@@ -465,7 +482,10 @@ watch(
         ).filter((id) => visiblePermissionIds.value.has(id));
       }
     } catch {
-      if (generation === formGeneration) permissionLoadFailed.value = true;
+      if (generation === formGeneration) {
+        permissionLoadFailed.value = !editDetailLoaded;
+        permissionEditorUnavailable.value = editDetailLoaded;
+      }
     } finally {
       if (generation === formGeneration) loading.value = false;
     }
@@ -509,6 +529,13 @@ watch(
       v-if="permissionLoadFailed"
       :message="$t('shared.orgNode.parentPermissionLoadFailed')"
       type="error"
+      show-icon
+      class="mb-4"
+    />
+    <Alert
+      v-else-if="permissionEditorUnavailable"
+      :message="$t('shared.orgNode.editPermissionScopeUnavailable')"
+      type="warning"
       show-icon
       class="mb-4"
     />
@@ -618,7 +645,11 @@ watch(
         </div>
 
         <div
-          v-if="props.canAssignPermissions"
+          v-if="
+            props.canAssignPermissions &&
+            !permissionLoadFailed &&
+            !permissionEditorUnavailable
+          "
           class="rounded-lg border border-border/60 p-4"
         >
           <div class="mb-3">

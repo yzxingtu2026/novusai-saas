@@ -16,6 +16,7 @@
   "sortOrder": "Sort Order",
   "permissions": "Permission Settings",
   "parentPermissionLoadFailed": "Could not load the permission scope. Reopen this dialog before saving.",
+  "editPermissionScopeUnavailable": "Could not load the permission scope. You can save basic details. Existing grants are retained.",
   "parentPermissionsChanged": "The parent permissions changed. Review your selections before saving.",
   "previousParentGrants": "This node can keep its existing permissions. New permissions come from its parent’s current selection.",
   "existingGrantsOutsideCatalog": "Existing permissions outside the current catalog",
