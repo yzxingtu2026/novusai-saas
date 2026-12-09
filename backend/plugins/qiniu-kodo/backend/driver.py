@@ -106,7 +106,7 @@ class KodoStorageDriver(StorageDriver):
         super().__init__(config)
         sdk = _require_qiniu_sdk()
         options = config.options or {}
-        is_private = options.get("is_private", False)
+        is_private = options.get("is_private")
         if not isinstance(is_private, bool):
             raise StorageConfigError(
                 message=_("config.storage.qiniu_invalid_visibility"),

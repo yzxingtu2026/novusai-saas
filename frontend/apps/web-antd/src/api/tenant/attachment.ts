@@ -11,6 +11,7 @@ import type {
   AttachmentUrlResult,
   StorageQuotaInfo,
   StorageQuotaInfoRaw,
+  StorageVisibility,
 } from '#/types/attachment';
 import type { PaginatedResponse, SelectOption } from '#/types/query';
 import type { ApiRequestOptions } from '#/utils/request';
@@ -44,6 +45,18 @@ export interface AttachmentListResponse {
 // ============================================================
 
 const API_PREFIX = '/tenant/attachments';
+
+export interface AttachmentUploadCapabilities {
+  driver: string;
+  visibilities: StorageVisibility[];
+}
+
+/** Read upload choices for the tenant's effective storage configuration. */
+export function getUploadCapabilitiesApi(): Promise<AttachmentUploadCapabilities> {
+  return requestClient.get<AttachmentUploadCapabilities>(
+    `${API_PREFIX}/upload-capabilities`,
+  );
+}
 
 /**
  * Get attachment list / 获取附件列表

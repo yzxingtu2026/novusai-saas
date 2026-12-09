@@ -80,6 +80,7 @@ const { Grid, gridApi } = useCrudPage<AttachmentInfo>({
     <FilePicker
       ref="pickerRef"
       multiple
+      visibility-mode="select"
       @select="
         () => {
           gridApi?.grid.commitProxy('query');

@@ -5,7 +5,7 @@ import type {
   UploadTask,
 } from './types';
 
-import type { AttachmentInfo } from '#/types/attachment';
+import type { AttachmentInfo, StorageVisibility } from '#/types/attachment';
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
@@ -20,6 +20,7 @@ import {
   smartUploadFile as adminSmartUploadFile,
 } from '#/api/admin/attachment';
 import {
+  getUploadCapabilitiesApi,
   batchUploadAttachmentsApi as tenantBatchUploadApi,
   getAttachmentListApi as tenantGetAttachmentListApi,
   getUploadRulesApi as tenantGetUploadRulesApi,
@@ -69,6 +70,39 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   });
 
   const uploadRules = ref<null | UploadRules>(null);
+  const availableVisibilities = ref<StorageVisibility[]>([]);
+  const selectedVisibility = ref<StorageVisibility | undefined>();
+  const selectionSnapshots = new WeakMap<File, StorageVisibility>();
+  const capabilitiesLoading = ref(false);
+  const canUpload = computed(() =>
+    props.visibilityMode === 'select'
+      ? !capabilitiesLoading.value &&
+        selectedVisibility.value !== undefined &&
+        availableVisibilities.value.includes(selectedVisibility.value)
+      : true,
+  );
+
+  async function loadUploadCapabilities() {
+    if (props.visibilityMode !== 'select') return;
+    capabilitiesLoading.value = true;
+    availableVisibilities.value = [];
+    selectedVisibility.value = undefined;
+    try {
+      const result = await getUploadCapabilitiesApi();
+      const choices = result.visibilities;
+      if (
+        !Array.isArray(choices) ||
+        choices.some((v) => v !== 'private' && v !== 'public')
+      )
+        return;
+      availableVisibilities.value = choices;
+      if (choices.includes('private')) selectedVisibility.value = 'private';
+    } catch {
+      // Keep existing files accessible while uploads remain disabled.
+    } finally {
+      capabilitiesLoading.value = false;
+    }
+  }
   const uploadRulesLoaded = ref(false);
   const effectiveMaxFileSize = computed(() => {
     if (uploadRules.value) {
@@ -97,6 +131,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       if (isOpen) {
         void loadFiles();
         void loadUploadRules();
+        void loadUploadCapabilities();
       }
     },
   });
@@ -240,7 +275,10 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     });
   }
 
-  function createPendingUploadTask(file: File): UploadTask {
+  function createPendingUploadTask(
+    file: File,
+    visibility: StorageVisibility,
+  ): UploadTask {
     return {
       uid: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       file,
@@ -249,6 +287,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       status: 'pending',
       percent: 0,
       retryCount: 0,
+      visibility,
     };
   }
 
@@ -275,7 +314,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
               )
           : tenantSmartUploadFile;
       const result = await uploadFn(
-        { file: task.file, visibility: props.visibility },
+        { file: task.file, visibility: task.visibility },
         (progress) => {
           task.percent = progress.percent;
         },
@@ -339,7 +378,10 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     }
   }
 
-  async function executeBatchUpload(batchFiles: File[]): Promise<void> {
+  async function executeBatchUpload(
+    batchFiles: File[],
+    visibility: StorageVisibility,
+  ): Promise<void> {
     const batchTasks: UploadTask[] = batchFiles.map((file) => ({
       uid: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       file,
@@ -348,6 +390,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       status: 'uploading',
       percent: 50,
       retryCount: 0,
+      visibility,
     }));
     uploadTasks.value.unshift(...batchTasks);
     try {
@@ -359,7 +402,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
 
       const result = await batchApi({
         files: batchFiles,
-        visibility: props.visibility,
+        visibility,
       });
       for (let i = 0; i < result.items.length; i += 1) {
         const item = result.items[i];
@@ -395,7 +438,24 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     }
   }
 
-  function addFilesToQueue(fileList: File[]) {
+  function addFilesToQueue(
+    fileList: File[],
+    visibilityOverride?: StorageVisibility,
+  ) {
+    const visibility =
+      visibilityOverride ??
+      (props.visibilityMode === 'select'
+        ? selectedVisibility.value
+        : props.visibility);
+    if (
+      !visibility ||
+      (props.visibilityMode === 'select' &&
+        (capabilitiesLoading.value ||
+          !availableVisibilities.value.includes(visibility)))
+    ) {
+      message.warning($t('shared.filePicker.visibilityUnavailable'));
+      return false;
+    }
     const validFiles: File[] = [];
     for (const file of fileList) {
       const errorText = validateFile(file);
@@ -405,22 +465,36 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       }
       validFiles.push(file);
     }
-    if (validFiles.length === 0) return;
+    if (validFiles.length === 0) return false;
 
     const uploadPlan = buildFilePickerUploadPlan({ files: validFiles });
 
     for (const file of uploadPlan.queuedFiles) {
-      uploadTasks.value.unshift(createPendingUploadTask(file));
+      uploadTasks.value.unshift(createPendingUploadTask(file, visibility));
     }
     uploading.value = true;
 
     for (const batch of uploadPlan.batchedFiles) {
-      void executeBatchUpload(batch).finally(() => processQueue());
+      void executeBatchUpload(batch, visibility).finally(() => processQueue());
     }
 
     if (uploadTasks.value.some((task) => task.status === 'pending')) {
       processQueue();
     }
+    if (props.visibilityMode === 'select' && visibility === 'public') {
+      selectedVisibility.value = availableVisibilities.value.includes('private')
+        ? 'private'
+        : undefined;
+    }
+    return true;
+  }
+
+  function snapshotSelection(file: File, fileList: File[]) {
+    if (props.visibilityMode !== 'select' || selectionSnapshots.has(file))
+      return;
+    if (!canUpload.value || !selectedVisibility.value) return;
+    for (const item of fileList)
+      selectionSnapshots.set(item, selectedVisibility.value);
   }
 
   function handleCustomUpload(options: unknown) {
@@ -428,8 +502,9 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       return;
     }
     const payload = options;
-    addFilesToQueue([payload.file]);
-    payload.onSuccess?.();
+    const visibility = selectionSnapshots.get(payload.file);
+    selectionSnapshots.delete(payload.file);
+    if (addFilesToQueue([payload.file], visibility)) payload.onSuccess?.();
   }
 
   function cancelTask(task: UploadTask) {
@@ -528,6 +603,9 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
 
   return {
     Modal,
+    availableVisibilities,
+    canUpload,
+    capabilitiesLoading,
     acceptMimeFilter,
     cancelTask,
     categoryFilter,
@@ -546,6 +624,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     handleSearch,
     isDragOver,
     isImage,
+    loadUploadCapabilities,
     loadFiles,
     loading,
     modalApi,
@@ -562,6 +641,8 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     retryTask,
     searchKeyword,
     selectedFiles,
+    selectedVisibility,
+    snapshotSelection,
     selectedIds,
     showCategoryFilter,
     total,

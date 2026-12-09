@@ -34,5 +34,13 @@
     "audio": "音频",
     "archive": "压缩包",
     "other": "其他"
+  },
+  "uploadVisibility": "上传可见性",
+  "chooseVisibility": "请选择可见性",
+  "visibilityUnavailable": "当前存储配置不可用于上传，请检查配置后重试。",
+  "publicWarning": "公开附件可被持有链接的人访问；每次上传都需重新选择。",
+  "visibility": {
+    "private": "私有",
+    "public": "公开"
   }
 }

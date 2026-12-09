@@ -40,6 +40,7 @@ const props = withDefaults(defineProps<FilePickerProps>(), {
   maxRetries: 2,
   multiple: false,
   visibility: 'private',
+  visibilityMode: 'fixed',
 });
 
 const emit = defineEmits<{
@@ -80,10 +81,15 @@ const {
   retryTask,
   searchKeyword,
   selectedIds,
+  snapshotSelection,
   showCategoryFilter,
   total,
   uploadTasks,
   uploadingCount,
+  availableVisibilities,
+  canUpload,
+  capabilitiesLoading,
+  selectedVisibility,
   viewMode,
 } = useFilePickerCore({
   onSelect: (files) => emit('select', files),
@@ -144,14 +150,48 @@ defineExpose({
 
       <!-- ========= Upper section: Upload + Queue / 上半区：上传 + 队列 ========= -->
       <div class="border-b border-border/60 pb-4">
+        <div
+          v-if="visibilityMode === 'select'"
+          class="mb-3 flex items-center gap-3"
+        >
+          <span>{{ $t('shared.filePicker.uploadVisibility') }}</span>
+          <Select
+            v-model:value="selectedVisibility"
+            class="w-40"
+            :placeholder="$t('shared.filePicker.chooseVisibility')"
+            :options="
+              availableVisibilities.map((value) => ({
+                value,
+                label: $t(`shared.filePicker.visibility.${value}`),
+              }))
+            "
+            :disabled="
+              capabilitiesLoading || availableVisibilities.length === 0
+            "
+          />
+          <span
+            v-if="!capabilitiesLoading && availableVisibilities.length === 0"
+            class="text-red-500"
+          >
+            {{ $t('shared.filePicker.visibilityUnavailable') }}
+          </span>
+          <span
+            v-else-if="availableVisibilities.includes('public')"
+            class="text-muted-foreground"
+          >
+            {{ $t('shared.filePicker.publicWarning') }}
+          </span>
+        </div>
         <!-- Upload zone / 上传区 -->
         <div class="upload-dropzone group rounded-xl">
           <Upload.Dragger
             :custom-request="handleCustomUpload"
+            :before-upload="snapshotSelection"
             :accept="accept"
             :multiple="multiple"
             :show-upload-list="false"
             :open-file-dialog-on-click="true"
+            :disabled="!canUpload"
             class="!border-none !bg-transparent"
           >
             <div class="flex items-center gap-5 px-6 py-5">

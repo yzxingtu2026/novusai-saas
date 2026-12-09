@@ -114,6 +114,7 @@ function createCore(): { core: FilePickerCore; unmount: () => void } {
             maxRetries: 1,
             multiple: true,
             visibility: 'private',
+            visibilityMode: 'fixed',
           },
         });
         return () => null;

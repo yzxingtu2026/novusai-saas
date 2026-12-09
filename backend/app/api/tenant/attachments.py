@@ -33,6 +33,7 @@ from app.schemas.tenant.attachment import (
     AttachmentSafePreflightResponse,
     AttachmentSafeResponse,
     AttachmentSafeUploadResponse,
+    AttachmentUploadCapabilitiesResponse,
     BatchSafeUploadItem,
     BatchSafeUploadResponse,
     ChunkUploadInitRequest,
@@ -44,6 +45,7 @@ from app.services.common import StorageQuotaService
 from app.services.common.attachment_upload_transaction import (
     attachment_upload_transaction,
 )
+from app.services.common.storage_config_resolver import StorageConfigResolver
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
 from app.services.tenant.attachment_service import AttachmentService
 
@@ -69,6 +71,22 @@ class TenantAttachmentController(TenantController):
         router = self.router
 
         # ========== 上传规则 / Upload Rules ==========
+
+        @router.get("/upload-capabilities", summary="获取当前存储驱动的附件可见性")
+        @action_read("action.attachment.upload_rules")
+        async def get_upload_capabilities(
+            request: Request,
+            db: DbSession,
+            current_admin: ActiveTenantAdmin,
+        ):
+            driver, visibilities = await StorageConfigResolver(
+                db
+            ).get_upload_visibilities(current_admin.tenant_id)
+            return success(
+                data=AttachmentUploadCapabilitiesResponse(
+                    driver=driver, visibilities=visibilities
+                )
+            )
 
         @router.get("/upload-rules", summary="获取上传规则")
         @action_read("action.attachment.upload_rules")

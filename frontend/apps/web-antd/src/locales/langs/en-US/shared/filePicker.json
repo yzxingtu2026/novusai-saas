@@ -34,5 +34,13 @@
     "audio": "Audio",
     "archive": "Archive",
     "other": "Other"
+  },
+  "uploadVisibility": "Upload visibility",
+  "chooseVisibility": "Choose visibility",
+  "visibilityUnavailable": "Uploads are unavailable for the current storage configuration. Check the configuration and retry.",
+  "publicWarning": "Anyone with the link can access public files. Select public again for each upload.",
+  "visibility": {
+    "private": "Private",
+    "public": "Public"
   }
 }

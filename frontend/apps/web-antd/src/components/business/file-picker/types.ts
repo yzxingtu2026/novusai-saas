@@ -10,6 +10,8 @@ export interface FilePickerProps {
   maxRetries?: number;
   multiple?: boolean;
   visibility?: 'private' | 'public';
+  /** Let the user choose from the effective tenant driver's allowed visibilities. */
+  visibilityMode?: 'fixed' | 'select';
 }
 
 export interface UploadTask {
@@ -21,6 +23,7 @@ export interface UploadTask {
   percent: number;
   error?: string;
   retryCount: number;
+  visibility: 'private' | 'public';
   abortController?: AbortController;
 }
 

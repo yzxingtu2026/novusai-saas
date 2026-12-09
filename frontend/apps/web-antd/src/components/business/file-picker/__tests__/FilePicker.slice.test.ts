@@ -34,6 +34,10 @@ const ModalStub = defineComponent({
 
 const buildCoreState = () => ({
   Modal: ModalStub,
+  availableVisibilities: ref<'private' | 'public'[]>([]),
+  canUpload: ref(true),
+  capabilitiesLoading: ref(false),
+  selectedVisibility: ref<'private' | 'public' | undefined>(),
   cancelTask: vi.fn(),
   categoryFilter: ref(''),
   categoryOptions: ref([]),

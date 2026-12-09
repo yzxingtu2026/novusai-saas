@@ -298,6 +298,16 @@ class StorageConfigResolver:
         apply_quota = True
         return storage_mode, storage_config, apply_quota
 
+    async def get_upload_visibilities(self, tenant_id: int) -> tuple[str, list[str]]:
+        """Return non-secret upload choices for the tenant's effective driver."""
+        _, config, _ = await self.resolve_context(tenant_id)
+        if config.driver == "qiniu-kodo":
+            is_private = config.options.get("is_private")
+            if type(is_private) is not bool:
+                return config.driver, []
+            return config.driver, ["private" if is_private else "public"]
+        return config.driver, ["private", "public"]
+
     async def resolve_for_attachment(
         self, driver: str, tenant_id: int = PLATFORM_TENANT_ID
     ) -> StorageConfig:

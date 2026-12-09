@@ -5,6 +5,13 @@ from pydantic import Field
 from app.core.base_schema import BaseSchema
 
 
+class AttachmentUploadCapabilitiesResponse(BaseSchema):
+    """Safe upload choices for the effective tenant storage driver."""
+
+    driver: str
+    visibilities: list[str]
+
+
 class AttachmentAccessUrlResponse(BaseSchema):
     """附件访问 URL 响应 / Attachment access URL response"""
 
