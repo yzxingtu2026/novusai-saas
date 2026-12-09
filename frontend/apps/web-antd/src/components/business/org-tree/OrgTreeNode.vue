@@ -214,18 +214,6 @@ export default {
         </div>
       </Tooltip>
 
-      <!-- Leader / 负责人 -->
-      <div v-if="node.leader" class="flex flex-shrink-0 items-center gap-1.5">
-        <Tooltip :title="$t(`${i18nPrefix}.system.organization.leader`)">
-          <div
-            class="flex items-center gap-1 rounded-lg bg-warning/10 px-2 py-1 text-xs text-warning"
-          >
-            <IconifyIcon icon="lucide:crown" class="size-3.5" />
-            <span>{{ node.leader.username }}</span>
-          </div>
-        </Tooltip>
-      </div>
-
       <!-- Action buttons / 操作按钮 -->
       <div
         v-if="showActions"
