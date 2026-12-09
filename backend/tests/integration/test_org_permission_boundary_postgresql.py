@@ -415,6 +415,13 @@ async def test_tenant_owner_and_node_manager_can_remove_revoked_legacy_grant(
     async with organizations.begin() as db:
         service = TenantOrgNodeService(db, 7)
         updated = await service.update_org_node(
+            child_id, {"permission_ids": [10, 20]}, actor_id=actor_id
+        )
+        assert {permission.id for permission in updated.permissions} == {10, 20}
+
+    async with organizations.begin() as db:
+        service = TenantOrgNodeService(db, 7)
+        updated = await service.update_org_node(
             child_id, {"permission_ids": [20]}, actor_id=actor_id
         )
         assert {permission.id for permission in updated.permissions} == {20}
