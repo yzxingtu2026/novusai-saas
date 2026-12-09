@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from app.core.deps import DbSession
 from app.core.i18n import _
+from app.core.rate_limit import get_request_client_ip
 from app.core.response import error
 from app.rbac.decorators import public
 from app.services.common import ImageProcessService
@@ -130,23 +131,6 @@ async def get_processed_image(
     if sign or exp:
         AttachmentDownloadService.verify_access_sign(attachment_id, exp, sign)
 
-    # IP rate limiting (read configurable limit) / IP 限流（读取配置上限）
-    from app.configs.service import ConfigService
-
-    config_svc = ConfigService(db)
-    rate_limit = int(
-        await config_svc.get_platform_config(
-            "platform_image_process_rate_limit", default=60
-        )
-    )
-    client_ip = request.client.host if request.client else "unknown"
-    if not _check_image_rate_limit(client_ip, limit=rate_limit):
-        return error(
-            message="Too many image processing requests. Please try again later.",
-            code=4290,
-            status_code=429,
-        )
-
     # 验证访问权限 / Validate access permissions
     download_service = AttachmentDownloadService(db)
     attachment = await download_service.get_attachment(attachment_id)
@@ -181,6 +165,24 @@ async def get_processed_image(
         )
         return download_service.apply_business_cache_policy(
             attachment, RedirectResponse(url=url)
+        )
+
+    # Count only authorized requests that actually need processing.
+    # 仅对通过权限与参数校验、确需处理的请求按可信客户端身份计数。
+    from app.configs.service import ConfigService
+
+    config_svc = ConfigService(db)
+    rate_limit = int(
+        await config_svc.get_platform_config(
+            "platform_image_process_rate_limit", default=60
+        )
+    )
+    client_ip = get_request_client_ip(request) or "unknown"
+    if not _check_image_rate_limit(client_ip, limit=rate_limit):
+        return error(
+            message="Too many image processing requests. Please try again later.",
+            code=4290,
+            status_code=429,
         )
 
     # 通过服务层获取处理后的图片 / Get processed image via service layer

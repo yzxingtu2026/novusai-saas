@@ -46,7 +46,9 @@ const previewVisible = ref(false);
 const thumbnailUrl = computed(() =>
   toAttachmentImageUrl(props.modelValue, { preset: 'medium' }),
 );
-const previewUrl = computed(() => toAttachmentImageUrl(props.modelValue));
+const previewUrl = computed(() =>
+  previewVisible.value ? toAttachmentImageUrl(props.modelValue) : '',
+);
 
 /** Open attachment manager modal / 打开附件管理器弹窗 */
 function openPicker() {
@@ -130,7 +132,7 @@ function handleRemove() {
 
       <!-- Hidden Image component, only used to control antd image preview modal / 隐藏的 Image 组件，仅用于控制 antd 图片预览弹窗 -->
       <Image
-        v-if="previewUrl"
+        v-if="previewVisible && previewUrl"
         :src="previewUrl"
         :preview="{
           visible: previewVisible,
