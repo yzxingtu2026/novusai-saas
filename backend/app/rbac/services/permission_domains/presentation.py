@@ -158,8 +158,11 @@ class PermissionPresentationDomain:
         from app.schemas.tenant.plan import PermissionTreeSimpleResponse
 
         tree: list[PermissionTreeSimpleResponse] = []
+        known_ids = {permission.id for permission in permissions}
         for permission in permissions:
-            if permission.parent_id != parent_id:
+            if permission.parent_id != parent_id and not (
+                parent_id is None and permission.parent_id not in known_ids
+            ):
                 continue
 
             children = cls.build_simple_permission_tree(permissions, permission.id)

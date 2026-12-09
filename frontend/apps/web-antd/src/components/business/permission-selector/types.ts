@@ -93,6 +93,8 @@ export interface AntTreeNode {
    * Whether it is an inherited permission
    */
   isInherited?: boolean;
+  /** Operation granted by a directly selected plan menu. */
+  isMenuGranted?: boolean;
   /** 继承来源角色名称
    * Inherited source role name
    */
@@ -183,6 +185,7 @@ export function transformToAntTreeData(
   nodes: PermissionNode[],
   inheritedIds: Set<number> = new Set(),
   inheritedFromMap: Map<number, string> = new Map(),
+  menuGrantedIds: Set<number> = new Set(),
 ): AntTreeNode[] {
   return nodes.map((node) => {
     const isInherited = inheritedIds.has(node.id);
@@ -193,10 +196,16 @@ export function transformToAntTreeData(
       type: node.type,
       icon: node.icon,
       isInherited,
+      isMenuGranted: menuGrantedIds.has(node.id),
       inheritedFrom: inheritedFromMap.get(node.id),
       disabled: isInherited,
       children: node.children
-        ? transformToAntTreeData(node.children, inheritedIds, inheritedFromMap)
+        ? transformToAntTreeData(
+            node.children,
+            inheritedIds,
+            inheritedFromMap,
+            menuGrantedIds,
+          )
         : undefined,
       raw: node,
     };
