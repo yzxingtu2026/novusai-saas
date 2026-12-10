@@ -12,7 +12,7 @@ constructs image processing URL from ID for display. * 显示时根据 ID
 <script setup lang="ts">
 import type { AttachmentInfo } from '#/types/attachment';
 
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
@@ -46,7 +46,16 @@ const previewVisible = ref(false);
 const thumbnailUrl = computed(() =>
   toAttachmentImageUrl(props.modelValue, { preset: 'medium' }),
 );
-const previewUrl = computed(() => toAttachmentImageUrl(props.modelValue));
+const previewUrl = computed(() =>
+  previewVisible.value ? toAttachmentImageUrl(props.modelValue) : '',
+);
+
+watch(
+  () => props.modelValue,
+  () => {
+    previewVisible.value = false;
+  },
+);
 
 /** Open attachment manager modal / 打开附件管理器弹窗 */
 function openPicker() {
@@ -130,13 +139,14 @@ function handleRemove() {
 
       <!-- Hidden Image component, only used to control antd image preview modal / 隐藏的 Image 组件，仅用于控制 antd 图片预览弹窗 -->
       <Image
-        v-if="previewUrl"
+        v-if="previewVisible && previewUrl"
         :src="previewUrl"
         :preview="{
           visible: previewVisible,
           onVisibleChange: (v: boolean) => (previewVisible = v),
         }"
         class="hidden"
+        @error="previewVisible = false"
       />
     </Form.ItemRest>
   </div>
