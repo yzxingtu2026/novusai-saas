@@ -107,6 +107,12 @@ class StorageDriver(StorageLoggerMixin):
         """Choose the visibility of a synthetic connection-test object."""
         return StorageVisibility.PRIVATE
 
+    @classmethod
+    def get_supported_visibilities(cls, config: StorageConfig) -> tuple[str, ...]:
+        """Report upload choices without constructing or contacting the driver."""
+        _ = config
+        return (StorageVisibility.PRIVATE.value, StorageVisibility.PUBLIC.value)
+
     async def put(
         self,
         path: str,

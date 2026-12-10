@@ -9,6 +9,14 @@
   "dropFilesAnywhere": "Drop files anywhere in this window to upload",
   "orClickToSelect": "or click to select files",
   "maxSizeHint": "Maximum file size: {size}",
+  "visibilityLabel": "Upload visibility",
+  "visibilityPlaceholder": "Choose visibility",
+  "visibilityPrivate": "Private",
+  "visibilityPublic": "Public",
+  "visibilityLoading": "Checking storage visibility settings…",
+  "visibilityRequired": "Choose an upload visibility before adding files.",
+  "visibilityUnavailable": "Storage visibility could not be confirmed. Ask an administrator to check the configuration and try again.",
+  "publicVisibilityWarning": "Anyone with a public link can view the file. Use Public for logos and other files intended for public display.",
   "empty": "No files yet",
   "emptyHint": "Upload files above or search for existing files",
   "uploadSuccess": "Upload successful",
@@ -34,13 +42,5 @@
     "audio": "Audio",
     "archive": "Archive",
     "other": "Other"
-  },
-  "uploadVisibility": "Upload visibility",
-  "chooseVisibility": "Choose visibility",
-  "visibilityUnavailable": "Uploads are unavailable for the current storage configuration. Check the configuration and retry.",
-  "publicWarning": "Anyone with the link can access public files. Select public again for each upload.",
-  "visibility": {
-    "private": "Private",
-    "public": "Public"
   }
 }

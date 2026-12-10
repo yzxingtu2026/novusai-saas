@@ -113,8 +113,8 @@ function createCore(): { core: FilePickerCore; unmount: () => void } {
             maxFileSize: 10 * 1024 * 1024,
             maxRetries: 1,
             multiple: true,
+            uploadVisibilityOptions: false,
             visibility: 'private',
-            visibilityMode: 'fixed',
           },
         });
         return () => null;

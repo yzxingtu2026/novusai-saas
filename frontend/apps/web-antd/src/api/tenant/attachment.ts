@@ -46,18 +46,6 @@ export interface AttachmentListResponse {
 
 const API_PREFIX = '/tenant/attachments';
 
-export interface AttachmentUploadCapabilities {
-  driver: string;
-  visibilities: StorageVisibility[];
-}
-
-/** Read upload choices for the tenant's effective storage configuration. */
-export function getUploadCapabilitiesApi(): Promise<AttachmentUploadCapabilities> {
-  return requestClient.get<AttachmentUploadCapabilities>(
-    `${API_PREFIX}/upload-capabilities`,
-  );
-}
-
 /**
  * Get attachment list / 获取附件列表
  * GET /tenant/attachments
@@ -436,6 +424,7 @@ export interface UploadRulesResponse {
   allowed_extensions: string;
   denied_extensions: string;
   max_file_size_mb: number;
+  supported_visibilities: StorageVisibility[];
 }
 
 /**

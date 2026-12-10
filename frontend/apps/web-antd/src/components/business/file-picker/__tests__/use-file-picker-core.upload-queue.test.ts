@@ -21,7 +21,6 @@ const mockAdminApi = vi.hoisted(() => ({
 const mockTenantApi = vi.hoisted(() => ({
   batchUploadAttachmentsApi: vi.fn(),
   getAttachmentListApi: vi.fn(),
-  getUploadCapabilitiesApi: vi.fn(),
   getUploadRulesApi: vi.fn(),
   smartUploadFile: vi.fn(),
 }));
@@ -29,6 +28,9 @@ const mockTenantApi = vi.hoisted(() => ({
 const mockModalApi = vi.hoisted(() => ({
   close: vi.fn(),
   getData: vi.fn(() => ({})),
+}));
+const modalLifecycle = vi.hoisted(() => ({
+  onOpenChange: undefined as ((isOpen: boolean) => void) | undefined,
 }));
 
 vi.mock('#/api/admin/attachment', () => ({
@@ -41,7 +43,6 @@ vi.mock('#/api/admin/attachment', () => ({
 vi.mock('#/api/tenant/attachment', () => ({
   batchUploadAttachmentsApi: mockTenantApi.batchUploadAttachmentsApi,
   getAttachmentListApi: mockTenantApi.getAttachmentListApi,
-  getUploadCapabilitiesApi: mockTenantApi.getUploadCapabilitiesApi,
   getUploadRulesApi: mockTenantApi.getUploadRulesApi,
   smartUploadFile: mockTenantApi.smartUploadFile,
 }));
@@ -64,10 +65,10 @@ vi.mock('ant-design-vue', () => ({
 vi.mock('@vben/common-ui', async () => {
   const vue = await vi.importActual<typeof import('vue')>('vue');
   return {
-    useVbenModal: () => [
-      vue.defineComponent({ render: () => null }),
-      mockModalApi,
-    ],
+    useVbenModal: (options: { onOpenChange: (isOpen: boolean) => void }) => {
+      modalLifecycle.onOpenChange = options.onOpenChange;
+      return [vue.defineComponent({ render: () => null }), mockModalApi];
+    },
   };
 });
 
@@ -83,8 +84,8 @@ const BASE_PROPS: Pick<FilePickerProps, 'endpoint'> &
   maxFileSize: 20 * 1024 * 1024,
   maxRetries: 0,
   multiple: true,
+  uploadVisibilityOptions: false,
   visibility: 'private',
-  visibilityMode: 'fixed',
 };
 
 function createFile(
@@ -114,10 +115,10 @@ function createTask(name: string, status: UploadTask['status']): UploadTask {
     file,
     name,
     size: file.size,
+    visibility: 'private',
     status,
     percent: status === 'success' ? 100 : 0,
     retryCount: 0,
-    visibility: 'private',
     error: status === 'error' ? 'boom' : undefined,
   };
 }
@@ -164,10 +165,6 @@ beforeEach(() => {
     total: 0,
   });
   mockTenantApi.getUploadRulesApi.mockResolvedValue({});
-  mockTenantApi.getUploadCapabilitiesApi.mockResolvedValue({
-    driver: 'local',
-    visibilities: ['private', 'public'],
-  });
   mockTenantApi.smartUploadFile.mockResolvedValue({
     attachment: { id: 1 },
   });
@@ -178,144 +175,207 @@ afterEach(() => {
 });
 
 describe('use-file-picker-core upload queue', () => {
-  it.each([
-    [['private'], 'private', true],
-    [['public'], undefined, false],
-    [[], undefined, false],
-  ] as const)(
-    'only enables known configured visibilities',
-    async (choices, initial, enabled) => {
-      mockTenantApi.getUploadCapabilitiesApi.mockResolvedValue({
-        driver: 'qiniu-kodo',
-        visibilities: choices,
-      });
-      const { vm } = mountHarness({
-        endpoint: 'tenant',
-        visibilityMode: 'select',
-      });
-      await vm.loadUploadCapabilities();
-      expect(vm.selectedVisibility).toBe(initial);
-      expect(vm.canUpload).toBe(enabled);
-      vm.handleCustomUpload({
-        file: createFile('blocked.bin', FILE_PICKER_BATCH_SIZE_THRESHOLD + 1),
-      });
-      expect(mockTenantApi.smartUploadFile).toHaveBeenCalledTimes(
-        enabled ? 1 : 0,
-      );
-    },
-  );
-
-  it('keeps the enqueue visibility for batches, pending files and retries', async () => {
-    mockTenantApi.getUploadCapabilitiesApi.mockResolvedValue({
-      driver: 'local',
-      visibilities: ['private', 'public'],
+  it('blocks click and drop while public storage awaits an explicit choice', async () => {
+    mockTenantApi.getUploadRulesApi.mockResolvedValue({
+      supported_visibilities: ['public'],
     });
-    mockTenantApi.batchUploadAttachmentsApi.mockResolvedValue({
+    const { vm } = mountHarness({
+      endpoint: 'tenant',
+      uploadVisibilityOptions: true,
+      visibility: 'public',
+    });
+    const file = createFile('logo.png', 128, 'image/png');
+    const onSuccess = vi.fn();
+
+    modalLifecycle.onOpenChange?.(true);
+    vm.handleCustomUpload({ file, onSuccess });
+    await flushPromises();
+    expect(vm.supportedUploadVisibilities).toEqual(['public']);
+    expect(vm.effectiveUploadVisibility).toBeUndefined();
+
+    vm.onModalDrop(createDropEvent([file]));
+    expect(vm.uploadTasks).toEqual([]);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(mockTenantApi.smartUploadFile).not.toHaveBeenCalled();
+
+    vm.selectedUploadVisibility = 'public';
+    vm.handleCustomUpload({ file, onSuccess });
+    await flushPromises();
+    expect(mockTenantApi.smartUploadFile).toHaveBeenCalledOnce();
+    expect(mockTenantApi.smartUploadFile).toHaveBeenCalledWith(
+      { file, visibility: 'public' },
+      expect.any(Function),
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(vm.uploadTasks[0]?.visibility).toBe('public');
+    expect(vm.selectedIds.has(1)).toBe(true);
+
+    modalLifecycle.onOpenChange?.(false);
+    modalLifecycle.onOpenChange?.(true);
+    await flushPromises();
+    expect(vm.effectiveUploadVisibility).toBeUndefined();
+    expect(mockTenantApi.getUploadRulesApi).toHaveBeenCalledTimes(2);
+  });
+
+  it('defaults to private storage and blocks uploads if the next rules read fails', async () => {
+    mockTenantApi.getUploadRulesApi
+      .mockResolvedValueOnce({ supported_visibilities: ['private'] })
+      .mockRejectedValueOnce(new Error('Storage unavailable'))
+      .mockResolvedValueOnce({ supported_visibilities: ['public'] });
+    const { vm } = mountHarness({
+      endpoint: 'tenant',
+      uploadVisibilityOptions: true,
+    });
+    const file = createFile('contract.pdf', 128, 'application/pdf');
+
+    modalLifecycle.onOpenChange?.(true);
+    await flushPromises();
+    expect(vm.effectiveUploadVisibility).toBe('private');
+    vm.handleCustomUpload({ file });
+    await flushPromises();
+    expect(mockTenantApi.smartUploadFile).toHaveBeenCalledWith(
+      { file, visibility: 'private' },
+      expect.any(Function),
+      { signal: expect.any(AbortSignal) },
+    );
+
+    modalLifecycle.onOpenChange?.(false);
+    modalLifecycle.onOpenChange?.(true);
+    await flushPromises();
+    vm.onModalDrop(createDropEvent([file, file]));
+    vm.handleCustomUpload({ file });
+    expect(vm.uploadTasks.filter((task) => task.status !== 'success')).toEqual(
+      [],
+    );
+    expect(vm.uploadRulesLoading).toBe(false);
+    expect(mockTenantApi.smartUploadFile).toHaveBeenCalledOnce();
+    expect(mockTenantApi.batchUploadAttachmentsApi).not.toHaveBeenCalled();
+
+    await vm.loadUploadRules();
+    expect(vm.supportedUploadVisibilities).toEqual(['public']);
+    expect(vm.effectiveUploadVisibility).toBeUndefined();
+  });
+
+  it('retries a failed batch item with its original visibility after selecting another', async () => {
+    mockTenantApi.getUploadRulesApi.mockResolvedValue({
+      supported_visibilities: ['private', 'public'],
+    });
+    let finishBatch!: (result: {
+      items: Array<{
+        attachment?: { id: number };
+        error?: string;
+        success: boolean;
+      }>;
+    }) => void;
+    mockTenantApi.batchUploadAttachmentsApi.mockReturnValue(
+      new Promise((resolve) => {
+        finishBatch = resolve;
+      }),
+    );
+    const { vm } = mountHarness({
+      endpoint: 'tenant',
+      uploadVisibilityOptions: true,
+    });
+    const logo = createFile('logo.png', 128, 'image/png');
+    const optionalImage = createFile('optional.png', 128, 'image/png');
+
+    modalLifecycle.onOpenChange?.(true);
+    await flushPromises();
+    vm.selectedUploadVisibility = 'public';
+    vm.onModalDrop(createDropEvent([logo, optionalImage]));
+    expect(mockTenantApi.batchUploadAttachmentsApi).toHaveBeenCalledWith({
+      files: [logo, optionalImage],
+      visibility: 'public',
+    });
+    const [logoTask, optionalTask] = vm.uploadTasks;
+    if (!logoTask || !optionalTask)
+      throw new Error('Expected both batch tasks');
+    vm.cancelTask(optionalTask);
+    vm.selectedUploadVisibility = 'private';
+    finishBatch({
       items: [
-        { success: false, error: 'temporary' },
-        { success: true, attachment: { id: 2 } },
+        { error: 'Fixture failure', success: false },
+        { attachment: { id: 12 }, success: true },
       ],
     });
-    let releaseFirst:
-      | ((value: { attachment: { id: number } }) => void)
-      | undefined;
-    mockTenantApi.smartUploadFile.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseFirst = resolve;
-        }),
-    );
-    const { vm } = mountHarness({
-      endpoint: 'tenant',
-      visibilityMode: 'select',
-      maxConcurrency: 1,
-    });
-    await vm.loadUploadCapabilities();
-    vm.selectedVisibility = 'public';
-    vm.onModalDrop(
-      createDropEvent([
-        createFile(
-          'small.png',
-          FILE_PICKER_BATCH_SIZE_THRESHOLD - 1,
-          'image/png',
-        ),
-        createFile(
-          'small-2.png',
-          FILE_PICKER_BATCH_SIZE_THRESHOLD - 2,
-          'image/png',
-        ),
-        createFile('first.bin', FILE_PICKER_BATCH_SIZE_THRESHOLD + 1),
-        createFile('second.bin', FILE_PICKER_BATCH_SIZE_THRESHOLD + 2),
-      ]),
-    );
     await flushPromises();
-    expect(mockTenantApi.batchUploadAttachmentsApi).toHaveBeenCalledWith(
-      expect.objectContaining({ visibility: 'public' }),
-    );
-    expect(vm.selectedVisibility).toBe('private');
-    expect(vm.uploadTasks.every((task) => task.visibility === 'public')).toBe(
-      true,
-    );
-    const failed = vm.uploadTasks.find((task) => task.name === 'small.png');
-    expect(failed?.status).toBe('error');
-    if (failed) vm.retryTask(failed);
+
+    expect(logoTask).toMatchObject({ status: 'error', visibility: 'public' });
+    expect(optionalTask).toMatchObject({
+      status: 'cancelled',
+      visibility: 'public',
+    });
+    expect(vm.selectedFiles).toEqual([]);
+    expect(vm.effectiveUploadVisibility).toBe('private');
+
+    vm.retryTask(logoTask);
+    await flushPromises();
+    expect(mockTenantApi.smartUploadFile).toHaveBeenCalledOnce();
     expect(mockTenantApi.smartUploadFile).toHaveBeenCalledWith(
-      expect.objectContaining({ visibility: 'public' }),
+      { file: logo, visibility: 'public' },
       expect.any(Function),
-      expect.any(Object),
+      { signal: expect.any(AbortSignal) },
     );
-    releaseFirst?.({ attachment: { id: 1 } });
+  });
+
+  it('ignores rules from an earlier modal session that finishes after the current read', async () => {
+    let resolveEarlier:
+      | ((value: { supported_visibilities: string[] }) => void)
+      | undefined;
+    mockTenantApi.getUploadRulesApi
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveEarlier = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ supported_visibilities: ['public'] });
+    const { vm } = mountHarness({
+      endpoint: 'tenant',
+      uploadVisibilityOptions: true,
+    });
+    modalLifecycle.onOpenChange?.(true);
+    modalLifecycle.onOpenChange?.(false);
+    modalLifecycle.onOpenChange?.(true);
     await flushPromises();
-    expect(
-      mockTenantApi.smartUploadFile.mock.calls.every(
-        ([payload]) => payload.visibility === 'public',
-      ),
-    ).toBe(true);
+    expect(vm.supportedUploadVisibilities).toEqual(['public']);
+    expect(vm.effectiveUploadVisibility).toBeUndefined();
+
+    if (!resolveEarlier) throw new Error('Expected the earlier rules read');
+    resolveEarlier({ supported_visibilities: ['private'] });
+    await flushPromises();
+    expect(vm.supportedUploadVisibilities).toEqual(['public']);
+    expect(vm.effectiveUploadVisibility).toBeUndefined();
   });
 
-  it('fails closed when the capability request fails', async () => {
-    mockTenantApi.getUploadCapabilitiesApi.mockRejectedValue(
-      new Error('unavailable'),
-    );
-    const { vm } = mountHarness({
-      endpoint: 'tenant',
-      visibilityMode: 'select',
-    });
-    await vm.loadUploadCapabilities();
-    expect(vm.canUpload).toBe(false);
-    expect(vm.availableVisibilities).toEqual([]);
-    await vm.loadFiles();
-    expect(mockTenantApi.getAttachmentListApi).toHaveBeenCalledOnce();
-  });
-
-  it('keeps public visibility for every file in one chooser selection', async () => {
-    mockTenantApi.getUploadCapabilitiesApi.mockResolvedValue({
-      driver: 'qiniu-kodo',
-      visibilities: ['public'],
+  it('requires a new public choice after one multi-file chooser selection', async () => {
+    mockTenantApi.getUploadRulesApi.mockResolvedValue({
+      supported_visibilities: ['public'],
     });
     const { vm } = mountHarness({
       endpoint: 'tenant',
-      visibilityMode: 'select',
+      uploadVisibilityOptions: true,
     });
-    await vm.loadUploadCapabilities();
-    vm.selectedVisibility = 'public';
+    modalLifecycle.onOpenChange?.(true);
+    await flushPromises();
+    vm.selectedUploadVisibility = 'public';
     const first = createFile('first.bin', FILE_PICKER_BATCH_SIZE_THRESHOLD + 1);
     const second = createFile(
       'second.bin',
       FILE_PICKER_BATCH_SIZE_THRESHOLD + 2,
     );
-    vm.snapshotSelection(first, [first, second]);
+    vm.snapshotUploadSelection(first, [first, second]);
     vm.handleCustomUpload({ file: first });
-    expect(vm.selectedVisibility).toBeUndefined();
-    vm.snapshotSelection(second, [first, second]);
+    vm.snapshotUploadSelection(second, [first, second]);
     vm.handleCustomUpload({ file: second });
     await flushPromises();
     expect(mockTenantApi.smartUploadFile).toHaveBeenCalledTimes(2);
     expect(
-      mockTenantApi.smartUploadFile.mock.calls.every(
-        ([payload]) => payload.visibility === 'public',
+      mockTenantApi.smartUploadFile.mock.calls.map(
+        ([payload]) => payload.visibility,
       ),
-    ).toBe(true);
+    ).toEqual(['public', 'public']);
+    expect(vm.effectiveUploadVisibility).toBeUndefined();
   });
 
   it('shows the storage configuration error without automatically retrying it', async () => {

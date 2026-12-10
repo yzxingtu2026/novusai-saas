@@ -1,4 +1,7 @@
-import type { AttachmentListParams } from '#/types/attachment';
+import type {
+  AttachmentListParams,
+  StorageVisibility,
+} from '#/types/attachment';
 
 export interface FilePickerProps {
   accept?: string;
@@ -9,9 +12,8 @@ export interface FilePickerProps {
   maxFileSize?: number;
   maxRetries?: number;
   multiple?: boolean;
-  visibility?: 'private' | 'public';
-  /** Let the user choose from the effective tenant driver's allowed visibilities. */
-  visibilityMode?: 'fixed' | 'select';
+  uploadVisibilityOptions?: boolean;
+  visibility?: StorageVisibility;
 }
 
 export interface UploadTask {
@@ -19,11 +21,11 @@ export interface UploadTask {
   file: File;
   name: string;
   size: number;
+  readonly visibility: StorageVisibility;
   status: 'cancelled' | 'error' | 'pending' | 'success' | 'uploading';
   percent: number;
   error?: string;
   retryCount: number;
-  visibility: 'private' | 'public';
   abortController?: AbortController;
 }
 
@@ -31,6 +33,7 @@ export interface UploadRules {
   allowedExtensions: string;
   deniedExtensions: string;
   maxFileSizeMb: number;
+  supportedVisibilities: StorageVisibility[];
 }
 
 export type AttachmentListQueryParams = AttachmentListParams;

@@ -18,6 +18,10 @@ from app.api.shared._kb_helpers import (
     create_url_import_documents,
     resolve_document_type,
 )
+from app.exceptions import BusinessException
+from app.plugins.module_loader import load_plugin_module
+from app.services.common.storage_config_resolver import StorageConfigResolver
+from app.storage import StorageConfig, storage_manager
 
 
 def test_normalize_attachment_hash_strips_sha256_prefix() -> None:
@@ -123,9 +127,69 @@ async def test_resolve_attachment_upload_rules_blocks_inactive_plan() -> None:
         config_service,
         db=db,
         tenant_id=7,
+        include_supported_visibilities=True,
     )
 
     assert rules["max_file_size_mb"] == 0
+    assert rules["supported_visibilities"] == []
+
+
+@pytest.mark.behavioral
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("driver_name", "options", "expected_visibilities"),
+    [
+        ("local", {}, ["private", "public"]),
+        ("qiniu-kodo", {"is_private": True}, ["private"]),
+        ("qiniu-kodo", {"is_private": False}, ["public"]),
+        ("qiniu-kodo", {"is_private": "false"}, []),
+        ("qiniu-kodo", {"is_private": 0}, []),
+        ("qiniu-kodo", {}, []),
+        ("unregistered-fixture", {}, []),
+        (None, {}, []),
+    ],
+)
+async def test_resolve_attachment_upload_rules_projects_effective_visibilities(
+    monkeypatch, driver_name, options, expected_visibilities
+) -> None:
+    tenant = SimpleNamespace(
+        has_active_plan=True, get_quota_value=lambda _key, _default: 20
+    )
+    db = AsyncMock()
+    db.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: tenant)
+    config_service = AsyncMock()
+    config_service.get_tenant_config.side_effect = [".png", ".exe"]
+    config_service.get_platform_config.return_value = 64
+    resolve_context = AsyncMock()
+    monkeypatch.setattr(StorageConfigResolver, "resolve_context", resolve_context)
+    if driver_name is None:
+        resolve_context.side_effect = BusinessException()
+    else:
+        config = StorageConfig(
+            driver=driver_name,
+            root_path="fictional-bucket",
+            base_url="https://cdn.example.invalid",
+            options={"access_key": "fixture-ak", "secret_key": "fixture-sk", **options},
+        )
+        resolve_context.return_value = ("custom", config, True)
+    if driver_name == "qiniu-kodo":
+        driver_class = load_plugin_module("qiniu-kodo", "driver").KodoStorageDriver
+        monkeypatch.setitem(storage_manager._drivers, driver_name, driver_class)
+
+    rules = await resolve_attachment_upload_rules(
+        config_service,
+        db=db,
+        tenant_id=7,
+        include_supported_visibilities=True,
+    )
+
+    resolve_context.assert_awaited_once_with(7)
+    assert rules == {
+        "allowed_extensions": ".png",
+        "denied_extensions": ".exe",
+        "max_file_size_mb": 20,
+        "supported_visibilities": expected_visibilities,
+    }
 
 
 def test_kb_helper_pure_builders() -> None:

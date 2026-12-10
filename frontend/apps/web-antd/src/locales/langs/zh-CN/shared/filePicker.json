@@ -9,6 +9,14 @@
   "dropFilesAnywhere": "拖放到窗口任意位置即可上传",
   "orClickToSelect": "或点击选择文件",
   "maxSizeHint": "最大文件大小：{size}",
+  "visibilityLabel": "上传可见性",
+  "visibilityPlaceholder": "选择可见性",
+  "visibilityPrivate": "私有",
+  "visibilityPublic": "公开",
+  "visibilityLoading": "正在读取存储的可见性设置…",
+  "visibilityRequired": "请先选择上传可见性，再添加文件。",
+  "visibilityUnavailable": "当前无法确认存储空间可见性，请联系管理员核对配置后重试。",
+  "publicVisibilityWarning": "任何拿到公开链接的人都可以查看文件。仅将 Logo 等适合公开展示的文件设为公开。",
   "empty": "暂无文件",
   "emptyHint": "请在上方上传文件或搜索已有文件",
   "uploadSuccess": "上传成功",
@@ -34,13 +42,5 @@
     "audio": "音频",
     "archive": "压缩包",
     "other": "其他"
-  },
-  "uploadVisibility": "上传可见性",
-  "chooseVisibility": "请选择可见性",
-  "visibilityUnavailable": "当前存储配置不可用于上传，请检查配置后重试。",
-  "publicWarning": "公开附件可被持有链接的人访问；每次上传都需重新选择。",
-  "visibility": {
-    "private": "私有",
-    "public": "公开"
   }
 }
