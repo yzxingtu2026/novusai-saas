@@ -77,6 +77,9 @@ class TenantOrgNodeDetailResponse(TenantOrgNodeResponse):
     permission_ids: list[int] = Field(
         default_factory=list, description="Assigned permission IDs"
     )
+    inactive_permission_ids: list[int] = Field(
+        default_factory=list, description="Retained disabled permission IDs"
+    )
     permission_codes: list[str] = Field(
         default_factory=list, description="Assigned permission codes"
     )

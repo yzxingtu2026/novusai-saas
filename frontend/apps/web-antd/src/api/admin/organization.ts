@@ -45,6 +45,7 @@ export interface OrgNodeInfoRaw {
   leader?: LeaderInfo | null;
   permissions_count?: number;
   permission_ids?: number[];
+  inactive_permission_ids?: number[];
   permission_codes?: string[];
   can_manage_member_ai?: boolean;
   data_scope?: null | OrgLeaderScopeType;
@@ -73,6 +74,7 @@ export interface OrgNodeInfo {
   leader?: LeaderInfo | null;
   permissionsCount?: number;
   permissionIds?: number[];
+  inactivePermissionIds?: number[];
   permissionCodes?: string[];
   canManageMemberAi?: boolean;
   dataScope?: null | OrgLeaderScopeType;
@@ -233,6 +235,7 @@ function transformOrgNode(raw: OrgNodeInfoRaw): OrgNodeInfo {
     leader: raw.leader,
     permissionsCount: raw.permissions_count,
     permissionIds: raw.permission_ids,
+    inactivePermissionIds: raw.inactive_permission_ids,
     permissionCodes: raw.permission_codes,
     canManageMemberAi: raw.can_manage_member_ai,
     dataScope: raw.data_scope,

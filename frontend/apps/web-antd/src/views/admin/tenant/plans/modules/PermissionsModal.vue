@@ -90,7 +90,7 @@ async function loadData() {
     permissionTree.value = transformPermissions(availablePermissions);
 
     // Extract assigned permission IDs / 提取已分配权限的 ID
-    selectedPermissionIds.value = assignedPermissions.map((p) => p.id);
+    selectedPermissionIds.value = assignedPermissions.map(({ id }) => id);
   } catch {
   } finally {
     loading.value = false;
@@ -107,9 +107,9 @@ function transformPermissions(
     id: item.id,
     code: item.code,
     name: item.name,
-    type: 'menu' as const,
+    type: item.type,
     parentId: item.parentId ?? null,
-    sortOrder: 0,
+    sortOrder: item.sortOrder,
     children: item.children ? transformPermissions(item.children) : undefined,
   }));
 }
@@ -138,7 +138,7 @@ defineExpose({ open });
           :permissions="permissionTree"
           :loading="loading"
           :default-expanded-level="0"
-          :show-inherited-badge="false"
+          inherit-menu-operations
         />
 
         <div

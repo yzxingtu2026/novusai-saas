@@ -1,6 +1,7 @@
 """Permission presentation and tree/menu composition helpers."""
 
 import re
+from collections import defaultdict
 
 from app.core.i18n import _
 from app.enums.rbac import PermissionScope
@@ -151,32 +152,40 @@ class PermissionPresentationDomain:
     def build_simple_permission_tree(
         cls,
         permissions: list[Permission],
-        parent_id: int | None = None,
     ) -> list:
         """Build the simplified plan-assignment permission tree with shared titles."""
 
         from app.schemas.tenant.plan import PermissionTreeSimpleResponse
 
-        tree: list[PermissionTreeSimpleResponse] = []
-        for permission in permissions:
-            if permission.parent_id != parent_id:
-                continue
+        ordered = sorted(permissions, key=lambda item: (item.sort_order, item.id))
+        known_ids = {permission.id for permission in ordered}
+        groups: dict[int | None, list[Permission]] = defaultdict(list)
+        for permission in ordered:
+            parent_id = permission.parent_id
+            groups[parent_id if parent_id in known_ids else None].append(permission)
 
-            children = cls.build_simple_permission_tree(permissions, permission.id)
-            tree.append(
-                PermissionTreeSimpleResponse(
-                    id=permission.id,
-                    code=permission.code,
-                    name=cls._translate_name(permission.name),
-                    type=permission.type,
-                    resource=permission.resource,
-                    parent_id=permission.parent_id,
-                    sort_order=permission.sort_order,
-                    children=children,
-                )
+        visited: set[int] = set()
+
+        def project(permission: Permission) -> PermissionTreeSimpleResponse:
+            visited.add(permission.id)
+            return PermissionTreeSimpleResponse(
+                id=permission.id,
+                code=permission.code,
+                name=cls._translate_name(permission.name),
+                type=permission.type,
+                resource=permission.resource,
+                parent_id=permission.parent_id,
+                sort_order=permission.sort_order,
+                children=[
+                    project(child)
+                    for child in groups[permission.id]
+                    if child.id not in visited
+                ],
             )
 
-        return sorted(tree, key=lambda item: item.sort_order)
+        tree = [project(permission) for permission in groups[None]]
+        tree.extend(project(item) for item in ordered if item.id not in visited)
+        return sorted(tree, key=lambda item: (item.sort_order, item.id))
 
     @staticmethod
     def _normalize_menu_ai_strings(values: list[str] | None) -> list[str]:

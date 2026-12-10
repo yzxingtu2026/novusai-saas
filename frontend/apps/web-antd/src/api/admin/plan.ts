@@ -145,6 +145,8 @@ export interface PermissionInfo {
   id: number;
   name: string;
   parentId?: null | number;
+  sortOrder: number;
+  type: 'menu' | 'operation';
 }
 
 /** Permission simple info (plan assigned permissions) / 权限简要信息 */
@@ -163,6 +165,8 @@ interface PermissionInfoRaw {
   id: number;
   name: string;
   parent_id?: null | number;
+  sort_order: number;
+  type: 'menu' | 'operation';
 }
 
 /** Plan list query params / 套餐列表查询参数 */
@@ -247,6 +251,8 @@ function transformPermission(raw: PermissionInfoRaw): PermissionInfo {
     id: raw.id,
     name: raw.name,
     parentId: raw.parent_id,
+    sortOrder: raw.sort_order,
+    type: raw.type,
   };
 }
 

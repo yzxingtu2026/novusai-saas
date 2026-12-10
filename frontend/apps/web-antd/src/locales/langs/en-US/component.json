@@ -2,6 +2,8 @@
   "permissionSelector": {
     "inherited": "Inherited",
     "inheritedFrom": "Inherited from role \"{role}\"",
+    "grantedByMenu": "Granted by selected menu",
+    "partialBranch": "Partially selected",
     "ownPermission": "Own Permission",
     "inheritedPermission": "Inherited Permission",
     "selectedSummary": "{selected}/{total} selected"
