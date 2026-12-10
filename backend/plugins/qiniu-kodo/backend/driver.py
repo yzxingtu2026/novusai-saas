@@ -102,11 +102,22 @@ class KodoStorageDriver(StorageDriver):
 
     MAX_PROCESS_SIZE = 20 * 1024 * 1024  # 20MB / 图像处理上限约 20MB
 
+    @classmethod
+    def get_supported_visibilities(cls, config: StorageConfig) -> tuple[str, ...]:
+        if not isinstance(config.options, dict):
+            return ()
+        is_private = config.options.get("is_private")
+        if is_private is True:
+            return (StorageVisibility.PRIVATE.value,)
+        if is_private is False:
+            return (StorageVisibility.PUBLIC.value,)
+        return ()
+
     def __init__(self, config: StorageConfig):
         super().__init__(config)
         sdk = _require_qiniu_sdk()
         options = config.options or {}
-        is_private = options.get("is_private", False)
+        is_private = options.get("is_private")
         if not isinstance(is_private, bool):
             raise StorageConfigError(
                 message=_("config.storage.qiniu_invalid_visibility"),

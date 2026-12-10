@@ -84,18 +84,30 @@ describe('file-picker-contracts', () => {
         allowed_extensions: '.png,.jpg',
         denied_extensions: '.exe',
         max_file_size_mb: 32,
+        supported_visibilities: ['private', 'public', 'private'],
       }),
     ).toEqual({
       allowedExtensions: '.png,.jpg',
       deniedExtensions: '.exe',
       maxFileSizeMb: 32,
+      supportedVisibilities: ['private', 'public'],
     });
 
     expect(normalizeUploadRulesResponse({})).toEqual({
       allowedExtensions: '',
       deniedExtensions: '',
       maxFileSizeMb: 100,
+      supportedVisibilities: [],
     });
+  });
+
+  it('rejects malformed visibility capability projections', () => {
+    for (const value of ['public', ['public', 'unknown'], { public: true }]) {
+      expect(
+        normalizeUploadRulesResponse({ supported_visibilities: value })
+          .supportedVisibilities,
+      ).toEqual([]);
+    }
   });
 
   it('validates file size, image-only mode, and extension allow/deny rules', () => {
@@ -129,6 +141,7 @@ describe('file-picker-contracts', () => {
           allowedExtensions: '.png,.jpg',
           deniedExtensions: '',
           maxFileSizeMb: 50,
+          supportedVisibilities: [],
         },
       }),
     ).toBe('shared.filePicker.extensionNotAllowed:{"ext":"pdf"}');
@@ -143,6 +156,7 @@ describe('file-picker-contracts', () => {
           allowedExtensions: '',
           deniedExtensions: '.exe,.bat',
           maxFileSizeMb: 50,
+          supportedVisibilities: [],
         },
       }),
     ).toBe('shared.filePicker.extensionDenied:{"ext":"exe"}');

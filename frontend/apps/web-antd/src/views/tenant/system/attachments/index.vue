@@ -4,7 +4,7 @@
  */
 import type { AttachmentInfo } from '#/types/attachment';
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
@@ -19,6 +19,7 @@ import {
 import { FilePicker } from '#/components/business/file-picker';
 import { useAttachmentListActions } from '#/composables/use-attachment-list-actions';
 import { $t } from '#/locales';
+import { useAccess } from '#/utils/access';
 import { formatDate, formatRelativeTime } from '#/utils/common';
 
 import {
@@ -54,6 +55,8 @@ const {
 });
 
 const pickerRef = ref<InstanceType<typeof FilePicker> | null>(null);
+const { hasAccessByCodes } = useAccess();
+const canUpload = computed(() => hasAccessByCodes(['attachment:upload']));
 
 // CRUD 页面 / CRUD page
 const { Grid, gridApi } = useCrudPage<AttachmentInfo>({
@@ -78,8 +81,11 @@ const { Grid, gridApi } = useCrudPage<AttachmentInfo>({
     <QuotaCard ref="quotaCardRef" />
     <DetailDrawerComp />
     <FilePicker
+      v-if="canUpload"
       ref="pickerRef"
+      endpoint="tenant"
       multiple
+      upload-visibility-options
       @select="
         () => {
           gridApi?.grid.commitProxy('query');
@@ -93,7 +99,7 @@ const { Grid, gridApi } = useCrudPage<AttachmentInfo>({
       <Grid>
         <!-- 左侧工具栏：上传按钮 -->
         <template #toolbar-actions>
-          <Button type="primary" @click="pickerRef?.open()">
+          <Button v-if="canUpload" type="primary" @click="pickerRef?.open()">
             <template #icon>
               <IconifyIcon icon="lucide:upload" class="size-4" />
             </template>

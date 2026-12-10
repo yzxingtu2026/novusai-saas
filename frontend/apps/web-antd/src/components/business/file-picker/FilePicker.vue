@@ -39,6 +39,7 @@ const props = withDefaults(defineProps<FilePickerProps>(), {
   maxFileSize: 100 * 1024 * 1024,
   maxRetries: 2,
   multiple: false,
+  uploadVisibilityOptions: false,
   visibility: 'private',
 });
 
@@ -55,6 +56,7 @@ const {
   clearErrors,
   currentPage,
   effectiveMaxFileSize,
+  effectiveUploadVisibility,
   errorCount,
   files,
   getPreviewUrl,
@@ -66,6 +68,7 @@ const {
   handleSearch,
   isDragOver,
   isImage,
+  loadUploadRules,
   loading,
   modalApi,
   onModalDragEnter,
@@ -80,8 +83,12 @@ const {
   retryTask,
   searchKeyword,
   selectedIds,
+  selectedUploadVisibility,
   showCategoryFilter,
+  supportedUploadVisibilities,
+  snapshotUploadSelection,
   total,
+  uploadRulesLoading,
   uploadTasks,
   uploadingCount,
   viewMode,
@@ -144,10 +151,76 @@ defineExpose({
 
       <!-- ========= Upper section: Upload + Queue / 上半区：上传 + 队列 ========= -->
       <div class="border-b border-border/60 pb-4">
+        <div v-if="uploadVisibilityOptions" class="mb-3 flex flex-col gap-2">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span class="text-sm font-medium">
+              {{ $t('shared.filePicker.visibilityLabel') }}
+            </span>
+            <Select
+              v-if="supportedUploadVisibilities.length > 0"
+              v-model:value="selectedUploadVisibility"
+              :aria-label="$t('shared.filePicker.visibilityLabel')"
+              :placeholder="$t('shared.filePicker.visibilityPlaceholder')"
+              :options="
+                supportedUploadVisibilities.map((value) => ({
+                  label: $t(
+                    value === 'private'
+                      ? 'shared.filePicker.visibilityPrivate'
+                      : 'shared.filePicker.visibilityPublic',
+                  ),
+                  value,
+                }))
+              "
+              class="w-40"
+            />
+          </div>
+          <p
+            v-if="uploadRulesLoading"
+            class="text-sm text-muted-foreground"
+            role="status"
+          >
+            {{ $t('shared.filePicker.visibilityLoading') }}
+          </p>
+          <div
+            v-else-if="supportedUploadVisibilities.length === 0"
+            class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
+          >
+            <span role="status">{{
+              $t('shared.filePicker.visibilityUnavailable')
+            }}</span>
+            <Button type="link" size="small" @click="loadUploadRules">
+              {{ $t('shared.common.refresh') }}
+            </Button>
+          </div>
+          <p
+            v-else-if="!effectiveUploadVisibility"
+            class="text-sm text-muted-foreground"
+            role="status"
+          >
+            {{ $t('shared.filePicker.visibilityRequired') }}
+          </p>
+          <p
+            v-if="
+              selectedUploadVisibility === 'public' ||
+              (supportedUploadVisibilities.length === 1 &&
+                supportedUploadVisibilities[0] === 'public')
+            "
+            class="flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-400"
+          >
+            <IconifyIcon
+              icon="lucide:triangle-alert"
+              class="mt-0.5 size-4 shrink-0"
+            />
+            {{ $t('shared.filePicker.publicVisibilityWarning') }}
+          </p>
+        </div>
+
         <!-- Upload zone / 上传区 -->
         <div class="upload-dropzone group rounded-xl">
           <Upload.Dragger
             :custom-request="handleCustomUpload"
+            :before-upload="snapshotUploadSelection"
+            :disabled="!effectiveUploadVisibility"
             :accept="accept"
             :multiple="multiple"
             :show-upload-list="false"
@@ -235,7 +308,23 @@ defineExpose({
                   >
                     {{ task.name }}
                   </span>
-                  <span class="shrink-0 text-[11px] text-muted-foreground">
+                  <Tag
+                    v-if="uploadVisibilityOptions"
+                    :color="task.visibility === 'public' ? 'orange' : 'default'"
+                    class="m-0 shrink-0"
+                  >
+                    {{
+                      $t(
+                        task.visibility === 'public'
+                          ? 'shared.filePicker.visibilityPublic'
+                          : 'shared.filePicker.visibilityPrivate',
+                      )
+                    }}
+                  </Tag>
+                  <span
+                    class="shrink-0 text-[11px] text-muted-foreground"
+                    :class="{ 'hidden sm:inline': uploadVisibilityOptions }"
+                  >
                     {{ formatFileSize(task.size) }}
                   </span>
                   <div class="w-24 shrink-0">

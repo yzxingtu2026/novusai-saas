@@ -32,7 +32,7 @@ def validate_qiniu_storage_options(
         return
     credentials = options if isinstance(options, dict) else {}
     if reason := qiniu_download_config_error(
-        base_url, is_private=credentials.get("is_private", False)
+        base_url, is_private=credentials.get("is_private")
     ):
         raise BusinessException(
             message=_(f"config.storage.{reason}"),

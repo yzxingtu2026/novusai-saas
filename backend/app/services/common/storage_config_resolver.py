@@ -31,17 +31,29 @@ if TYPE_CHECKING:
 ATTACHMENT_STORAGE_SNAPSHOT_KEY = "_storage_snapshot"
 
 
+def _qiniu_storage_location(config: StorageConfig) -> dict[str, str]:
+    """Record the bucket and prefix consumed by the native Qiniu driver."""
+    options = config.options or {}
+    return {
+        "bucket": str(config.root_path or options.get("bucket") or ""),
+        "prefix": str(options.get("prefix") or "").strip("/"),
+    }
+
+
 def build_attachment_storage_snapshot(
     storage_config: StorageConfig,
     scope: str,
-) -> dict[str, str | None]:
+) -> dict[str, Any]:
     """Build a non-secret storage snapshot stored on attachment.meta."""
-    return {
+    snapshot: dict[str, Any] = {
         "scope": scope,
         "driver": storage_config.driver,
         "root_path": storage_config.root_path,
         "base_url": storage_config.base_url,
     }
+    if storage_config.driver == "qiniu-kodo":
+        snapshot["location"] = _qiniu_storage_location(storage_config)
+    return snapshot
 
 
 def merge_attachment_storage_snapshot(
@@ -97,9 +109,11 @@ def infer_attachment_storage_scope(
 def _storage_snapshot_matches_config(
     snapshot: dict[str, Any] | None,
     config: StorageConfig,
+    *,
+    attachment_base_url: str | None = None,
 ) -> bool:
     if not isinstance(snapshot, dict):
-        return True
+        return config.driver != "qiniu-kodo" or attachment_base_url == config.base_url
     snapshot_driver = snapshot.get("driver")
     if snapshot_driver and snapshot_driver != config.driver:
         return False
@@ -107,7 +121,24 @@ def _storage_snapshot_matches_config(
     if snapshot_root_path and snapshot_root_path != config.root_path:
         return False
     snapshot_base_url = snapshot.get("base_url")
-    return not (snapshot_base_url and snapshot_base_url != config.base_url)
+    same_base_url = (
+        snapshot_base_url == config.base_url
+        if config.driver == "qiniu-kodo"
+        else not snapshot_base_url or snapshot_base_url == config.base_url
+    )
+    if config.driver != "qiniu-kodo" or snapshot_driver != config.driver:
+        return same_base_url
+    if "location" not in snapshot:
+        return same_base_url
+    location = snapshot["location"]
+    current_location = _qiniu_storage_location(config)
+    return (
+        snapshot.get("scope") in {"tenant", "platform"}
+        and bool(snapshot_root_path)
+        and isinstance(location, dict)
+        and location.get("bucket") == current_location["bucket"]
+        and location.get("prefix") == current_location["prefix"]
+    )
 
 
 class StorageConfigResolver:
@@ -401,28 +432,48 @@ class StorageConfigResolver:
         if scope == "platform":
             config = await self.resolve_platform_config()
             if config.driver == attachment.driver:
-                if not _storage_snapshot_matches_config(snapshot, config):
+                if not _storage_snapshot_matches_config(
+                    snapshot,
+                    config,
+                    attachment_base_url=getattr(attachment, "base_url", None),
+                ):
                     raise BusinessException(
                         message=_("error.common.invalid_parameter"),
                         code=ErrorCode.INVALID_PARAMETER,
                     )
                 await self._check_driver_available(config)
                 return config
+            if attachment.driver == "qiniu-kodo":
+                raise BusinessException(
+                    message=_("error.common.invalid_parameter"),
+                    code=ErrorCode.INVALID_PARAMETER,
+                )
 
         if scope == "tenant" and attachment.tenant_id is not None:
             try:
                 config = await self.resolve_tenant_config(attachment.tenant_id)
             except BusinessException:
+                if attachment.driver == "qiniu-kodo":
+                    raise
                 pass
             else:
                 if config.driver == attachment.driver:
-                    if not _storage_snapshot_matches_config(snapshot, config):
+                    if not _storage_snapshot_matches_config(
+                        snapshot,
+                        config,
+                        attachment_base_url=getattr(attachment, "base_url", None),
+                    ):
                         raise BusinessException(
                             message=_("error.common.invalid_parameter"),
                             code=ErrorCode.INVALID_PARAMETER,
                         )
                     await self._check_driver_available(config)
                     return config
+                if attachment.driver == "qiniu-kodo":
+                    raise BusinessException(
+                        message=_("error.common.invalid_parameter"),
+                        code=ErrorCode.INVALID_PARAMETER,
+                    )
 
         return await self.resolve_for_attachment(
             driver=attachment.driver,

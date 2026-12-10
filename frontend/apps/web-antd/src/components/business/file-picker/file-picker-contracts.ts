@@ -4,6 +4,8 @@ import type {
   UploadRules,
 } from './types';
 
+import type { StorageVisibility } from '#/types/attachment';
+
 import { formatFileSize } from '#/utils/file';
 
 type FilePickerTranslate = (
@@ -35,6 +37,7 @@ interface NormalizeUploadRulesResponse {
   allowed_extensions?: null | string;
   denied_extensions?: null | string;
   max_file_size_mb?: null | number;
+  supported_visibilities?: unknown;
 }
 
 interface ValidateFilePickerFileOptions {
@@ -50,10 +53,10 @@ export const FILE_PICKER_BATCH_MAX_FILES = 20;
 
 export function resolveFilePickerEndpoint(
   explicitEndpoint: FilePickerProps['endpoint'],
-  pathname: string,
+  routePath: string,
 ): 'admin' | 'tenant' {
   if (explicitEndpoint) return explicitEndpoint;
-  return pathname.startsWith('/admin') ? 'admin' : 'tenant';
+  return routePath.startsWith('/admin') ? 'admin' : 'tenant';
 }
 
 export function resolveAcceptMimeFilter(accept: FilePickerProps['accept']) {
@@ -99,10 +102,17 @@ export function buildFilePickerListQuery(
 export function normalizeUploadRulesResponse(
   rules: NormalizeUploadRulesResponse,
 ): UploadRules {
+  const visibilities = rules.supported_visibilities;
+  const supportedVisibilities: StorageVisibility[] =
+    Array.isArray(visibilities) &&
+    visibilities.every((value) => value === 'private' || value === 'public')
+      ? [...new Set<StorageVisibility>(visibilities)]
+      : [];
   return {
     allowedExtensions: rules.allowed_extensions ?? '',
     deniedExtensions: rules.denied_extensions ?? '',
     maxFileSizeMb: rules.max_file_size_mb ?? 100,
+    supportedVisibilities,
   };
 }
 

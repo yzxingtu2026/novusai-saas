@@ -10,8 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.configs.service import PLATFORM_TENANT_ID, ConfigService
+from app.exceptions import BusinessException, StorageConfigError
 from app.models.tenant.tenant import Tenant
+from app.services.common.storage_config_resolver import StorageConfigResolver
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
+from app.storage import storage_manager
 
 
 async def can_preview_private_attachment(
@@ -73,7 +76,8 @@ async def resolve_attachment_upload_rules(
     *,
     db: AsyncSession | None = None,
     tenant_id: int | None = None,
-) -> dict[str, int | str]:
+    include_supported_visibilities: bool = False,
+) -> dict[str, int | str | list[str]]:
     """Resolve upload rules with tenant fallback to platform defaults."""
     allowed = ""
     denied = ""
@@ -130,11 +134,41 @@ async def resolve_attachment_upload_rules(
             ]
             effective_max_size_mb = min(limits) if limits else 0
 
-    return {
+    rules: dict[str, int | str | list[str]] = {
         "allowed_extensions": str(allowed) if allowed else "",
         "denied_extensions": str(denied) if denied else "",
         "max_file_size_mb": effective_max_size_mb,
     }
+    if include_supported_visibilities:
+        rules["supported_visibilities"] = (
+            await resolve_attachment_supported_visibilities(db, tenant_id=tenant_id)
+            if db is not None and tenant_id is not None and effective_max_size_mb > 0
+            else []
+        )
+    return rules
+
+
+async def resolve_attachment_supported_visibilities(
+    db: AsyncSession, *, tenant_id: int
+) -> list[str]:
+    """中文: 仅投影有效驱动的可见性，配置读取异常时禁止选择。
+
+    EN: Project only the effective driver's visibility capabilities, with no
+    supported choices when storage configuration cannot be resolved.
+    """
+    resolver = StorageConfigResolver(db)
+    try:
+        _, config, _ = await resolver.resolve_context(tenant_id)
+        driver = storage_manager.get_driver_class(config.driver)
+        if driver is None:
+            return []
+        return [
+            visibility
+            for visibility in driver.get_supported_visibilities(config)
+            if visibility in {"private", "public"}
+        ]
+    except (BusinessException, StorageConfigError):
+        return []
 
 
 def with_attachment_preview_url(

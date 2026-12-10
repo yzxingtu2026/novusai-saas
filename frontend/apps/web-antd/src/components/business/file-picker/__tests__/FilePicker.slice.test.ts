@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import type { AttachmentInfo } from '#/types/attachment';
+import type { AttachmentInfo, StorageVisibility } from '#/types/attachment';
 
 import { mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
@@ -17,6 +17,7 @@ type UploadTask = {
   size: number;
   status: 'error' | 'pending' | 'success' | 'uploading';
   uid: string;
+  visibility: StorageVisibility;
 };
 
 const ModalStub = defineComponent({
@@ -41,6 +42,7 @@ const buildCoreState = () => ({
   clearErrors: vi.fn(),
   currentPage: ref(1),
   effectiveMaxFileSize: ref(1024),
+  effectiveUploadVisibility: ref<StorageVisibility | undefined>('private'),
   errorCount: ref(0),
   files: ref<AttachmentInfo[]>([]),
   getPreviewUrl: vi.fn(() => ''),
@@ -52,6 +54,7 @@ const buildCoreState = () => ({
   handleSearch: vi.fn(),
   isDragOver: ref(false),
   isImage: vi.fn(() => false),
+  loadUploadRules: vi.fn(),
   loading: ref(false),
   modalApi: {
     close: vi.fn(),
@@ -69,8 +72,12 @@ const buildCoreState = () => ({
   retryTask: vi.fn(),
   searchKeyword: ref(''),
   selectedIds: ref(new Set<number>()),
+  selectedUploadVisibility: ref<StorageVisibility>(),
   showCategoryFilter: ref(false),
+  snapshotUploadSelection: vi.fn(),
+  supportedUploadVisibilities: ref<StorageVisibility[]>([]),
   total: ref(0),
+  uploadRulesLoading: ref(false),
   uploadTasks: ref<UploadTask[]>([]),
   uploadingCount: ref(0),
   viewMode: ref<'grid' | 'list'>('grid'),
@@ -304,9 +311,14 @@ vi.mock('ant-design-vue', () => {
 
   const UploadDragger = defineComponent({
     name: 'UploadDraggerStub',
-    setup(_, { slots }) {
+    props: { disabled: Boolean },
+    setup(props, { slots }) {
       return () =>
-        h('div', { 'data-testid': 'upload-dragger' }, slots.default?.());
+        h(
+          'button',
+          { 'data-testid': 'upload-dragger', disabled: props.disabled },
+          slots.default?.(),
+        );
     },
   });
 
@@ -405,6 +417,7 @@ describe('filePicker shell slice', () => {
         size: 128,
         percent: 38,
         status: 'uploading',
+        visibility: 'private',
       },
     ]);
 
@@ -423,6 +436,90 @@ describe('filePicker shell slice', () => {
     await nextTick();
 
     expect(wrapper.text()).not.toContain('shared.filePicker.uploadingTitle');
+  });
+
+  it('shows public intent before enabling the opt-in upload zone', async () => {
+    const effectiveUploadVisibility = ref<StorageVisibility>();
+    const supportedUploadVisibilities = ref<StorageVisibility[]>(['public']);
+    coreState.current = createCoreState({
+      effectiveUploadVisibility,
+      supportedUploadVisibilities,
+    });
+    const wrapper = mountFilePicker({
+      props: { uploadVisibilityOptions: true },
+    });
+    const dragger = wrapper.get<HTMLButtonElement>(
+      '[data-testid="upload-dragger"]',
+    );
+
+    expect(dragger.element.disabled).toBe(true);
+    expect(wrapper.text()).toContain('shared.filePicker.visibilityRequired');
+    expect(wrapper.text()).toContain(
+      'shared.filePicker.publicVisibilityWarning',
+    );
+    expect(wrapper.get('select').text()).toBe(
+      'shared.filePicker.visibilityPublic',
+    );
+
+    effectiveUploadVisibility.value = 'public';
+    await nextTick();
+    expect(dragger.element.disabled).toBe(false);
+    expect(wrapper.text()).toContain(
+      'shared.filePicker.publicVisibilityWarning',
+    );
+    expect(wrapper.text()).not.toContain(
+      'shared.filePicker.visibilityRequired',
+    );
+
+    supportedUploadVisibilities.value = [];
+    effectiveUploadVisibility.value = undefined;
+    await nextTick();
+    expect(dragger.element.disabled).toBe(true);
+    expect(wrapper.find('select').exists()).toBe(false);
+    expect(wrapper.text()).toContain('shared.filePicker.visibilityUnavailable');
+    const retry = wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'shared.common.refresh');
+    if (!retry) throw new Error('Expected visibility rules retry');
+    await retry.trigger('click');
+    expect(coreState.current.loadUploadRules).toHaveBeenCalledOnce();
+  });
+
+  it('keeps fixed-visibility callers on the existing upload UI', () => {
+    const wrapper = mountFilePicker({ props: { visibility: 'public' } });
+
+    expect(
+      wrapper.get<HTMLButtonElement>('[data-testid="upload-dragger"]').element
+        .disabled,
+    ).toBe(false);
+    expect(wrapper.text()).not.toContain('shared.filePicker.visibilityLabel');
+    expect(wrapper.text()).not.toContain(
+      'shared.filePicker.publicVisibilityWarning',
+    );
+  });
+
+  it('shows the public-link warning only after choosing public visibility', async () => {
+    const selectedUploadVisibility = ref<StorageVisibility>('private');
+    coreState.current = createCoreState({
+      selectedUploadVisibility,
+      snapshotUploadSelection: vi.fn(),
+      supportedUploadVisibilities: ref<StorageVisibility[]>([
+        'private',
+        'public',
+      ]),
+    });
+    const wrapper = mountFilePicker({
+      props: { uploadVisibilityOptions: true },
+    });
+
+    expect(wrapper.text()).not.toContain(
+      'shared.filePicker.publicVisibilityWarning',
+    );
+    selectedUploadVisibility.value = 'public';
+    await nextTick();
+    expect(wrapper.text()).toContain(
+      'shared.filePicker.publicVisibilityWarning',
+    );
   });
 
   it('enables confirm button when selection exists in multi-select mode', async () => {

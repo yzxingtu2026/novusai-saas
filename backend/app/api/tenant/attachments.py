@@ -78,7 +78,8 @@ class TenantAttachmentController(TenantController):
             current_admin: ActiveTenantAdmin,
         ):
             """
-            获取企业上传规则（扩展名白名单、黑名单、大小限制） / Get tenant upload rules (extension whitelist, blacklist, size limits)
+            获取企业上传规则（扩展名、大小限制、支持的可见性）。
+            Get tenant upload rules (extensions, size limits, supported visibilities).
 
             优先使用企业配置，留空则回退平台配置。
             Uses tenant config first, falls back to platform config if empty.
@@ -91,6 +92,7 @@ class TenantAttachmentController(TenantController):
                     config_service,
                     db=db,
                     tenant_id=current_admin.tenant_id,
+                    include_supported_visibilities=True,
                 )
             )
 
