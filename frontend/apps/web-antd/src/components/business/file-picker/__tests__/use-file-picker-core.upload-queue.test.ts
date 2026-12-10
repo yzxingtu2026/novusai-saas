@@ -11,6 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FILE_PICKER_BATCH_SIZE_THRESHOLD } from '../file-picker-contracts';
 import { useFilePickerCore } from '../use-file-picker-core';
 
+// Queue cases pass explicit endpoints. The routing suite uses a real router.
+vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/admin' }) }));
+
 const mockAdminApi = vi.hoisted(() => ({
   batchUploadAttachmentsApi: vi.fn(),
   getAttachmentListApi: vi.fn(),

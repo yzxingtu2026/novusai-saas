@@ -8,6 +8,7 @@ import type {
 import type { AttachmentInfo, StorageVisibility } from '#/types/attachment';
 
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
 
@@ -63,9 +64,10 @@ function isUploadRequestPayload(value: unknown): value is UploadRequestPayload {
 
 export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   const { onSelect, props } = options;
+  const route = useRoute();
 
   const resolvedEndpoint = computed(() => {
-    return resolveFilePickerEndpoint(props.endpoint, window.location.pathname);
+    return resolveFilePickerEndpoint(props.endpoint, route.path);
   });
 
   const uploadRules = ref<null | UploadRules>(null);
@@ -89,6 +91,18 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     }
     return props.maxFileSize;
   });
+
+  watch(
+    resolvedEndpoint,
+    () => {
+      uploadRulesRequest += 1;
+      uploadRules.value = null;
+      uploadRulesLoading.value = false;
+      selectedUploadVisibility.value = undefined;
+      selectionSnapshots = new WeakMap<File, StorageVisibility>();
+    },
+    { flush: 'sync' },
+  );
 
   async function loadUploadRules() {
     if (!props.uploadVisibilityOptions && uploadRules.value) return;

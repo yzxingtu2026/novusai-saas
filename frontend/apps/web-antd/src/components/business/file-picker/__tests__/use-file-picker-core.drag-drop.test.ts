@@ -5,6 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useFilePickerCore } from '../use-file-picker-core';
 
+// These drag/drop cases pass explicit endpoints. Routing is tested separately.
+vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/admin' }) }));
+
 const mocks = vi.hoisted(() => ({
   adminBatchUploadApi: vi.fn(),
   adminGetAttachmentListApi: vi.fn(),

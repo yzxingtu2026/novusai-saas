@@ -53,10 +53,10 @@ export const FILE_PICKER_BATCH_MAX_FILES = 20;
 
 export function resolveFilePickerEndpoint(
   explicitEndpoint: FilePickerProps['endpoint'],
-  pathname: string,
+  routePath: string,
 ): 'admin' | 'tenant' {
   if (explicitEndpoint) return explicitEndpoint;
-  return pathname.startsWith('/admin') ? 'admin' : 'tenant';
+  return routePath.startsWith('/admin') ? 'admin' : 'tenant';
 }
 
 export function resolveAcceptMimeFilter(accept: FilePickerProps['accept']) {
