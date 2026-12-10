@@ -185,9 +185,7 @@ class AdminPlanController(GlobalController):
             """
             service = TenantPlanService(db)
             perm_service = PermissionService(db)
-            permissions = await perm_service.fill_parent_permissions_for_tree(
-                await service.get_available_permissions()
-            )
+            permissions = await service.get_available_permissions()
 
             return success(
                 data=perm_service.build_simple_permission_tree(permissions),

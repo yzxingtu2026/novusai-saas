@@ -17,10 +17,19 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
-import { Button, Empty, Spin, Tag, Tooltip, Tree } from 'ant-design-vue';
+import {
+  Button,
+  Checkbox,
+  Empty,
+  Spin,
+  Tag,
+  Tooltip,
+  Tree,
+} from 'ant-design-vue';
 
 import { $t } from '#/locales';
 
+import { getMenuGrantedOperationIds } from './plan-selection';
 import {
   getAllPermissionIds,
   getExpandedKeys,
@@ -30,12 +39,16 @@ import {
 // Props / 属性
 const props = withDefaults(
   defineProps<{
+    /** Enable independent selection of menu and operation IDs. */
+    checkStrictly?: boolean;
     /** Default expanded level / 默认展开层级 */
     defaultExpandedLevel?: number;
     /** Inherited permission source mapping Map<permissionId, roleName> / 继承权限的来源映射 */
     inheritedFromMap?: Map<number, string>;
     /** Inherited permission ID list (shown as grey locked) / 继承的权限 ID 列表 */
     inheritedPermissionIds?: number[];
+    /** Enable the tenant-plan menu-to-operation grant contract. */
+    inheritMenuOperations?: boolean;
     /** Loading state / 加载状态 */
     loading?: boolean;
     /** Selected permission ID list (v-model) / 选中的权限 ID 列表 */
@@ -48,8 +61,10 @@ const props = withDefaults(
     showSelectAll?: boolean;
   }>(),
   {
+    checkStrictly: false,
     modelValue: () => [],
     inheritedPermissionIds: () => [],
+    inheritMenuOperations: false,
     inheritedFromMap: () => new Map(),
     loading: false,
     showInheritedBadge: true,
@@ -108,13 +123,26 @@ const descendantKeyMap = computed(() => {
 
 // Computed: inherited permission ID set / 继承权限 ID 集合
 const inheritedIdSet = computed(() => new Set(props.inheritedPermissionIds));
+const explicitIds = computed(() => new Set(checkedKeys.value));
+const menuGrantedIds = computed(() => {
+  if (!props.inheritMenuOperations) return new Set<number>();
+  const granted = getMenuGrantedOperationIds(
+    props.permissions,
+    explicitIds.value,
+  );
+  return new Set([...granted].filter((id) => !explicitIds.value.has(id)));
+});
+const displayInheritedIds = computed(
+  () => new Set([...inheritedIdSet.value, ...menuGrantedIds.value]),
+);
 
 // Computed: tree data / 树形数据
 const treeData = computed(() =>
   transformToAntTreeData(
     props.permissions,
-    inheritedIdSet.value,
+    displayInheritedIds.value,
     props.inheritedFromMap,
+    menuGrantedIds.value,
   ),
 );
 
@@ -126,15 +154,22 @@ const selectableIds = computed(() =>
   allPermissionIds.value.filter((id) => !inheritedIdSet.value.has(id)),
 );
 
-// Computed: whether all selected / 是否全选
-const isAllSelected = computed(() => {
-  if (selectableIds.value.length === 0) return false;
-  return selectableIds.value.every((id) => checkedKeys.value.includes(id));
-});
-
-// Stats: total and selected count (excluding inherited) / 统计：总数与已选数量
 const totalCount = computed(() => allPermissionIds.value.length);
-const selectedCount = computed(() => checkedKeys.value.length);
+const displayedCheckedKeys = computed(() =>
+  allPermissionIds.value.filter(
+    (id) => explicitIds.value.has(id) || displayInheritedIds.value.has(id),
+  ),
+);
+const selectedPermissionKeySet = computed(
+  () => new Set(displayedCheckedKeys.value),
+);
+const selectedCount = computed(() => selectedPermissionKeySet.value.size);
+const isAllSelected = computed(
+  () => totalCount.value > 0 && selectedCount.value === totalCount.value,
+);
+const isIndeterminate = computed(
+  () => selectedCount.value > 0 && !isAllSelected.value,
+);
 const expandedKeySet = computed(
   () =>
     new Set(
@@ -143,9 +178,16 @@ const expandedKeySet = computed(
       ),
     ),
 );
-const selectedPermissionKeySet = computed(
-  () => new Set([...checkedKeys.value, ...props.inheritedPermissionIds]),
-);
+
+function isPartialBranch(id: number): boolean {
+  if (!props.inheritMenuOperations) return false;
+  const granted = selectedPermissionKeySet.value;
+  const descendants = descendantKeyMap.value.get(id) ?? [];
+  const selected =
+    descendants.filter((childId) => granted.has(childId)).length +
+    Number(granted.has(id));
+  return selected > 0 && selected < descendants.length + 1;
+}
 
 // Watch props.modelValue changes (deep watch to ensure array updates) / 监听 props.modelValue 变化
 watch(
@@ -286,7 +328,7 @@ function handleCheck(
   // Filter numeric keys and exclude inherited permissions / 过滤出数字类型的 key，并排除继承权限
   const numericKeys = keys
     .filter((key): key is number => typeof key === 'number')
-    .filter((id) => !inheritedIdSet.value.has(id));
+    .filter((id) => !displayInheritedIds.value.has(id));
 
   checkedKeys.value = numericKeys;
   emit('update:modelValue', numericKeys);
@@ -297,10 +339,15 @@ function handleCheck(
  * Select all / 全选
  */
 function selectAll() {
-  const newKeys = [...new Set([...checkedKeys.value, ...selectableIds.value])];
-  checkedKeys.value = newKeys;
-  emit('update:modelValue', newKeys);
-  emit('change', newKeys);
+  const newKeys = new Set([...checkedKeys.value, ...selectableIds.value]);
+  if (props.inheritMenuOperations) {
+    for (const id of getMenuGrantedOperationIds(props.permissions, newKeys)) {
+      if (!explicitIds.value.has(id)) newKeys.delete(id);
+    }
+  }
+  checkedKeys.value = [...newKeys];
+  emit('update:modelValue', checkedKeys.value);
+  emit('change', checkedKeys.value);
 }
 
 /**
@@ -404,17 +451,18 @@ defineExpose({
         class="mb-2 flex items-center justify-between"
       >
         <div class="flex items-center gap-3">
-          <Button size="small" type="link" @click="toggleSelectAll">
-            <IconifyIcon
-              :icon="isAllSelected ? 'lucide:square-check' : 'lucide:square'"
-              class="mr-1"
-            />
+          <Checkbox
+            :checked="isAllSelected"
+            :disabled="selectableIds.length === 0"
+            :indeterminate="isIndeterminate"
+            @change="toggleSelectAll"
+          >
             {{
               isAllSelected
                 ? $t('shared.common.deselectAll')
                 : $t('shared.common.selectAll')
             }}
-          </Button>
+          </Checkbox>
           <span class="text-xs text-muted-foreground">
             {{
               $t('component.permissionSelector.selectedSummary', {
@@ -445,12 +493,12 @@ defineExpose({
         v-else
         class="permission-tree"
         :expanded-keys="expandedKeys"
-        :checked-keys="checkedKeys"
+        :checked-keys="displayedCheckedKeys"
         :tree-data="treeData as AntTreeProps['treeData']"
         checkable
         :selectable="false"
         :block-node="true"
-        :check-strictly="false"
+        :check-strictly="checkStrictly || inheritMenuOperations"
         @check="handleCheck"
         @expand="handleExpand"
       >
@@ -518,18 +566,30 @@ defineExpose({
             <Tooltip
               v-if="showInheritedBadge && nodeData.isInherited"
               :title="
-                nodeData.inheritedFrom
-                  ? $t('component.permissionSelector.inheritedFrom', {
-                      role: nodeData.inheritedFrom,
-                    })
-                  : $t('component.permissionSelector.inherited')
+                nodeData.isMenuGranted
+                  ? $t('component.permissionSelector.grantedByMenu')
+                  : nodeData.inheritedFrom
+                    ? $t('component.permissionSelector.inheritedFrom', {
+                        role: nodeData.inheritedFrom,
+                      })
+                    : $t('component.permissionSelector.inherited')
               "
             >
               <Tag color="default" class="permission-node__badge !m-0 text-xs">
                 <IconifyIcon icon="lucide:link" class="mr-1 size-3" />
-                {{ $t('component.permissionSelector.inherited') }}
+                {{
+                  nodeData.isMenuGranted
+                    ? $t('component.permissionSelector.grantedByMenu')
+                    : $t('component.permissionSelector.inherited')
+                }}
               </Tag>
             </Tooltip>
+            <Tag
+              v-if="isPartialBranch(nodeData.key)"
+              class="permission-node__badge !m-0 text-xs"
+            >
+              {{ $t('component.permissionSelector.partialBranch') }}
+            </Tag>
           </div>
         </template>
       </Tree>
@@ -627,7 +687,8 @@ defineExpose({
       color: hsl(var(--foreground));
     }
 
-    .ant-tree-treenode:hover .permission-node:not(.is-expanded) {
+    .ant-tree-treenode:hover
+      .permission-node:not(.is-selected):not(.is-inherited) {
       background-color: hsl(var(--accent));
       border-color: hsl(var(--border) / 70%);
     }
@@ -678,19 +739,12 @@ defineExpose({
     box-shadow 0.25s ease;
 
   &.is-selected {
-    background-color: hsl(var(--accent));
-    border-color: hsl(var(--border));
+    background-color: hsl(var(--primary) / 12%);
+    border-color: hsl(var(--primary) / 45%);
   }
 
   &.is-expanded {
-    background-color: hsl(var(--accent));
-    border-color: hsl(var(--border) / 75%);
-    box-shadow: inset 0 0 0 1px hsl(var(--primary) / 8%);
-
-    .permission-node__title,
-    .permission-node__code {
-      color: hsl(var(--primary));
-    }
+    border-inline-start: 3px solid hsl(var(--muted-foreground) / 55%);
 
     .permission-node__type-icon {
       transform: scale(1.06);

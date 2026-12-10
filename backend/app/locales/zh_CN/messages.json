@@ -1657,6 +1657,7 @@
         "no_permission_to_view": "无权查看该角色",
         "no_permission_to_manage": "无权管理该角色",
         "cannot_assign_permission": "无权分配该权限，只能分配您已拥有的权限",
+        "new_permission_outside_parent": "新增的子组织权限必须在直接父组织当前权限范围内",
         "parent_must_be_visible": "父角色必须是您的角色或其下级角色",
         "invalid_child_type": "当前节点类型不允许添加此类型的子节点",
         "only_department_can_set_leader": "只有部门类型节点才能设置负责人",
