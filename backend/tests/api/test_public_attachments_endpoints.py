@@ -3,11 +3,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from fastapi.testclient import TestClient
 
 from app.api.public import attachments as attachments_api
+from app.core.config import settings
 from app.core.deps import get_db
 
 
@@ -385,3 +386,127 @@ def test_public_image_endpoint_redirects_to_original_when_params_are_empty(
         expires=3600,
         preview=True,
     )
+
+
+def _mock_processable_image(monkeypatch, *, limit: int):
+    from app.configs.service import ConfigService
+    from app.services.common import ImageProcessService
+    from app.services.tenant.attachment_download_service import (
+        AttachmentDownloadService,
+    )
+
+    attachment = SimpleNamespace(id=26, tenant_id=23, visibility="public")
+    get_config = AsyncMock(return_value=limit)
+    enabled = AsyncMock(return_value=True)
+
+    async def validate_access(self, attachment_arg, token, *, preview=False):
+        assert attachment_arg is attachment
+        assert preview is True
+        if token == "denied":
+            raise HTTPException(status_code=403)
+
+    async def parse_params(self, **kwargs):
+        return SimpleNamespace(is_empty=lambda: not any(kwargs.values()))
+
+    monkeypatch.setattr(ConfigService, "get_platform_config", get_config)
+    monkeypatch.setattr(
+        AttachmentDownloadService, "get_attachment", AsyncMock(return_value=attachment)
+    )
+    monkeypatch.setattr(AttachmentDownloadService, "validate_access", validate_access)
+    monkeypatch.setattr(
+        AttachmentDownloadService,
+        "get_redirect_url",
+        AsyncMock(return_value="https://cdn.example.com/original.png"),
+    )
+    monkeypatch.setattr(ImageProcessService, "is_enabled", enabled)
+    monkeypatch.setattr(ImageProcessService, "parse_params", parse_params)
+    monkeypatch.setattr(
+        ImageProcessService,
+        "get_processed_image_response",
+        AsyncMock(return_value="https://cdn.example.com/processed.png"),
+    )
+    attachments_api._image_rate_buckets.clear()
+    attachments_api._last_eviction = 0.0
+    return get_config, enabled
+
+
+def test_public_image_rate_limit_uses_trusted_proxy_client_and_independent_buckets(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_IPS", "10.42.0.8")
+    _mock_processable_image(monkeypatch, limit=2)
+    app = _build_test_app(AsyncMock())
+
+    with TestClient(app, client=("10.42.0.8", 12345)) as client:
+
+        def fetch(forwarded: str):
+            return client.get(
+                "/api/public/attachments/26/image?w=320",
+                headers={"X-Forwarded-For": forwarded},
+                follow_redirects=False,
+            )
+
+        assert [fetch("192.0.2.21").status_code for _ in range(2)] == [307, 307]
+        limited = fetch("192.0.2.21")
+        assert (limited.status_code, limited.json()["code"]) == (429, 4290)
+        assert fetch("192.0.2.22").status_code == 307
+
+
+def test_public_image_rate_limit_ignores_spoofed_forwarded_headers(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_IPS", "10.42.0.8")
+    _mock_processable_image(monkeypatch, limit=2)
+    app = _build_test_app(AsyncMock())
+
+    with TestClient(app, client=("192.0.2.40", 12345)) as client:
+
+        def fetch(forwarded: str):
+            return client.get(
+                "/api/public/attachments/26/image?w=320",
+                headers={"X-Forwarded-For": forwarded, "X-Real-IP": forwarded},
+                follow_redirects=False,
+            )
+
+        assert fetch("192.0.2.21").status_code == 307
+        assert fetch("192.0.2.22").status_code == 307
+        limited = fetch("192.0.2.23")
+        assert (limited.status_code, limited.json()["code"]) == (429, 4290)
+
+
+def test_public_image_non_processing_requests_do_not_spend_budget(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_IPS", "")
+    get_config, enabled = _mock_processable_image(monkeypatch, limit=1)
+    app = _build_test_app(AsyncMock())
+
+    with TestClient(app, client=("192.0.2.40", 12345)) as client:
+        enabled.return_value = False
+        assert (
+            client.get(
+                "/api/public/attachments/26/image?w=320", follow_redirects=False
+            ).status_code
+            == 307
+        )
+        enabled.return_value = True
+        assert (
+            client.get(
+                "/api/public/attachments/26/image", follow_redirects=False
+            ).status_code
+            == 307
+        )
+        assert (
+            client.get(
+                "/api/public/attachments/26/image?token=denied&w=320"
+            ).status_code
+            == 403
+        )
+        assert client.get("/api/public/attachments/26/image?w=0").status_code == 422
+        get_config.assert_not_awaited()
+
+        assert (
+            client.get(
+                "/api/public/attachments/26/image?w=320", follow_redirects=False
+            ).status_code
+            == 307
+        )
+        limited = client.get("/api/public/attachments/26/image?w=320")
+        assert (limited.status_code, limited.json()["code"]) == (429, 4290)
+        assert get_config.await_count == 2
