@@ -69,6 +69,23 @@ const SAFE_PLUGIN_NAME_RE = /^[a-z][\da-z]*(?:-[\da-z]+)*$/;
 const SAFE_ASSET_SEGMENT_RE = /^[\w.-]+$/;
 const RELEASE_MANIFEST_FORMAT = 'novus.plugin.release.v1';
 
+let pluginSharedExposurePromise: Promise<void> | undefined;
+
+function ensurePluginSharedExposed(): Promise<void> {
+  if (!pluginSharedExposurePromise) {
+    pluginSharedExposurePromise = import('#/utils/plugin-shared')
+      .then(({ exposePluginShared }) => {
+        exposePluginShared();
+      })
+      .catch((error: unknown) => {
+        pluginSharedExposurePromise = undefined;
+        throw error;
+      });
+  }
+
+  return pluginSharedExposurePromise;
+}
+
 export const pluginRuntimeEnv = {
   isDev(): boolean {
     return Boolean(import.meta.env.DEV);
@@ -536,6 +553,8 @@ export async function loadPluginComponents(
 
   const promise = (async (): Promise<PluginModule> => {
     let mod: PluginModule;
+
+    await ensurePluginSharedExposed();
 
     if (pluginRuntimeEnv.isDev()) {
       try {

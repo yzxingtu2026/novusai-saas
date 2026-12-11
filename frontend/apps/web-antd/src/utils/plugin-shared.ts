@@ -3,9 +3,9 @@
  * 插件共享依赖暴露
  *
  * Mounts host dependencies commonly used by plugins onto window for UMD external references.
- * Must call exposePluginShared() early in bootstrap.
+ * Call exposePluginShared() before the first plugin module is evaluated.
  * 将插件常用的宿主依赖挂载到 window，供插件 UMD 包作为 external 引用。
- * 必须在 bootstrap 早期调用 exposePluginShared()。
+ * 必须在首次执行插件模块前调用 exposePluginShared()。
  *
  * Plugin vite.config rollupOptions.external mapping:
  * 插件 vite.config 中 rollupOptions.external 映射:

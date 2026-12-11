@@ -116,8 +116,13 @@ function loadLocalesMapFromDir(
   for (const [locale, files] of Object.entries(localesRaw)) {
     localesMap[locale] = async () => {
       const messages: Record<string, any> = {};
-      for (const [fileName, importFn] of Object.entries(files)) {
-        const content = ((await importFn()) as any)?.default;
+      const loadedFiles = await Promise.all(
+        Object.entries(files).map(async ([fileName, importFn]) => ({
+          content: ((await importFn()) as any)?.default,
+          fileName,
+        })),
+      );
+      for (const { content, fileName } of loadedFiles) {
         // Build nested structure from path / 由文件路径拼嵌套 key
         // e.g., 'admin/tenant' creates { admin: { tenant: {...content} } } / 例：admin/tenant → 嵌套对象
         setNestedValue(messages, fileName, content);

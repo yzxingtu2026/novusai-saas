@@ -51,10 +51,54 @@ const pluginAssetMocks = vi.hoisted(() => ({
   ),
 }));
 
+const pluginSharedMocks = vi.hoisted(() => ({
+  exposePluginShared: vi.fn(),
+}));
+
 vi.mock('#/utils/plugin-asset', () => ({
   buildPluginAssetUrl: pluginAssetMocks.buildPluginAssetUrl,
   getPluginAssetAuthHeaders: pluginAssetMocks.getPluginAssetAuthHeaders,
 }));
+
+vi.mock('#/utils/plugin-shared', () => ({
+  exposePluginShared: pluginSharedMocks.exposePluginShared,
+}));
+
+function mockPluginAssetAppend(
+  resolveModule: () => Record<string, unknown>,
+): void {
+  const originalAppend = document.head.append.bind(document.head);
+  vi.spyOn(document.head, 'append').mockImplementation(
+    (...nodes: Array<Node | string>) => {
+      for (const node of nodes) {
+        if (node instanceof HTMLScriptElement) {
+          const placeholder = document.createElement('script');
+          placeholder.type = 'application/json';
+          for (const attribute of node.attributes) {
+            placeholder.setAttribute(attribute.name, attribute.value);
+          }
+          (
+            window as unknown as Record<string, unknown> & Window
+          ).NovusPlugin_demo_plugin = resolveModule();
+          Node.prototype.appendChild.call(document.head, placeholder);
+          queueMicrotask(() => node.dispatchEvent(new Event('load')));
+          continue;
+        }
+        if (node instanceof HTMLLinkElement) {
+          const placeholder = document.createElement('link');
+          for (const attribute of node.attributes) {
+            placeholder.setAttribute(attribute.name, attribute.value);
+          }
+          placeholder.removeAttribute('rel');
+          placeholder.dataset.novusPluginTestInert = 'true';
+          Node.prototype.appendChild.call(document.head, placeholder);
+          continue;
+        }
+        originalAppend(node);
+      }
+    },
+  );
+}
 
 describe('plugin-loader', () => {
   beforeEach(() => {
@@ -139,20 +183,7 @@ describe('plugin-loader', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const originalAppend = document.head.append.bind(document.head);
-    vi.spyOn(document.head, 'append').mockImplementation(
-      (...nodes: Array<Node | string>) => {
-        originalAppend(...nodes);
-        for (const node of nodes) {
-          if (node instanceof HTMLScriptElement) {
-            (
-              window as unknown as Record<string, unknown> & Window
-            ).NovusPlugin_demo_plugin = moduleExport;
-            queueMicrotask(() => node.dispatchEvent(new Event('load')));
-          }
-        }
-      },
-    );
+    mockPluginAssetAppend(() => moduleExport);
 
     const mod = await loadPluginComponents(
       'demo-plugin',
@@ -161,6 +192,8 @@ describe('plugin-loader', () => {
       },
       { endpoint: 'admin' },
     );
+
+    expect(pluginSharedMocks.exposePluginShared).toHaveBeenCalledTimes(1);
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/plugin-assets/demo-plugin/manifests/release.json',
@@ -216,20 +249,7 @@ describe('plugin-loader', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const originalAppend = document.head.append.bind(document.head);
-    vi.spyOn(document.head, 'append').mockImplementation(
-      (...nodes: Array<Node | string>) => {
-        originalAppend(...nodes);
-        for (const node of nodes) {
-          if (node instanceof HTMLScriptElement) {
-            (
-              window as unknown as Record<string, unknown> & Window
-            ).NovusPlugin_demo_plugin = moduleExport;
-            queueMicrotask(() => node.dispatchEvent(new Event('load')));
-          }
-        }
-      },
-    );
+    mockPluginAssetAppend(() => moduleExport);
 
     await loadPluginComponents(
       'demo-plugin',
@@ -273,20 +293,7 @@ describe('plugin-loader', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const originalAppend = document.head.append.bind(document.head);
-    vi.spyOn(document.head, 'append').mockImplementation(
-      (...nodes: Array<Node | string>) => {
-        originalAppend(...nodes);
-        for (const node of nodes) {
-          if (node instanceof HTMLScriptElement) {
-            (
-              window as unknown as Record<string, unknown> & Window
-            ).NovusPlugin_demo_plugin = moduleExport;
-            queueMicrotask(() => node.dispatchEvent(new Event('load')));
-          }
-        }
-      },
-    );
+    mockPluginAssetAppend(() => moduleExport);
 
     await loadPluginComponents(
       'demo-plugin',
@@ -328,20 +335,7 @@ describe('plugin-loader', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const originalAppend = document.head.append.bind(document.head);
-    vi.spyOn(document.head, 'append').mockImplementation(
-      (...nodes: Array<Node | string>) => {
-        originalAppend(...nodes);
-        for (const node of nodes) {
-          if (node instanceof HTMLScriptElement) {
-            (
-              window as unknown as Record<string, unknown> & Window
-            ).NovusPlugin_demo_plugin = moduleExport;
-            queueMicrotask(() => node.dispatchEvent(new Event('load')));
-          }
-        }
-      },
-    );
+    mockPluginAssetAppend(() => moduleExport);
 
     await loadPluginComponents(
       'demo-plugin',
@@ -387,20 +381,7 @@ describe('plugin-loader', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const originalAppend = document.head.append.bind(document.head);
-    vi.spyOn(document.head, 'append').mockImplementation(
-      (...nodes: Array<Node | string>) => {
-        originalAppend(...nodes);
-        for (const node of nodes) {
-          if (node instanceof HTMLScriptElement) {
-            (
-              window as unknown as Record<string, unknown> & Window
-            ).NovusPlugin_demo_plugin = moduleExport;
-            queueMicrotask(() => node.dispatchEvent(new Event('load')));
-          }
-        }
-      },
-    );
+    mockPluginAssetAppend(() => moduleExport);
 
     await loadPluginComponents(
       'demo-plugin',
@@ -478,20 +459,7 @@ describe('plugin-loader', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const originalAppend = document.head.append.bind(document.head);
-    vi.spyOn(document.head, 'append').mockImplementation(
-      (...nodes: Array<Node | string>) => {
-        originalAppend(...nodes);
-        for (const node of nodes) {
-          if (node instanceof HTMLScriptElement) {
-            (
-              window as unknown as Record<string, unknown> & Window
-            ).NovusPlugin_demo_plugin = moduleExport;
-            queueMicrotask(() => node.dispatchEvent(new Event('load')));
-          }
-        }
-      },
-    );
+    mockPluginAssetAppend(() => moduleExport);
 
     await expect(
       loadPluginComponents('demo-plugin', undefined, { endpoint: 'admin' }),
