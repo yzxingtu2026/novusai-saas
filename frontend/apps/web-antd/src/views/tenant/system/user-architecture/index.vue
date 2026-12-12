@@ -10,6 +10,7 @@ import { computed, h, nextTick, onMounted, ref, watch } from 'vue';
 import { Page, useVbenDrawer } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
 
+import { useResizeObserver } from '@vueuse/core';
 import {
   Button,
   Card,
@@ -428,6 +429,21 @@ const {
   },
 });
 
+const memberGridHost = ref<HTMLElement>();
+
+useResizeObserver(memberGridHost, ([entry]) => {
+  const grid = memberGridApi.grid;
+  const actions = grid.getColumnByField?.('operation');
+  if (!entry || !actions || !entry.contentRect.width) return;
+  // Leave enough room for the selection and name columns beside the actions.
+  const pinActions = entry.contentRect.width >= 520;
+  if (pinActions && !actions.fixed) {
+    void grid.setColumnFixed(actions, 'right');
+  } else if (!pinActions && actions.fixed === 'right') {
+    void grid.clearColumnFixed(actions);
+  }
+});
+
 function onMemberFormSuccess() {
   onMemberRefresh();
   loadRoles();
@@ -454,11 +470,15 @@ onMounted(async () => {
 
 <template>
   <Page auto-content-height>
-    <div class="flex h-full gap-2 overflow-hidden lg:gap-4">
+    <div
+      class="flex h-full flex-col gap-2 overflow-y-auto md:flex-row lg:gap-4"
+    >
       <div
-        class="flex flex-shrink-0 flex-col overflow-hidden rounded-xl bg-card shadow-sm transition-all duration-300"
+        class="flex w-full flex-shrink-0 flex-col overflow-hidden rounded-xl bg-card shadow-sm transition-all duration-300"
         :class="[
-          sidebarCollapsed ? 'w-12' : 'w-[320px] lg:w-[360px] xl:w-[400px]',
+          sidebarCollapsed
+            ? 'h-12 md:h-auto md:w-12'
+            : 'h-[300px] md:h-auto md:w-[320px] lg:w-[360px] xl:w-[400px]',
         ]"
       >
         <div
@@ -627,7 +647,7 @@ onMounted(async () => {
       </div>
 
       <div
-        class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-card shadow-sm"
+        class="flex min-w-0 flex-1 flex-col rounded-xl bg-card shadow-sm md:overflow-y-auto"
       >
         <div class="border-b border-border/50 px-3 py-3 lg:px-6 lg:py-4">
           <div class="flex flex-wrap items-start justify-between gap-3">
@@ -741,15 +761,19 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="flex-1 overflow-hidden p-2 lg:p-4">
-          <Card class="h-full overflow-hidden" size="small">
+        <div ref="memberGridHost" class="min-h-[520px] flex-1 p-2 lg:p-4">
+          <Card
+            class="member-card flex h-full flex-col overflow-hidden"
+            :body-style="{ flex: 1, minHeight: 0 }"
+            size="small"
+          >
             <template #title>
               <span class="text-sm lg:text-base">
                 {{ $t('tenant.system.userArchitecture.userListTitle') }}
               </span>
             </template>
             <template #extra>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center justify-end gap-2">
                 <Tag color="blue">{{ orgFilterLabel }}</Tag>
                 <Tag color="gold">{{ roleFilterLabel }}</Tag>
                 <Popconfirm
@@ -918,3 +942,22 @@ onMounted(async () => {
     />
   </Page>
 </template>
+
+<style scoped>
+.member-card :deep(.ant-card-head) {
+  flex-shrink: 0;
+}
+
+.member-card :deep(.ant-card-head-wrapper) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.member-card :deep(.ant-card-extra) {
+  margin-left: 0;
+}
+
+.member-card :deep(.crud-page-grid) {
+  overflow-y: auto;
+}
+</style>

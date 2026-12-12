@@ -293,11 +293,15 @@ onMounted(async () => {
       permission="organization:recycle_bin"
       @restored="refreshTree"
     />
-    <div class="flex h-full gap-2 overflow-hidden lg:gap-4">
+    <div
+      class="flex h-full flex-col gap-2 overflow-y-auto md:flex-row lg:gap-4"
+    >
       <div
-        class="flex flex-shrink-0 flex-col overflow-hidden rounded-xl bg-card shadow-sm transition-all duration-300"
+        class="flex w-full flex-shrink-0 flex-col overflow-hidden rounded-xl bg-card shadow-sm transition-all duration-300"
         :class="[
-          treeCollapsed ? 'w-12' : 'w-[320px] lg:w-[380px] xl:w-[440px]',
+          treeCollapsed
+            ? 'h-12 md:h-auto md:w-12'
+            : 'h-[300px] md:h-auto md:w-[320px] lg:w-[380px] xl:w-[440px]',
         ]"
       >
         <div
@@ -448,7 +452,7 @@ onMounted(async () => {
       </div>
 
       <div
-        class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-card shadow-sm"
+        class="flex min-w-0 flex-1 flex-col rounded-xl bg-card shadow-sm md:overflow-hidden"
       >
         <div
           v-if="!selectedNode"
@@ -563,7 +567,7 @@ onMounted(async () => {
             </div>
           </div>
 
-          <div class="flex-1 overflow-y-auto p-2 lg:p-4">
+          <div class="flex-1 p-2 md:overflow-y-auto lg:p-4">
             <Spin :spinning="detailLoading">
               <div class="grid gap-4 xl:grid-cols-3">
                 <Card
@@ -700,7 +704,11 @@ onMounted(async () => {
                 </Card>
               </div>
 
-              <Card class="mt-4 h-[520px] overflow-hidden" size="small">
+              <Card
+                class="mt-4 flex h-[520px] flex-col overflow-hidden"
+                :body-style="{ flex: 1, minHeight: 0 }"
+                size="small"
+              >
                 <template #title>
                   <span class="text-sm lg:text-base">{{
                     $t('tenant.system.organization.member.title')
