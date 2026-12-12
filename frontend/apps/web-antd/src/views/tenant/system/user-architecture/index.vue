@@ -454,11 +454,15 @@ onMounted(async () => {
 
 <template>
   <Page auto-content-height>
-    <div class="flex h-full gap-2 overflow-hidden lg:gap-4">
+    <div
+      class="flex h-full flex-col gap-2 overflow-y-auto md:flex-row md:overflow-hidden lg:gap-4"
+    >
       <div
-        class="flex flex-shrink-0 flex-col overflow-hidden rounded-xl bg-card shadow-sm transition-all duration-300"
+        class="flex w-full flex-shrink-0 flex-col overflow-hidden rounded-xl bg-card shadow-sm transition-all duration-300"
         :class="[
-          sidebarCollapsed ? 'w-12' : 'w-[320px] lg:w-[360px] xl:w-[400px]',
+          sidebarCollapsed
+            ? 'h-12 md:h-auto md:w-12'
+            : 'h-[300px] md:h-auto md:w-[320px] lg:w-[360px] xl:w-[400px]',
         ]"
       >
         <div
@@ -627,7 +631,7 @@ onMounted(async () => {
       </div>
 
       <div
-        class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-card shadow-sm"
+        class="flex min-h-[480px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-card shadow-sm md:min-h-0"
       >
         <div class="border-b border-border/50 px-3 py-3 lg:px-6 lg:py-4">
           <div class="flex flex-wrap items-start justify-between gap-3">
@@ -741,15 +745,18 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="flex-1 overflow-hidden p-2 lg:p-4">
-          <Card class="h-full overflow-hidden" size="small">
+        <div class="min-h-0 flex-1 overflow-hidden p-2 lg:p-4">
+          <Card
+            class="member-card flex h-full flex-col overflow-hidden"
+            size="small"
+          >
             <template #title>
               <span class="text-sm lg:text-base">
                 {{ $t('tenant.system.userArchitecture.userListTitle') }}
               </span>
             </template>
             <template #extra>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <Tag color="blue">{{ orgFilterLabel }}</Tag>
                 <Tag color="gold">{{ roleFilterLabel }}</Tag>
                 <Popconfirm
@@ -792,118 +799,122 @@ onMounted(async () => {
             </template>
 
             <MemberFormDrawer @success="onMemberFormSuccess" />
-            <MemberGrid :checkbox-config="{ trigger: 'cell', highlight: true }">
-              <template #username_cell="{ row }">
-                <Tooltip
-                  :title="
-                    presenceStore.isOnline('tenant_user', row.id)
-                      ? $t('tenant.system.userArchitecture.online')
-                      : $t('tenant.system.userArchitecture.offline')
-                  "
-                >
-                  <IdentityTrigger
-                    :model="buildUserIdentityModel(row)"
-                    :meta="buildUserIdentityMeta(row)"
+            <div class="member-grid-scroll min-h-0 flex-1 overflow-y-auto">
+              <MemberGrid
+                :checkbox-config="{ trigger: 'cell', highlight: true }"
+              >
+                <template #username_cell="{ row }">
+                  <Tooltip
+                    :title="
+                      presenceStore.isOnline('tenant_user', row.id)
+                        ? $t('tenant.system.userArchitecture.online')
+                        : $t('tenant.system.userArchitecture.offline')
+                    "
                   >
-                    <IdentityDisplay
-                      :avatar-size="32"
+                    <IdentityTrigger
                       :model="buildUserIdentityModel(row)"
-                      :online="presenceStore.isOnline('tenant_user', row.id)"
-                      :show-online-status="true"
-                    />
-                  </IdentityTrigger>
-                </Tooltip>
-              </template>
+                      :meta="buildUserIdentityMeta(row)"
+                    >
+                      <IdentityDisplay
+                        :avatar-size="32"
+                        :model="buildUserIdentityModel(row)"
+                        :online="presenceStore.isOnline('tenant_user', row.id)"
+                        :show-online-status="true"
+                      />
+                    </IdentityTrigger>
+                  </Tooltip>
+                </template>
 
-              <template #approval_cell="{ row }">
-                <div class="flex items-center gap-1">
-                  <Tag
-                    v-if="row.approvalStatus === 'approved'"
-                    color="success"
-                    class="!m-0"
-                  >
-                    {{ $t('tenant.system.user.approvalStatus.approved') }}
-                  </Tag>
-                  <Tag
-                    v-else-if="row.approvalStatus === 'rejected'"
-                    color="error"
-                    class="!m-0"
-                  >
-                    {{ $t('tenant.system.user.approvalStatus.rejected') }}
-                  </Tag>
-                  <template v-else-if="row.approvalStatus === 'pending'">
-                    <Tag color="warning" class="!m-0">
-                      {{ $t('tenant.system.user.approvalStatus.pending') }}
+                <template #approval_cell="{ row }">
+                  <div class="flex items-center gap-1">
+                    <Tag
+                      v-if="row.approvalStatus === 'approved'"
+                      color="success"
+                      class="!m-0"
+                    >
+                      {{ $t('tenant.system.user.approvalStatus.approved') }}
                     </Tag>
-                    <Tooltip :title="$t('tenant.system.user.approve')">
-                      <Button
-                        v-access:code="['tenant_user:approve']"
-                        type="link"
-                        size="small"
-                        class="!p-0 !text-success"
-                        @click="onApproveUser(row)"
-                      >
-                        <template #icon>
-                          <IconifyIcon icon="lucide:check" class="!text-xs" />
-                        </template>
-                      </Button>
-                    </Tooltip>
-                    <Tooltip :title="$t('tenant.system.user.reject')">
-                      <Button
-                        v-access:code="['tenant_user:reject']"
-                        type="link"
-                        size="small"
-                        class="!p-0"
-                        danger
-                        @click="onRejectUser(row)"
-                      >
-                        <template #icon>
-                          <IconifyIcon icon="lucide:x" class="!text-xs" />
-                        </template>
-                      </Button>
-                    </Tooltip>
-                  </template>
-                </div>
-              </template>
+                    <Tag
+                      v-else-if="row.approvalStatus === 'rejected'"
+                      color="error"
+                      class="!m-0"
+                    >
+                      {{ $t('tenant.system.user.approvalStatus.rejected') }}
+                    </Tag>
+                    <template v-else-if="row.approvalStatus === 'pending'">
+                      <Tag color="warning" class="!m-0">
+                        {{ $t('tenant.system.user.approvalStatus.pending') }}
+                      </Tag>
+                      <Tooltip :title="$t('tenant.system.user.approve')">
+                        <Button
+                          v-access:code="['tenant_user:approve']"
+                          type="link"
+                          size="small"
+                          class="!p-0 !text-success"
+                          @click="onApproveUser(row)"
+                        >
+                          <template #icon>
+                            <IconifyIcon icon="lucide:check" class="!text-xs" />
+                          </template>
+                        </Button>
+                      </Tooltip>
+                      <Tooltip :title="$t('tenant.system.user.reject')">
+                        <Button
+                          v-access:code="['tenant_user:reject']"
+                          type="link"
+                          size="small"
+                          class="!p-0"
+                          danger
+                          @click="onRejectUser(row)"
+                        >
+                          <template #icon>
+                            <IconifyIcon icon="lucide:x" class="!text-xs" />
+                          </template>
+                        </Button>
+                      </Tooltip>
+                    </template>
+                  </div>
+                </template>
 
-              <template #status_cell="{ row }">
-                <Switch
-                  v-access:code="['tenant_user:toggle']"
-                  :checked="row.isActive"
-                  size="small"
-                  @change="
-                    (checked: boolean | string | number) =>
-                      handleMemberToggleStatus(!!checked, row)
-                  "
-                />
-              </template>
+                <template #status_cell="{ row }">
+                  <Switch
+                    v-access:code="['tenant_user:toggle']"
+                    :checked="row.isActive"
+                    size="small"
+                    @change="
+                      (checked: boolean | string | number) =>
+                        handleMemberToggleStatus(!!checked, row)
+                    "
+                  />
+                </template>
 
-              <template #lastLoginAt_cell="{ row }">
-                <span
-                  v-if="row.canViewActivity === false"
-                  class="text-muted-foreground"
-                >
-                  *****
-                </span>
-                <Tooltip
-                  v-else-if="row.lastLoginAt"
-                  :title="formatDate(row.lastLoginAt)"
-                >
-                  <span class="text-muted-foreground">
-                    {{ formatRelativeTime(row.lastLoginAt) }}
+                <template #lastLoginAt_cell="{ row }">
+                  <span
+                    v-if="row.canViewActivity === false"
+                    class="text-muted-foreground"
+                  >
+                    *****
                   </span>
-                </Tooltip>
-                <span v-else class="text-muted-foreground">-</span>
-              </template>
+                  <Tooltip
+                    v-else-if="row.lastLoginAt"
+                    :title="formatDate(row.lastLoginAt)"
+                  >
+                    <span class="text-muted-foreground">
+                      {{ formatRelativeTime(row.lastLoginAt) }}
+                    </span>
+                  </Tooltip>
+                  <span v-else class="text-muted-foreground">-</span>
+                </template>
 
-              <template #createdAt_cell="{ row }">
-                <Tooltip :title="formatDate(row.createdAt)">
-                  <span class="text-muted-foreground">
-                    {{ formatRelativeTime(row.createdAt) }}
-                  </span>
-                </Tooltip>
-              </template>
-            </MemberGrid>
+                <template #createdAt_cell="{ row }">
+                  <Tooltip :title="formatDate(row.createdAt)">
+                    <span class="text-muted-foreground">
+                      {{ formatRelativeTime(row.createdAt) }}
+                    </span>
+                  </Tooltip>
+                </template>
+              </MemberGrid>
+            </div>
           </Card>
         </div>
       </div>
@@ -918,3 +929,32 @@ onMounted(async () => {
     />
   </Page>
 </template>
+
+<style scoped>
+.member-card :deep(.ant-card-head) {
+  flex-shrink: 0;
+}
+
+.member-card :deep(.ant-card-head-wrapper) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.member-card :deep(.ant-card-extra) {
+  margin-left: 0;
+}
+
+.member-card :deep(.ant-card-body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.member-grid-scroll :deep(.crud-page-grid),
+.member-grid-scroll :deep(.crud-page-grid > .bg-card) {
+  height: auto;
+  min-height: 100%;
+}
+</style>
