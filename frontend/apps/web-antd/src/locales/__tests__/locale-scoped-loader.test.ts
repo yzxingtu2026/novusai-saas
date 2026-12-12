@@ -1,3 +1,5 @@
+import { createApp } from 'vue';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 function getNestedMessage(messages: unknown, path: string): unknown {
@@ -41,5 +43,48 @@ describe('scoped locale loader', () => {
     await ensureLocaleScope('zh-CN', 'admin');
     expect(getLocaleMessage('admin.dashboard.title')).toBe('控制台');
     expect(getLocaleMessage('tenant.auth.title')).toBeUndefined();
+  });
+
+  it('fills the current page dictionary after language changes and same-language endpoint navigation', async () => {
+    const {
+      ensureLocaleScope,
+      i18n,
+      loadLocaleMessages,
+      setActiveLocaleScope,
+      setupI18n,
+    } = await import('../index');
+    const getLocaleMessage = (locale: string, path: string) =>
+      getNestedMessage(i18n.global.getLocaleMessage(locale), path);
+
+    setActiveLocaleScope('admin-auth');
+    await setupI18n(createApp({}), { defaultLocale: 'zh-CN' });
+    expect(getLocaleMessage('zh-CN', 'admin.auth.title')).toBe('平台管理系统');
+    expect(getLocaleMessage('zh-CN', 'admin.dashboard.title')).toBeUndefined();
+
+    await loadLocaleMessages('en-US');
+    expect(getLocaleMessage('en-US', 'admin.auth.title')).toBe(
+      'Platform Administration',
+    );
+    expect(getLocaleMessage('en-US', 'admin.dashboard.title')).toBeUndefined();
+
+    setActiveLocaleScope('admin');
+    await ensureLocaleScope('en-US', 'admin');
+    expect(getLocaleMessage('en-US', 'admin.dashboard.title')).toBe(
+      'Dashboard',
+    );
+
+    setActiveLocaleScope('tenant-auth');
+    await ensureLocaleScope('en-US', 'tenant-auth');
+    expect(getLocaleMessage('en-US', 'tenant.auth.title')).toBe(
+      'Tenant Management',
+    );
+
+    await loadLocaleMessages('zh-CN');
+    expect(getLocaleMessage('zh-CN', 'tenant.auth.title')).toBe('企业管理系统');
+    expect(getLocaleMessage('zh-CN', 'admin.dashboard.title')).toBeUndefined();
+
+    setActiveLocaleScope('admin');
+    await ensureLocaleScope('zh-CN', 'admin');
+    expect(getLocaleMessage('zh-CN', 'admin.dashboard.title')).toBe('控制台');
   });
 });
