@@ -78,9 +78,7 @@ export async function tenantRefreshTokenApi(
     response as unknown as { data: HttpResponse<RefreshTokenResultRaw> }
   ).data;
   if (responseData.code !== 0) {
-    throw new Error(
-      responseData.message || $t('tenant.impersonate.refreshFailed'),
-    );
+    throw new Error(responseData.message || $t('tenant.auth.refreshFailed'));
   }
   const raw = responseData.data;
   return {

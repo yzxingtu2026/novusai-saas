@@ -98,10 +98,6 @@ async function bootstrap(namespace: string) {
   // 全局注册 Ant Design Vue 组件（插件 Vue SFC 中使用 <a-button> 等模板标签需要）
   app.use(AntDesignVue);
 
-  // 暴露插件共享依赖到 window（供插件 UMD 包引用）
-  const { exposePluginShared } = await import('#/utils/plugin-shared');
-  exposePluginShared();
-
   // 配置路由及路由守卫 / router + navigation guards
   app.use(router);
   app.onUnmount(trackSharedSessionRefresh());

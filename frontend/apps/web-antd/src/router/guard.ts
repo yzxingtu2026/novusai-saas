@@ -1,5 +1,7 @@
 import type { Router } from 'vue-router';
 
+import type { SupportedLanguagesType } from '@vben/locales';
+
 import type { ApiEndpoint } from '#/api';
 
 import { preferences } from '@vben/preferences';
@@ -14,14 +16,15 @@ import {
   resolveHomePathByPath,
   resolveLoginPathByPath,
 } from '#/constants/endpoints';
+import { ensureLocaleScope, setActiveLocaleScope } from '#/locales';
+import { resolveLocaleScope } from '#/locales/locale-scope';
+import { resolveRuntimeLocale } from '#/locales/runtime-locale';
 import { accessRoutes, coreRouteNames } from '#/router/routes';
 import { TokenStorage, useMultiAuthStore, usePublicConfigStore } from '#/store';
 import {
   isDomainEntryUnavailable,
   shouldRequestTenantPublicConfig,
 } from '#/utils/public-config-domain';
-
-import { generateAccess } from './access';
 
 /** Get login path for the endpoint matching the route path / 根据路由路径获取对应端的登录路径 */
 function getLoginPathByRoute(path: string): string {
@@ -198,13 +201,33 @@ function setupAccessGuard(router: Router) {
       return { path: '/', replace: true };
     }
 
+    const currentToken = TokenStorage.getToken(currentEndpoint);
+    const localeScope = resolveLocaleScope({
+      endpoint: currentEndpoint,
+      hasToken: Boolean(currentToken),
+      isLoginRoute: isLoginPath(to.path),
+      isPublicRoute:
+        coreRouteNames.includes(to.name as string) ||
+        Boolean(to.meta.ignoreAccess),
+      path: to.path,
+      routeName: typeof to.name === 'string' ? to.name : undefined,
+    });
+    setActiveLocaleScope(localeScope);
+    const localeScopeReady = ensureLocaleScope(
+      resolveRuntimeLocale() as SupportedLanguagesType,
+      localeScope,
+    );
+
     // 首次访问时加载对应端的公开配置（品牌、验证码等） / load public config per endpoint
     if (currentEndpoint === 'admin') {
       if (!publicConfigStore.platformConfigLoaded) {
         // 平台端：加载平台公开配置 / admin: platform public config
-        await publicConfigStore.loadPlatformConfig().catch((error) => {
-          console.warn('[Router Guard] 加载平台公开配置失败:', error);
-        });
+        await Promise.all([
+          localeScopeReady,
+          publicConfigStore.loadPlatformConfig().catch((error) => {
+            console.warn('[Router Guard] 加载平台公开配置失败:', error);
+          }),
+        ]);
       } else if (publicConfigStore.platformConfig?.brand) {
         // 如果已加载，确保应用当前端的品牌配置（处理端切换时的缓存问题） / re-apply brand on endpoint switch
         publicConfigStore.applyBrandConfig(
@@ -220,9 +243,12 @@ function setupAccessGuard(router: Router) {
     ) {
       if (!publicConfigStore.tenantConfigLoaded) {
         // 企业端 / 用户端：加载企业公开配置（用户属于企业，复用企业配置） / tenant+user: tenant public config
-        await publicConfigStore.loadTenantConfig().catch((error) => {
-          console.warn('[Router Guard] 加载企业公开配置失败:', error);
-        });
+        await Promise.all([
+          localeScopeReady,
+          publicConfigStore.loadTenantConfig().catch((error) => {
+            console.warn('[Router Guard] 加载企业公开配置失败:', error);
+          }),
+        ]);
       } else if (publicConfigStore.tenantConfig?.brand) {
         // 如果已加载，确保应用当前端的品牌配置（处理端切换时的缓存问题） / re-apply tenant brand
         publicConfigStore.applyBrandConfig(
@@ -230,6 +256,8 @@ function setupAccessGuard(router: Router) {
         );
       }
     }
+
+    await localeScopeReady;
 
     // 维护模式检查：配置加载后检查是否处于维护状态
     // 管理端（/admin/*）始终放行，确保管理员可以登录后台关闭维护模式
@@ -280,8 +308,6 @@ function setupAccessGuard(router: Router) {
     lastEndpoint = currentEndpoint;
 
     // 从 TokenStorage 获取当前端的 Token（多端分离存储）
-    const currentToken = TokenStorage.getToken(currentEndpoint);
-
     // 基本路由，这些路由不需要进入权限拦截 / core routes bypass full access pipeline
     if (coreRouteNames.includes(to.name as string)) {
       // 如果当前端已登录且访问登录页，重定向到对应端的首页 / logged-in → skip login shell
@@ -395,6 +421,7 @@ function setupAccessGuard(router: Router) {
     let accessibleMenus;
     let accessibleRoutes;
     try {
+      const { generateAccess } = await import('./access');
       const result = await generateAccess(
         {
           roles: userRoles,
