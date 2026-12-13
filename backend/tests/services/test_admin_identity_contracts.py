@@ -96,7 +96,7 @@ async def test_tenant_admin_identity_select_options_include_rich_extra() -> None
         nickname="企业所有者",
         avatar="avatar-9",
         org_node_id=88,
-        is_active=False,
+        is_active=True,
         is_owner=True,
         role=SimpleNamespace(name="企业角色"),
         org_node=SimpleNamespace(name="企业组织", leader_id=9),
@@ -122,7 +122,7 @@ async def test_tenant_admin_identity_select_options_include_rich_extra() -> None
     option = response.items[0]
     assert option.label == "企业所有者"
     assert option.value == 9
-    assert option.disabled is True
+    assert option.disabled is False
     assert option.extra == {
         "display_name": "企业所有者",
         "username": "tenant_owner",
@@ -133,7 +133,7 @@ async def test_tenant_admin_identity_select_options_include_rich_extra() -> None
         "role_name": "企业角色",
         "display_role_name": "企业角色",
         "user_type": "tenant_admin",
-        "is_active": False,
+        "is_active": True,
         "is_leader": True,
         "is_owner": True,
     }

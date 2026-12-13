@@ -234,7 +234,7 @@ class TenantAdminRepository(TenantRepository[TenantAdmin]):
         page_size: int = 20,
     ) -> tuple[list[TenantAdmin], int]:
         """
-        查询企业管理员身份选择器数据 / Query tenant admin identity select data.
+        查询启用企业管理员身份选择器数据 / Query active tenant admin identity select data.
 
         Returns:
             (tenant admins, total)
@@ -242,6 +242,7 @@ class TenantAdminRepository(TenantRepository[TenantAdmin]):
         conditions = [
             self.model.tenant_id == self.tenant_id,
             self.model.is_deleted.is_(False),
+            self.model.is_active.is_(True),
         ]
 
         if search:
