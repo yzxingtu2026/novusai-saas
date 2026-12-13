@@ -299,6 +299,36 @@ describe('scoped locale loader', () => {
     }
   });
 
+  it('loads the shared operation label for tenant monitoring without admin text', async () => {
+    const { i18n, loadLocaleMessages, setActiveLocaleScope, setupI18n } =
+      await import('../index');
+    const { resolveLocaleScope } = await import('../locale-scope');
+    const tenantScope = resolveLocaleScope({
+      endpoint: 'tenant',
+      hasToken: true,
+      isLoginRoute: false,
+      isPublicRoute: false,
+      path: '/tenant/ai/call-logs',
+    });
+
+    setActiveLocaleScope(tenantScope);
+    await setupI18n(createApp({}), { defaultLocale: 'zh-CN' });
+
+    const getLocaleMessage = (locale: string, path: string) =>
+      getNestedMessage(i18n.global.getLocaleMessage(locale), path);
+
+    expect(tenantScope).toBe('tenant');
+    expect(getLocaleMessage('zh-CN', 'shared.common.operation')).toBe('操作');
+    expect(getLocaleMessage('zh-CN', 'admin.common.operation')).toBeUndefined();
+
+    await loadLocaleMessages('en-US');
+
+    expect(getLocaleMessage('en-US', 'shared.common.operation')).toBe(
+      'Operation',
+    );
+    expect(getLocaleMessage('en-US', 'admin.common.operation')).toBeUndefined();
+  });
+
   it('resolves shared tenant labels without loading the admin dictionary', async () => {
     const { i18n, setActiveLocaleScope, setupI18n } = await import('../index');
     const { resolveLocaleScope } = await import('../locale-scope');
