@@ -13,6 +13,8 @@
   "preview": "预览",
   "refType": "关联类型",
   "refId": "关联ID",
+  "businessType": "业务类型",
+  "businessId": "业务 ID",
   "uploadedBy": "上传者",
   "uploadedAt": "上传时间",
   "createdAt": "创建时间",

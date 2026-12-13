@@ -318,6 +318,7 @@
     "uninstallDepsSuccess": "依赖卸载完成",
     "uninstallDepsFailed": "依赖卸载失败",
     "upgradeSuccess": "插件已升级",
+    "upgradeFailed": "插件升级失败",
     "rollbackSuccess": "插件已回退",
     "rollbackFailed": "版本回退失败",
     "uninstallFailed": "插件卸载失败",
@@ -343,6 +344,7 @@
     "step": {
       "copy": "复制插件文件",
       "pip": "安装 Python 依赖",
+      "npm": "安装前端依赖",
       "alembic": "执行数据库迁移",
       "ai_features": "注册 AI 功能",
       "on_install": "执行安装钩子",
@@ -356,6 +358,7 @@
       "cleanup_ai": "清理 AI 功能",
       "cleanup_db": "清理数据库表",
       "cleanup_pip": "卸载 Python 依赖",
+      "cleanup_npm": "卸载前端依赖",
       "cleanup_records": "删除关联记录",
       "cleanup_files": "删除插件文件",
       "extensions": "注册扩展点",

@@ -655,7 +655,7 @@ defineExpose({ open });
               <label class="mb-1 block text-xs font-medium">
                 {{ $t('admin.tenant.domain.ssl.certificate.chain') }}
                 <span class="text-muted-foreground"
-                  >({{ $t('shared.common.optional') }})</span
+                  >({{ $t('common.optional') }})</span
                 >
               </label>
               <Textarea

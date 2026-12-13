@@ -13,6 +13,8 @@
   "preview": "Preview",
   "refType": "Reference Type",
   "refId": "Reference ID",
+  "businessType": "Business Type",
+  "businessId": "Business ID",
   "uploadedBy": "Uploaded By",
   "uploadedAt": "Uploaded At",
   "createdAt": "Created At",

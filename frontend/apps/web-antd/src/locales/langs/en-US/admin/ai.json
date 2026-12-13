@@ -1335,6 +1335,8 @@
     "rating": "Rating",
     "install": "Install",
     "installOfficialStarterPacks": "Install Official Starter Packs",
+    "upgradeAll": "Upgrade All",
+    "sourceLocked": "Install source locked",
     "installSuccess": "Installed as {name}",
     "installConfirmTitle": "Confirm skill package install",
     "upgradeResultTitle": "Batch upgrade result",

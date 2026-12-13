@@ -116,7 +116,8 @@
     "nicknamePlaceholder": "请输入昵称（可选）",
     "aiConversation": "AI 对话",
     "aiReadonlyHelp": "仅拥有 AI 对话开关管理权限的账号可修改",
-    "formRequired": "请填写用户名、邮箱和密码"
+    "formRequired": "请填写用户名、邮箱和密码",
+    "createSuccess": "管理员创建成功"
   },
   "resetPassword": "重置密码",
   "newPassword": "新密码",

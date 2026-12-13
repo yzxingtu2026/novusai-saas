@@ -250,7 +250,7 @@ function openProblemSummary() {
         v-if="filteredFiles.length === 0"
         class="px-2 py-8 text-center text-sm text-muted-foreground"
       >
-        {{ $t('admin.system.codegen.preview.noPreview') }}
+        {{ $t('admin.system.codegen.generate.noPreview') }}
       </div>
 
       <Tree

@@ -260,7 +260,7 @@ export function buildGridColumns(
           ? [
               {
                 code: 'clone',
-                text: $t('common.duplicate'),
+                text: $t('admin.system.codegen.wysiwyg.action.clone'),
                 icon: 'lucide:copy',
               },
             ]

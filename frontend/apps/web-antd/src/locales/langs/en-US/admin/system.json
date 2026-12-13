@@ -333,6 +333,7 @@
     }
   },
   "taskLog": {
+    "traceId": "Trace ID",
     "heroEyebrow": "Run Center",
     "heroTitle": "Move from raw logs to run semantics",
     "heroDescription": "This page now represents TaskRun execution facts instead of just the old task_logs feed. Switch between execution, internal, and full views, then inspect handler path, trigger source, run kind, and trace ID in the detail drawer.",
@@ -465,6 +466,7 @@
     }
   },
   "periodicTask": {
+    "scopeHelp": "Use the shared scope model to control platform governance and tenant distribution for this task.",
     "heroEyebrow": "Definition Center",
     "heroTitle": "Separate definition, binding, and runtime",
     "heroDescription": "This page now manages TaskDefinition records. Platform task templates, tenant bindings, and execution logs have been split away from the old periodic_tasks mental model, so the page emphasizes scope, task type, and the next execution window.",

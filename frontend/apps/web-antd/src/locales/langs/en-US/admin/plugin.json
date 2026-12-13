@@ -318,6 +318,7 @@
     "uninstallDepsSuccess": "Dependencies uninstalled",
     "uninstallDepsFailed": "Dependency uninstall failed",
     "upgradeSuccess": "Plugin upgraded",
+    "upgradeFailed": "Plugin upgrade failed",
     "rollbackSuccess": "Plugin rolled back",
     "rollbackFailed": "Version rollback failed",
     "uninstallFailed": "Plugin uninstall failed",
@@ -343,6 +344,7 @@
     "step": {
       "copy": "Copying plugin files",
       "pip": "Installing Python dependencies",
+      "npm": "Installing frontend dependencies",
       "alembic": "Running database migrations",
       "ai_features": "Registering AI features",
       "on_install": "Running install hook",
@@ -356,6 +358,7 @@
       "cleanup_ai": "Removing AI features",
       "cleanup_db": "Cleaning up database tables",
       "cleanup_pip": "Uninstalling Python dependencies",
+      "cleanup_npm": "Uninstalling frontend dependencies",
       "cleanup_records": "Removing plugin records",
       "cleanup_files": "Removing plugin files",
       "extensions": "Registering extensions",
