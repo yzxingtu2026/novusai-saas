@@ -42,6 +42,45 @@
   "setLeaderSuccess": "Set as leader",
   "cancelLeaderSuccess": "Leader cancelled",
   "setLeaderFailed": "Failed to set leader",
+  "form": {
+    "createTitle": "Create Account",
+    "editTitle": "Edit Account",
+    "username": "Username",
+    "nickname": "Nickname",
+    "password": "Password",
+    "email": "Email",
+    "phone": "Phone",
+    "newPassword": "New Password",
+    "confirmPassword": "Confirm Password",
+    "resetPassword": "Reset Password",
+    "placeholder": {
+      "username": "Please enter username",
+      "nickname": "Please enter nickname",
+      "password": "Please enter password (at least 6 characters)",
+      "email": "Please enter email",
+      "phone": "Please enter phone",
+      "newPassword": "Please enter new password",
+      "confirmPassword": "Please confirm new password"
+    },
+    "help": {
+      "usernameEdit": "Username cannot be modified after creation",
+      "usernameCreate": "Username will be used for login"
+    },
+    "validation": {
+      "passwordMin": "Password must be at least 6 characters",
+      "confirmRequired": "Please confirm password",
+      "passwordMismatch": "Passwords do not match"
+    },
+    "messages": {
+      "avatarUpdated": "Avatar updated",
+      "avatarFailed": "Failed to upload avatar",
+      "avatarTypeError": "Only image files are allowed",
+      "avatarSizeError": "Image size must be less than 2MB",
+      "resetPasswordSuccess": "Password reset successfully",
+      "resetPasswordFor": "Resetting password for user \"{name}\"",
+      "missingOrgNode": "Organization node information is missing, so the password cannot be reset"
+    }
+  },
   "item": {
     "disabled": "Disabled",
     "createdAt": "Created: {date}",

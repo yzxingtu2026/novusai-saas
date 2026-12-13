@@ -42,6 +42,45 @@
   "setLeaderSuccess": "已设置为负责人",
   "cancelLeaderSuccess": "已取消负责人",
   "setLeaderFailed": "设置负责人失败",
+  "form": {
+    "createTitle": "新增账号",
+    "editTitle": "编辑账号",
+    "username": "用户名",
+    "nickname": "昵称",
+    "password": "密码",
+    "email": "邮箱",
+    "phone": "手机号",
+    "newPassword": "新密码",
+    "confirmPassword": "确认密码",
+    "resetPassword": "重置密码",
+    "placeholder": {
+      "username": "请输入用户名",
+      "nickname": "请输入昵称",
+      "password": "请输入密码，至少6位",
+      "email": "请输入邮箱",
+      "phone": "请输入手机号",
+      "newPassword": "请输入新密码",
+      "confirmPassword": "请再次输入新密码"
+    },
+    "help": {
+      "usernameEdit": "用户名创建后不可修改",
+      "usernameCreate": "用户名将用于登录"
+    },
+    "validation": {
+      "passwordMin": "密码长度不能少于6位",
+      "confirmRequired": "请确认密码",
+      "passwordMismatch": "两次输入的密码不一致"
+    },
+    "messages": {
+      "avatarUpdated": "头像已更新",
+      "avatarFailed": "头像上传失败",
+      "avatarTypeError": "只能上传图片文件",
+      "avatarSizeError": "图片大小不能超过 2MB",
+      "resetPasswordSuccess": "密码重置成功",
+      "resetPasswordFor": "正在为用户「{name}」重置密码",
+      "missingOrgNode": "缺少组织节点信息，无法重置密码"
+    }
+  },
   "item": {
     "disabled": "已禁用",
     "createdAt": "创建: {date}",
