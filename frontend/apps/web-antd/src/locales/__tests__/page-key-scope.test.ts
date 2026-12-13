@@ -34,15 +34,7 @@ function staticPageKeys(endpoint: string): string[] {
     }
   };
   scan(root);
-  return [...keys]
-    .filter((key) => {
-      // #222 owns the platform knowledge-base chunk strategy references.
-      return !(
-        endpoint === 'admin' &&
-        key.startsWith('tenant.knowledgeBase.field.chunkStrategy')
-      );
-    })
-    .toSorted();
+  return [...keys].toSorted();
 }
 
 describe('page translations in the route locale scope', () => {

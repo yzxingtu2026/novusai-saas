@@ -260,6 +260,75 @@ describe('scoped locale loader', () => {
     expect(getLocaleMessage('en-US', 'common.optional')).toBe('Optional');
   });
 
+  it('loads admin knowledge base strategy labels without the tenant dictionary', async () => {
+    const { i18n, setActiveLocaleScope, setupI18n } = await import('../index');
+    const adminTranslations = {
+      'zh-CN': {
+        paragraph: '段落分块',
+        recursive: '递归分块',
+        semantic: '语义分块',
+        sentence: '句子分块',
+      },
+      'en-US': {
+        paragraph: 'Paragraph',
+        recursive: 'Recursive',
+        semantic: 'Semantic',
+        sentence: 'Sentence',
+      },
+    } as const;
+
+    setActiveLocaleScope('admin');
+
+    for (const [locale, translations] of Object.entries(adminTranslations)) {
+      await setupI18n(createApp({}), {
+        defaultLocale: locale as 'en-US' | 'zh-CN',
+      });
+
+      const localeMessages = i18n.global.getLocaleMessage(locale);
+      const adminDetail = getNestedMessage(
+        localeMessages,
+        'admin.ai.agent.detail.kbChunkStrategyOptions',
+      );
+      expect(adminDetail).toEqual(translations);
+      expect(
+        getNestedMessage(localeMessages, 'tenant.knowledgeBase'),
+      ).toBeUndefined();
+      expect(
+        i18n.global.t('admin.ai.agent.detail.kbChunkStrategyOptions.semantic'),
+      ).toBe(translations.semantic);
+    }
+  });
+
+  it('loads the shared operation label for tenant monitoring without admin text', async () => {
+    const { i18n, loadLocaleMessages, setActiveLocaleScope, setupI18n } =
+      await import('../index');
+    const { resolveLocaleScope } = await import('../locale-scope');
+    const tenantScope = resolveLocaleScope({
+      endpoint: 'tenant',
+      hasToken: true,
+      isLoginRoute: false,
+      isPublicRoute: false,
+      path: '/tenant/ai/call-logs',
+    });
+
+    setActiveLocaleScope(tenantScope);
+    await setupI18n(createApp({}), { defaultLocale: 'zh-CN' });
+
+    const getLocaleMessage = (locale: string, path: string) =>
+      getNestedMessage(i18n.global.getLocaleMessage(locale), path);
+
+    expect(tenantScope).toBe('tenant');
+    expect(getLocaleMessage('zh-CN', 'shared.common.operation')).toBe('操作');
+    expect(getLocaleMessage('zh-CN', 'admin.common.operation')).toBeUndefined();
+
+    await loadLocaleMessages('en-US');
+
+    expect(getLocaleMessage('en-US', 'shared.common.operation')).toBe(
+      'Operation',
+    );
+    expect(getLocaleMessage('en-US', 'admin.common.operation')).toBeUndefined();
+  });
+
   it('resolves shared tenant labels without loading the admin dictionary', async () => {
     const { i18n, setActiveLocaleScope, setupI18n } = await import('../index');
     const { resolveLocaleScope } = await import('../locale-scope');
@@ -272,11 +341,15 @@ describe('scoped locale loader', () => {
     });
     const translations = {
       'zh-CN': {
+        'common.disable': '禁用',
+        'common.enable': '启用',
         'shared.common.retry': '重试',
         'shared.common.unknown': '未知',
         'common.globalAiChat.scrollToBottom': '滚动到底部',
       },
       'en-US': {
+        'common.disable': 'Disable',
+        'common.enable': 'Enable',
         'shared.common.retry': 'Retry',
         'shared.common.unknown': 'Unknown',
         'common.globalAiChat.scrollToBottom': 'Scroll to bottom',
@@ -297,6 +370,10 @@ describe('scoped locale loader', () => {
         ).toBe(expected);
         expect(i18n.global.t(key)).toBe(expected);
       }
+      expect(i18n.global.t('admin.common.enable')).toBe('admin.common.enable');
+      expect(i18n.global.t('admin.common.disable')).toBe(
+        'admin.common.disable',
+      );
       expect(
         getNestedMessage(i18n.global.getLocaleMessage(locale), 'admin'),
       ).toBeUndefined();

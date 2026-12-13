@@ -587,6 +587,12 @@
       "kbEmbeddingModel": "Embedding Model",
       "kbEmbeddingDimensions": "Vector Dimensions",
       "kbChunkStrategy": "Chunk Strategy",
+      "kbChunkStrategyOptions": {
+        "paragraph": "Paragraph",
+        "recursive": "Recursive",
+        "semantic": "Semantic",
+        "sentence": "Sentence"
+      },
       "kbCreatorTenant": "Created by",
       "kbOwnerPlatform": "Platform",
       "kbWeightFusionHint": "Weight now participates in multi-KB fusion as a prior signal and does not hard override relevance.",

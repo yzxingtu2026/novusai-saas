@@ -516,7 +516,7 @@ describe('useCrudList', () => {
     expect(featuredResult).toBe(true);
     expect(toggleFeatured).toHaveBeenCalledWith(1, { featured: true });
     expect(mockRefs.messageSuccess).toHaveBeenCalledWith(
-      'admin.common.enableui.actionMessage.operationSuccess',
+      'common.enableui.actionMessage.operationSuccess',
     );
 
     mockRefs.setConfirmMode('cancel');
@@ -537,7 +537,7 @@ describe('useCrudList', () => {
     expect(statusResult).toBe(true);
     expect(toggleStatus).toHaveBeenCalledWith(1, { is_active: false });
     expect(mockRefs.messageSuccess).toHaveBeenCalledWith(
-      'admin.common.disableui.actionMessage.operationSuccess',
+      'common.disableui.actionMessage.operationSuccess',
     );
 
     const missingResult = await vm.onToggleField('missing', true, {
