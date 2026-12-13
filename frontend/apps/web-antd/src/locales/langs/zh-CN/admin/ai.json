@@ -1335,6 +1335,8 @@
     "rating": "评分",
     "install": "安装到平台",
     "installOfficialStarterPacks": "安装官方 Starter Packs",
+    "upgradeAll": "全部升级",
+    "sourceLocked": "安装来源已锁定",
     "installSuccess": "已安装为 {name}",
     "installConfirmTitle": "确认安装技能包",
     "upgradeResultTitle": "批量升级结果",

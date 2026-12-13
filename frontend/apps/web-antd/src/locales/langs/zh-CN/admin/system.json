@@ -333,6 +333,7 @@
     }
   },
   "taskLog": {
+    "traceId": "追踪 ID",
     "heroEyebrow": "任务运行中心",
     "heroTitle": "从执行结果切换到运行语义",
     "heroDescription": "这里展示的是 TaskRun 运行事实，不再只是旧 task_logs 列表。你可以按执行视图、高频内部和全部运行源快速切换，并在详情里查看处理器路径、触发来源、运行类型与追踪 ID。",

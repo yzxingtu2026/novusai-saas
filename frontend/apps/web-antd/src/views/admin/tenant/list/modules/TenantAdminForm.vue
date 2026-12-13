@@ -109,7 +109,7 @@ async function handleSubmit() {
         nickname: form.value.nickname || undefined,
         ...(canManageAi ? { ai_enabled: form.value.ai_enabled } : {}),
       });
-      message.success($t('tenant_admin.created'));
+      message.success($t('admin.tenant.adminPanel.createSuccess'));
     }
     visible.value = false;
     emit('success');

@@ -116,7 +116,8 @@
     "nicknamePlaceholder": "Enter nickname (optional)",
     "aiConversation": "AI Chat",
     "aiReadonlyHelp": "Only accounts with AI chat switch management permission can edit this",
-    "formRequired": "Username, email and password are required"
+    "formRequired": "Username, email and password are required",
+    "createSuccess": "Administrator created"
   },
   "resetPassword": "Reset Password",
   "newPassword": "New Password",
