@@ -284,9 +284,9 @@ onMounted(() => {
             {{ $t('tenant.ai.agent.access.hint.tenantAdminLayer') }}
           </p>
           <RadioGroup v-model:value="tenantRoleMode" class="mb-2">
-            <Radio value="all">{{ $t('admin.ai.agent.roleMode.all') }}</Radio>
+            <Radio value="all">{{ $t('tenant.ai.agent.roleMode.all') }}</Radio>
             <Radio value="specific">
-              {{ $t('admin.ai.agent.roleMode.specific') }}
+              {{ $t('tenant.ai.agent.roleMode.specific') }}
             </Radio>
           </RadioGroup>
           <TreeSelect

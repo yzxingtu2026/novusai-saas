@@ -222,6 +222,10 @@
   "agent": {
     "readonlyHint": "This agent is assigned by admin. Its base configuration is read-only, but on the knowledge base tab you can opt out of admin-provided knowledge bases and bind your own tenant knowledge bases.",
     "title": "Agent Management",
+    "roleMode": {
+      "all": "All roles",
+      "specific": "Specific roles"
+    },
     "entityDescription": "Manage AI agent configuration and publish status",
     "pageDesc": "Create and manage agents. Configure model, tools, and knowledge base, then publish. Supports versioning and rollback.",
     "setup": {
