@@ -232,7 +232,7 @@ const columns = computed(() => {
       align: 'center',
       field: 'operation',
       fixed: 'right',
-      title: $t('admin.common.operation'),
+      title: $t('shared.common.operation'),
       width: 100,
       cellRender: {
         name: 'CellOperation',
