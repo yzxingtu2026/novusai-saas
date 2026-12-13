@@ -6,7 +6,7 @@ import type { LocaleSetupOptions, SupportedLanguagesType } from '@vben/locales';
 
 import type { LocaleScope } from './locale-file-scope';
 
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 
 import {
   $t,
@@ -91,27 +91,6 @@ async function loadLocaleScopeMessages(
   }
 }
 
-function mergeLocaleMessages(
-  target: Record<string, any>,
-  source: Record<string, any>,
-) {
-  for (const [key, value] of Object.entries(source)) {
-    const targetValue = target[key];
-    if (
-      targetValue &&
-      typeof targetValue === 'object' &&
-      !Array.isArray(targetValue) &&
-      value &&
-      typeof value === 'object' &&
-      !Array.isArray(value)
-    ) {
-      mergeLocaleMessages(targetValue, value);
-    } else {
-      target[key] = value;
-    }
-  }
-}
-
 export function setActiveLocaleScope(scope: LocaleScope): void {
   activeLocaleScope = scope;
 }
@@ -140,86 +119,54 @@ export async function ensureLocaleScope(
  * @param lang
  */
 async function loadMessages(lang: SupportedLanguagesType) {
-  const previouslyLoaded = loadedLocaleScopes.get(lang) ?? new Set();
-  const scopeCandidates: LocaleScope[] = [
-    'base',
-    activeLocaleScope,
-    ...previouslyLoaded,
-  ];
-  const scopes = scopeCandidates.filter(
-    (scope, index) => scopeCandidates.indexOf(scope) === index,
-  );
-  const [scopeMessages] = await Promise.all([
-    Promise.all(
-      scopes.map(async (scope) => ({
-        messages: await loadLocaleScopeMessages(lang, scope),
-        scope,
-      })),
-    ),
-    loadThirdPartyMessage(lang),
+  // Only fetch missing dictionaries. Navigation may change during an import.
+  await Promise.all([
+    ensureLocaleScope(lang, 'base'),
+    ensureLocaleScope(lang, activeLocaleScope),
+    prepareThirdPartyLocale(lang),
   ]);
-
-  const messages: Record<string, any> = {};
-  for (const { messages: scopeMessage, scope } of scopeMessages) {
-    if (scopeMessage) {
-      mergeLocaleMessages(messages, scopeMessage);
-    }
-    previouslyLoaded.add(scope);
+  while (!loadedLocaleScopes.get(lang)?.has(activeLocaleScope)) {
+    await ensureLocaleScope(lang, activeLocaleScope);
   }
-  loadedLocaleScopes.set(lang, previouslyLoaded);
-  return messages;
+  // ensureLocaleScope already merged the messages before marking them loaded.
+  return undefined;
 }
 
 /**
- * 加载第三方组件库的语言包
+ * 预载第三方组件库语言包，不修改正在显示的语言
  * @param lang
  */
-async function loadThirdPartyMessage(lang: SupportedLanguagesType) {
-  await Promise.all([loadAntdLocale(lang), loadDayjsLocale(lang)]);
-}
-
-/**
- * 加载dayjs的语言包
- * @param lang
- */
-async function loadDayjsLocale(lang: SupportedLanguagesType) {
-  let localeName: 'en' | 'zh-cn';
+async function prepareThirdPartyLocale(lang: SupportedLanguagesType) {
   switch (lang) {
     case 'en-US': {
       await import('dayjs/locale/en');
-      localeName = 'en';
       break;
     }
     case 'zh-CN': {
       await import('dayjs/locale/zh-cn');
-      localeName = 'zh-cn';
       break;
     }
-    // 默认使用英语 / Default to English
-    default: {
-      await import('dayjs/locale/en');
-      localeName = 'en';
-    }
   }
-  dayjs.locale(localeName);
 }
 
-/**
- * 加载antd的语言包
- * @param lang
- */
-async function loadAntdLocale(lang: SupportedLanguagesType) {
+function applyThirdPartyLocale(lang: string) {
   switch (lang) {
     case 'en-US': {
       antdLocale.value = antdEnLocale;
+      dayjs.locale('en');
       break;
     }
     case 'zh-CN': {
       antdLocale.value = antdDefaultLocale;
+      dayjs.locale('zh-cn');
       break;
     }
   }
 }
+
+// Shared widgets call @vben/locales directly. Follow the committed language
+// whichever entry point requested it, including initial app setup.
+watch(i18n.global.locale, applyThirdPartyLocale, { flush: 'sync' });
 
 async function setupI18n(app: App, options: LocaleSetupOptions = {}) {
   await coreSetup(app, {

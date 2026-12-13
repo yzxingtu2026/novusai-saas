@@ -8,7 +8,6 @@ import type {
   SupportedLanguagesType,
 } from './typing';
 
-import { unref } from 'vue';
 import { createI18n } from 'vue-i18n';
 
 import { useSimpleLocale } from '@vben-core/composables';
@@ -32,6 +31,7 @@ const localesMap = loadLocalesMapFromDir(
   modules,
 );
 let loadMessages: LoadMessageFn;
+let latestLocaleRequest = 0;
 
 /**
  * Load locale modules
@@ -166,20 +166,24 @@ async function setupI18n(app: App, options: LocaleSetupOptions = {}) {
  * @param lang
  */
 async function loadLocaleMessages(lang: SupportedLanguagesType) {
-  if (unref(i18n.global.locale) === lang) {
-    return setI18nLanguage(lang);
-  }
-  setSimpleLocale(lang);
-
+  const request = ++latestLocaleRequest;
   const message = await localesMap[lang]?.();
 
   if (message?.default) {
-    i18n.global.setLocaleMessage(lang, message.default);
+    i18n.global.mergeLocaleMessage(lang, message.default);
   }
 
   const mergeMessage = await loadMessages(lang);
-  i18n.global.mergeLocaleMessage(lang, mergeMessage);
+  if (mergeMessage) {
+    i18n.global.mergeLocaleMessage(lang, mergeMessage);
+  }
 
+  // Older requests may finish loading their dictionaries, but cannot activate.
+  if (request !== latestLocaleRequest) {
+    return;
+  }
+
+  setSimpleLocale(lang);
   return setI18nLanguage(lang);
 }
 
