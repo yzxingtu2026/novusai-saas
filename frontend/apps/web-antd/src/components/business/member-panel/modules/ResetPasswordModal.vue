@@ -68,7 +68,9 @@ const [Modal, modalApi] = useVbenModal({
 
       const options = {
         showSuccessMessage: true,
-        successMessage: $t('admin.system.admin.messages.resetPasswordSuccess'),
+        successMessage: $t(
+          'shared.memberPanel.form.messages.resetPasswordSuccess',
+        ),
       };
 
       if (props.apiPrefix === 'tenant') {
@@ -81,7 +83,7 @@ const [Modal, modalApi] = useVbenModal({
             options,
           );
         } else {
-          message.error($t('common.error.missingRequiredParam'));
+          message.error($t('shared.memberPanel.form.messages.missingOrgNode'));
           console.error('Missing orgNodeId for tenant member password reset');
           // Stop execution and keep modal open (choose not to throw, but logic is interrupted) / 停止执行并保持弹窗打开
           modalApi.unlock();
@@ -97,7 +99,7 @@ const [Modal, modalApi] = useVbenModal({
             options,
           );
         } else {
-          message.error($t('common.error.missingRequiredParam'));
+          message.error($t('shared.memberPanel.form.messages.missingOrgNode'));
           console.error('Missing orgNodeId for admin member password reset');
           modalApi.unlock();
           return;
@@ -119,7 +121,7 @@ const [Modal, modalApi] = useVbenModal({
     }
   },
 
-  title: $t('admin.system.admin.resetPassword'),
+  title: $t('shared.memberPanel.form.resetPassword'),
 });
 
 /**
@@ -137,7 +139,7 @@ defineExpose({ open });
   <Modal>
     <div v-if="adminData" class="mb-4 text-gray-500">
       {{
-        $t('admin.system.admin.messages.resetPasswordFor', {
+        $t('shared.memberPanel.form.messages.resetPasswordFor', {
           name: adminData.username,
         })
       }}
