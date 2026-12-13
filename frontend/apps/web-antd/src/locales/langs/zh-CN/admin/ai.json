@@ -587,6 +587,12 @@
       "kbEmbeddingModel": "Embedding 模型",
       "kbEmbeddingDimensions": "向量维度",
       "kbChunkStrategy": "分块策略",
+      "kbChunkStrategyOptions": {
+        "paragraph": "段落分块",
+        "recursive": "递归分块",
+        "semantic": "语义分块",
+        "sentence": "句子分块"
+      },
       "kbCreatorTenant": "创建企业",
       "kbOwnerPlatform": "平台",
       "kbWeightFusionHint": "权重已接入多知识库融合排序，作为先验偏置使用，不会硬性覆盖相关性。",
