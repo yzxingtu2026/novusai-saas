@@ -19,7 +19,7 @@ from app.services.tenant.tenant_org_authority_service import TenantOrgAuthorityS
 router = APIRouter(prefix="/admins", tags=["Tenant Admin Identity"])
 
 
-@router.get("/select", summary="获取企业管理员下拉选项")
+@router.get("/select", summary="获取启用企业管理员下拉选项")
 @auth_only
 async def select_tenant_admins(
     db: DbSession,
@@ -29,7 +29,7 @@ async def select_tenant_admins(
     page_size: int = Query(20, ge=1, le=100, description=_("api.param.page_size")),
 ):
     """
-    获取企业管理员分页下拉选项 / Get paginated tenant admin select options.
+    获取启用企业管理员分页下拉选项 / Get paginated active tenant admin select options.
     """
     response = await TenantAdminService(
         db,

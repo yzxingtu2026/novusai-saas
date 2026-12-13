@@ -125,7 +125,7 @@ class TenantUserController(TenantController):
                 page_size=query.size,
             )
 
-        @router.get("/select", summary="获取用户下拉选项")
+        @router.get("/select", summary="获取启用企业用户下拉选项")
         @action_read("action.tenant_user.list")
         async def select_users(
             db: DbSession,
@@ -136,7 +136,7 @@ class TenantUserController(TenantController):
                 20, ge=1, le=100, description=_("api.param.page_size")
             ),
         ):
-            """获取企业用户分页下拉选项 / Get paginated tenant user select options."""
+            """获取启用企业用户分页下拉选项 / Get paginated active tenant user select options."""
             response = await TenantUserService(
                 db,
                 current_admin.tenant_id,

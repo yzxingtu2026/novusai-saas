@@ -146,7 +146,7 @@ class TenantUserRepository(TenantRepository[TenantUser]):
         page_size: int = 20,
     ) -> tuple[list[TenantUser], int]:
         """
-        查询企业用户身份选择器数据 / Query tenant user identity select data.
+        查询启用企业用户身份选择器数据 / Query active tenant user identity select data.
 
         Returns:
             (tenant users, total)
@@ -154,6 +154,7 @@ class TenantUserRepository(TenantRepository[TenantUser]):
         conditions = [
             self.model.tenant_id == self.tenant_id,
             self.model.is_deleted.is_(False),
+            self.model.is_active.is_(True),
         ]
 
         if search:
