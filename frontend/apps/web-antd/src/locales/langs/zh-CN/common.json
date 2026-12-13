@@ -527,6 +527,7 @@
     }
   },
   "globalAiChat": {
+    "scrollToBottom": "滚动到底部",
     "user": "用户",
     "history": "历史对话",
     "noHistory": "暂无历史对话",

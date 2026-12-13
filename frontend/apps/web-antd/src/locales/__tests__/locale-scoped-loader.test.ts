@@ -259,4 +259,47 @@ describe('scoped locale loader', () => {
     );
     expect(getLocaleMessage('en-US', 'common.optional')).toBe('Optional');
   });
+
+  it('resolves shared tenant labels without loading the admin dictionary', async () => {
+    const { i18n, setActiveLocaleScope, setupI18n } = await import('../index');
+    const { resolveLocaleScope } = await import('../locale-scope');
+    const tenantScope = resolveLocaleScope({
+      endpoint: 'tenant',
+      hasToken: true,
+      isLoginRoute: false,
+      isPublicRoute: false,
+      path: '/tenant/system/organization',
+    });
+    const translations = {
+      'zh-CN': {
+        'shared.common.retry': '重试',
+        'shared.common.unknown': '未知',
+        'common.globalAiChat.scrollToBottom': '滚动到底部',
+      },
+      'en-US': {
+        'shared.common.retry': 'Retry',
+        'shared.common.unknown': 'Unknown',
+        'common.globalAiChat.scrollToBottom': 'Scroll to bottom',
+      },
+    } as const;
+
+    expect(tenantScope).toBe('tenant');
+    setActiveLocaleScope(tenantScope);
+
+    for (const [locale, messages] of Object.entries(translations)) {
+      await setupI18n(createApp({}), {
+        defaultLocale: locale as 'en-US' | 'zh-CN',
+      });
+
+      for (const [key, expected] of Object.entries(messages)) {
+        expect(
+          getNestedMessage(i18n.global.getLocaleMessage(locale), key),
+        ).toBe(expected);
+        expect(i18n.global.t(key)).toBe(expected);
+      }
+      expect(
+        getNestedMessage(i18n.global.getLocaleMessage(locale), 'admin'),
+      ).toBeUndefined();
+    }
+  });
 });

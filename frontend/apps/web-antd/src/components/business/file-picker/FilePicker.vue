@@ -189,7 +189,7 @@ defineExpose({
               $t('shared.filePicker.visibilityUnavailable')
             }}</span>
             <Button type="link" size="small" @click="loadUploadRules">
-              {{ $t('shared.common.refresh') }}
+              {{ $t('shared.common.retry') }}
             </Button>
           </div>
           <p

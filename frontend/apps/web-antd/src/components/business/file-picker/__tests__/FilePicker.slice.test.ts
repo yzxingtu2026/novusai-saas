@@ -479,7 +479,7 @@ describe('filePicker shell slice', () => {
     expect(wrapper.text()).toContain('shared.filePicker.visibilityUnavailable');
     const retry = wrapper
       .findAll('button')
-      .find((button) => button.text() === 'shared.common.refresh');
+      .find((button) => button.text() === 'shared.common.retry');
     if (!retry) throw new Error('Expected visibility rules retry');
     await retry.trigger('click');
     expect(coreState.current.loadUploadRules).toHaveBeenCalledOnce();
