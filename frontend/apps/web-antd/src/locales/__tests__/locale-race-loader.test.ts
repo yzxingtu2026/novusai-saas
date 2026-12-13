@@ -99,4 +99,19 @@ describe('application locale loading races', () => {
     await loadLocaleMessages('zh-CN');
     expect(i18n.global.t('tenant.dashboard.title')).toBe('企业运营驾驶舱');
   });
+
+  it('syncs widget locales for the shared language toggle entry point', async () => {
+    const { antdLocale, setActiveLocaleScope, setupI18n } =
+      await import('../index');
+    const { loadLocaleMessages } = await import('@vben/locales');
+    const { default: dayjs } = await import('dayjs');
+    setActiveLocaleScope('user-auth');
+    await setupI18n(createApp(rootComponent), { defaultLocale: 'zh-CN' });
+    await loadLocaleMessages('en-US');
+    expect(antdLocale.value.locale).toBe('en');
+    expect(dayjs.locale()).toBe('en');
+    await loadLocaleMessages('zh-CN');
+    expect(antdLocale.value.locale).toBe('zh-cn');
+    expect(dayjs.locale()).toBe('zh-cn');
+  });
 });

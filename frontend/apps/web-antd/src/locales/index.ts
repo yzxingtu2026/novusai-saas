@@ -6,14 +6,14 @@ import type { LocaleSetupOptions, SupportedLanguagesType } from '@vben/locales';
 
 import type { LocaleScope } from './locale-file-scope';
 
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 
 import {
   $t,
   $te,
-  loadLocaleMessages as coreLoadLocaleMessages,
   setupI18n as coreSetup,
   i18n,
+  loadLocaleMessages,
   loadLocalesMapFromDir,
 } from '@vben/locales';
 import { preferences } from '@vben/preferences';
@@ -91,27 +91,6 @@ async function loadLocaleScopeMessages(
   }
 }
 
-function mergeLocaleMessages(
-  target: Record<string, any>,
-  source: Record<string, any>,
-) {
-  for (const [key, value] of Object.entries(source)) {
-    const targetValue = target[key];
-    if (
-      targetValue &&
-      typeof targetValue === 'object' &&
-      !Array.isArray(targetValue) &&
-      value &&
-      typeof value === 'object' &&
-      !Array.isArray(value)
-    ) {
-      mergeLocaleMessages(targetValue, value);
-    } else {
-      target[key] = value;
-    }
-  }
-}
-
 export function setActiveLocaleScope(scope: LocaleScope): void {
   activeLocaleScope = scope;
 }
@@ -140,42 +119,17 @@ export async function ensureLocaleScope(
  * @param lang
  */
 async function loadMessages(lang: SupportedLanguagesType) {
-  const scopes = new Set<LocaleScope>([
-    'base',
-    ...(loadedLocaleScopes.get(lang) ?? []),
+  // Only fetch missing dictionaries. Navigation may change during an import.
+  await Promise.all([
+    ensureLocaleScope(lang, 'base'),
+    ensureLocaleScope(lang, activeLocaleScope),
+    prepareThirdPartyLocale(lang),
   ]);
-  const messages: Record<string, any> = {};
-  // Navigation can change the page scope while its language is still loading.
-  // Keep importing until the latest scope is included in the ready dictionary.
-  while (true) {
-    scopes.add(activeLocaleScope);
-    const [scopeMessages] = await Promise.all([
-      Promise.all(
-        [...scopes].map(async (scope) => ({
-          messages: await loadLocaleScopeMessages(lang, scope),
-          scope,
-        })),
-      ),
-      prepareThirdPartyLocale(lang),
-    ]);
-    for (const { messages: scopeMessage } of scopeMessages) {
-      if (scopeMessage) {
-        mergeLocaleMessages(messages, scopeMessage);
-      }
-    }
-    if (scopes.has(activeLocaleScope)) {
-      break;
-    }
+  while (!loadedLocaleScopes.get(lang)?.has(activeLocaleScope)) {
+    await ensureLocaleScope(lang, activeLocaleScope);
   }
-
-  // The cache is only valid after the dictionary is actually merged into i18n.
-  i18n.global.mergeLocaleMessage(lang, messages);
-  const loaded = loadedLocaleScopes.get(lang) ?? new Set<LocaleScope>();
-  for (const scope of scopes) {
-    loaded.add(scope);
-  }
-  loadedLocaleScopes.set(lang, loaded);
-  return messages;
+  // ensureLocaleScope already merged the messages before marking them loaded.
+  return undefined;
 }
 
 /**
@@ -195,7 +149,7 @@ async function prepareThirdPartyLocale(lang: SupportedLanguagesType) {
   }
 }
 
-function applyThirdPartyLocale(lang: SupportedLanguagesType) {
+function applyThirdPartyLocale(lang: string) {
   switch (lang) {
     case 'en-US': {
       antdLocale.value = antdEnLocale;
@@ -210,12 +164,9 @@ function applyThirdPartyLocale(lang: SupportedLanguagesType) {
   }
 }
 
-async function loadLocaleMessages(lang: SupportedLanguagesType) {
-  await coreLoadLocaleMessages(lang);
-  if (i18n.global.locale.value === lang) {
-    applyThirdPartyLocale(lang);
-  }
-}
+// Shared widgets call @vben/locales directly. Follow the committed language
+// whichever entry point requested it, including initial app setup.
+watch(i18n.global.locale, applyThirdPartyLocale, { flush: 'sync' });
 
 async function setupI18n(app: App, options: LocaleSetupOptions = {}) {
   await coreSetup(app, {
@@ -224,10 +175,6 @@ async function setupI18n(app: App, options: LocaleSetupOptions = {}) {
     missingWarn: !import.meta.env.PROD,
     ...options,
   });
-  await prepareThirdPartyLocale(
-    i18n.global.locale.value as SupportedLanguagesType,
-  );
-  applyThirdPartyLocale(i18n.global.locale.value as SupportedLanguagesType);
 }
 
 export { $t, $te, antdLocale, i18n, loadLocaleMessages, setupI18n };
