@@ -526,6 +526,7 @@
     }
   },
   "globalAiChat": {
+    "scrollToBottom": "Scroll to bottom",
     "user": "User",
     "history": "History",
     "noHistory": "No conversations yet",
