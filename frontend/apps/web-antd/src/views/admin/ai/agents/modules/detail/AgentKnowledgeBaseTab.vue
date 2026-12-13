@@ -64,16 +64,16 @@ async function loadKBBindings() {
 function getKbChunkStrategyText(strategy: null | string | undefined): string {
   switch (strategy) {
     case 'paragraph': {
-      return $t('tenant.knowledgeBase.field.chunkStrategyParagraph');
+      return $t('admin.ai.agent.detail.kbChunkStrategyOptions.paragraph');
     }
     case 'recursive': {
-      return $t('tenant.knowledgeBase.field.chunkStrategyRecursive');
+      return $t('admin.ai.agent.detail.kbChunkStrategyOptions.recursive');
     }
     case 'semantic': {
-      return $t('tenant.knowledgeBase.field.chunkStrategySemantic');
+      return $t('admin.ai.agent.detail.kbChunkStrategyOptions.semantic');
     }
     case 'sentence': {
-      return $t('tenant.knowledgeBase.field.chunkStrategySentence');
+      return $t('admin.ai.agent.detail.kbChunkStrategyOptions.sentence');
     }
     default: {
       return strategy || '-';
