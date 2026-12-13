@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
   hasManageAiPermission: false,
   createMemberApi: vi.fn(),
   currentDrawerData: undefined as Record<string, unknown> | undefined,
+  drawerTitle: '',
   formValues: {} as Record<string, unknown>,
+  schema: [] as unknown[],
+  translations: {} as Record<string, string>,
   onConfirm: undefined as (() => Promise<void> | void) | undefined,
   onOpenChange: undefined as
     | ((open: boolean) => Promise<void> | void)
@@ -21,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('#/locales', () => ({
-  $t: (key: string) => key,
+  $t: (key: string) => mocks.translations[key] ?? key,
 }));
 
 vi.mock('#/utils', () => ({
@@ -72,7 +75,9 @@ vi.mock('#/adapter/form', () => {
             Reflect.deleteProperty(mocks.formValues, key);
           });
         }),
-        setState: vi.fn(),
+        setState: vi.fn((state: { schema?: unknown[] }) => {
+          mocks.schema = state.schema ?? [];
+        }),
         setValues: vi.fn((values: Record<string, unknown>) => {
           Object.assign(mocks.formValues, values);
         }),
@@ -91,8 +96,12 @@ vi.mock('@vben/common-ui', () => ({
     mocks.onOpenChange = options.onOpenChange;
     const DrawerStub = defineComponent({
       name: 'DrawerStub',
-      setup(_, { slots }) {
-        return () => h('div', slots.default?.());
+      props: ['title'],
+      setup(props, { slots }) {
+        return () => {
+          mocks.drawerTitle = String(props.title ?? '');
+          return h('div', slots.default?.());
+        };
       },
     });
     return [
@@ -230,8 +239,16 @@ describe('adminFormDrawer AI switch permission', () => {
     mocks.updateMemberApi.mockReset();
     mocks.updateMemberApi.mockResolvedValue({});
     mocks.currentDrawerData = undefined;
+    mocks.drawerTitle = '';
     mocks.onConfirm = undefined;
     mocks.onOpenChange = undefined;
+    mocks.schema = [];
+    mocks.translations = {
+      'shared.common.disabled': '已禁用',
+      'shared.common.enabled': '已启用',
+      'shared.memberPanel.form.createTitle': '新增账号',
+      'shared.memberPanel.form.editTitle': '编辑账号',
+    };
     Object.keys(mocks.formValues).forEach((key) => {
       Reflect.deleteProperty(mocks.formValues, key);
     });
@@ -360,4 +377,83 @@ describe('adminFormDrawer AI switch permission', () => {
       },
     );
   });
+
+  it.each([
+    {
+      apiPrefix: 'admin' as const,
+      locale: 'zh-CN',
+      createTitle: '新增账号',
+      editTitle: '编辑账号',
+      enabled: '已启用',
+      disabled: '已禁用',
+    },
+    {
+      apiPrefix: 'tenant' as const,
+      locale: 'zh-CN',
+      createTitle: '新增账号',
+      editTitle: '编辑账号',
+      enabled: '已启用',
+      disabled: '已禁用',
+    },
+    {
+      apiPrefix: 'admin' as const,
+      locale: 'en-US',
+      createTitle: 'Create Account',
+      editTitle: 'Edit Account',
+      enabled: 'Enabled',
+      disabled: 'Disabled',
+    },
+    {
+      apiPrefix: 'tenant' as const,
+      locale: 'en-US',
+      createTitle: 'Create Account',
+      editTitle: 'Edit Account',
+      enabled: 'Enabled',
+      disabled: 'Disabled',
+    },
+  ])(
+    'renders shared admin form labels for $apiPrefix in $locale',
+    async (expected) => {
+      mocks.translations = {
+        'shared.common.disabled': expected.disabled,
+        'shared.common.enabled': expected.enabled,
+        'shared.memberPanel.form.createTitle': expected.createTitle,
+        'shared.memberPanel.form.editTitle': expected.editTitle,
+      };
+      const wrapper = mount(AdminFormDrawer, {
+        props: { apiPrefix: expected.apiPrefix, nodeId: 5, nodeName: 'Ops' },
+      });
+
+      expect(mocks.drawerTitle).toBe(expected.createTitle);
+      (
+        wrapper.vm as typeof wrapper.vm & {
+          openEdit: (record: Record<string, unknown>) => void;
+        }
+      ).openEdit({
+        id: 3,
+        isActive: true,
+        nickname: 'Operator',
+        orgNodeId: 5,
+        orgNodeName: 'Ops',
+        username: 'operator',
+      });
+      await flushPromises();
+
+      expect(mocks.drawerTitle).toBe(expected.editTitle);
+      const statusField = mocks.schema.find(
+        (item) => (item as { fieldName?: string }).fieldName === 'is_active',
+      ) as
+        | undefined
+        | {
+            componentProps?: {
+              options?: Array<{ label: string; value: boolean }>;
+            };
+          };
+      expect(statusField?.componentProps?.options).toEqual([
+        { label: expected.enabled, value: true },
+        { label: expected.disabled, value: false },
+      ]);
+      wrapper.unmount();
+    },
+  );
 });

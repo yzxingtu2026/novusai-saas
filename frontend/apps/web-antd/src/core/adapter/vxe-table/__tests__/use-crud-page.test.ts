@@ -38,6 +38,7 @@ const mockRefs = vi.hoisted(() => {
     gridReload: vi.fn(),
     messageError: vi.fn(),
     messageSuccess: vi.fn(),
+    modalConfirm: vi.fn((config: { onOk?: () => void }) => config.onOk?.()),
     requestDelete: vi.fn(),
     requestGet: vi.fn(),
     showDependencyBlockModal: vi.fn(),
@@ -60,7 +61,7 @@ vi.mock('@vben/common-ui', () => ({
 }));
 
 vi.mock('ant-design-vue', () => ({
-  Modal: { confirm: vi.fn() },
+  Modal: { confirm: mockRefs.modalConfirm },
   message: {
     error: mockRefs.messageError,
     success: mockRefs.messageSuccess,
@@ -69,7 +70,11 @@ vi.mock('ant-design-vue', () => ({
 }));
 
 vi.mock('#/locales', () => ({
-  $t: (key: string) => key,
+  $t: (key: string) =>
+    ({
+      'common.disable': '禁用',
+      'common.enable': '启用',
+    })[key] ?? key,
 }));
 
 vi.mock('#/utils/request', () => ({
@@ -166,6 +171,11 @@ function mountCrudPage(options: Record<string, unknown>) {
     onCreate: () => void;
     onDelete: (row: { id: number; name?: string }) => Promise<void>;
     onEdit: (row: { id: number; name?: string }) => void;
+    onToggleField: (
+      fieldName: string,
+      newStatus: boolean,
+      row: { id: number; name?: string },
+    ) => Promise<boolean>;
   };
 }
 
@@ -180,6 +190,7 @@ describe('useCrudPage', () => {
     mockRefs.gridReload.mockReset();
     mockRefs.messageError.mockReset();
     mockRefs.messageSuccess.mockReset();
+    mockRefs.modalConfirm.mockClear();
     mockRefs.requestDelete.mockReset();
     mockRefs.requestGet.mockReset();
     mockRefs.showDependencyBlockModal.mockReset();
@@ -207,6 +218,30 @@ describe('useCrudPage', () => {
     expect(mockRefs.messageSuccess).toHaveBeenCalledWith(
       'admin.test.messages.deleteSuccess',
     );
+  });
+
+  it.each([
+    { newStatus: true, action: '启用' },
+    { newStatus: false, action: '禁用' },
+  ])('uses base-scope status action $action', async ({ newStatus, action }) => {
+    const toggle = vi.fn().mockResolvedValue(undefined);
+    const vm = mountCrudPage({
+      api: {
+        list: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+        resource: '/tenant/items',
+        toggles: { is_active: toggle },
+      },
+    });
+
+    await expect(
+      vm.onToggleField('is_active', newStatus, { id: 7, name: 'Row 7' }),
+    ).resolves.toBe(true);
+
+    expect(toggle).toHaveBeenCalledWith(7, { is_active: newStatus });
+    expect(mockRefs.messageSuccess).toHaveBeenCalledWith(
+      `${action}ui.actionMessage.operationSuccess`,
+    );
+    expect(mockRefs.gridReload).toHaveBeenCalledOnce();
   });
 
   it('shows an error when delete preview fails with non-404', async () => {
