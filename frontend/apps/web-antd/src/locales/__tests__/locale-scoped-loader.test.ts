@@ -207,4 +207,56 @@ describe('scoped locale loader', () => {
       getLocaleMessage('en-US', 'admin.system.admin.username'),
     ).toBeUndefined();
   });
+
+  it('loads tenant agent role and shared optional text without the admin dictionary', async () => {
+    const { i18n, setActiveLocaleScope, setupI18n } = await import('../index');
+    const { resolveLocaleScope } = await import('../locale-scope');
+    const tenantScope = resolveLocaleScope({
+      endpoint: 'tenant',
+      hasToken: true,
+      isLoginRoute: false,
+      isPublicRoute: false,
+      path: '/tenant/ai/agents',
+    });
+
+    setActiveLocaleScope(tenantScope);
+    await setupI18n(createApp({}), { defaultLocale: 'zh-CN' });
+
+    const getLocaleMessage = (locale: string, path: string) =>
+      getNestedMessage(i18n.global.getLocaleMessage(locale), path);
+    const expectTenantAgentTranslations = (locale: string) => {
+      expect(getLocaleMessage(locale, 'tenant.ai.agent.roleMode.all')).toEqual(
+        expect.any(String),
+      );
+      expect(
+        getLocaleMessage(locale, 'tenant.ai.agent.roleMode.specific'),
+      ).toEqual(expect.any(String));
+      expect(getLocaleMessage(locale, 'common.optional')).toEqual(
+        expect.any(String),
+      );
+      expect(
+        getLocaleMessage(locale, 'admin.ai.agent.roleMode.all'),
+      ).toBeUndefined();
+    };
+
+    expect(tenantScope).toBe('tenant');
+    expectTenantAgentTranslations('zh-CN');
+    expect(getLocaleMessage('zh-CN', 'tenant.ai.agent.roleMode.all')).toBe(
+      '全部可用角色',
+    );
+    expect(getLocaleMessage('zh-CN', 'tenant.ai.agent.roleMode.specific')).toBe(
+      '指定角色',
+    );
+    expect(getLocaleMessage('zh-CN', 'common.optional')).toBe('可选');
+
+    await setupI18n(createApp({}), { defaultLocale: 'en-US' });
+    expectTenantAgentTranslations('en-US');
+    expect(getLocaleMessage('en-US', 'tenant.ai.agent.roleMode.all')).toBe(
+      'All roles',
+    );
+    expect(getLocaleMessage('en-US', 'tenant.ai.agent.roleMode.specific')).toBe(
+      'Specific roles',
+    );
+    expect(getLocaleMessage('en-US', 'common.optional')).toBe('Optional');
+  });
 });
