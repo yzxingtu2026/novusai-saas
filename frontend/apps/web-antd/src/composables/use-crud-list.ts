@@ -604,9 +604,7 @@ export function useCrudList<T extends object = Record<string, unknown>>(
     if (!toggleApi) return false;
 
     const displayName = String(row[nameField] || rowId);
-    const action = newStatus
-      ? $t('admin.common.enable')
-      : $t('admin.common.disable');
+    const action = newStatus ? $t('common.enable') : $t('common.disable');
 
     try {
       await new Promise<void>((resolve, reject) => {

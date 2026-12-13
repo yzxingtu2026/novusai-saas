@@ -337,9 +337,7 @@ export function useCrudPage<T extends BaseRow = BaseRow>(
     }
 
     const displayName = String(row[nameField] || row.id);
-    const action = newStatus
-      ? $t('admin.common.enable')
-      : $t('admin.common.disable');
+    const action = newStatus ? $t('common.enable') : $t('common.disable');
 
     try {
       await new Promise<void>((resolve, reject) => {

@@ -311,11 +311,15 @@ describe('scoped locale loader', () => {
     });
     const translations = {
       'zh-CN': {
+        'common.disable': '禁用',
+        'common.enable': '启用',
         'shared.common.retry': '重试',
         'shared.common.unknown': '未知',
         'common.globalAiChat.scrollToBottom': '滚动到底部',
       },
       'en-US': {
+        'common.disable': 'Disable',
+        'common.enable': 'Enable',
         'shared.common.retry': 'Retry',
         'shared.common.unknown': 'Unknown',
         'common.globalAiChat.scrollToBottom': 'Scroll to bottom',
@@ -336,6 +340,10 @@ describe('scoped locale loader', () => {
         ).toBe(expected);
         expect(i18n.global.t(key)).toBe(expected);
       }
+      expect(i18n.global.t('admin.common.enable')).toBe('admin.common.enable');
+      expect(i18n.global.t('admin.common.disable')).toBe(
+        'admin.common.disable',
+      );
       expect(
         getNestedMessage(i18n.global.getLocaleMessage(locale), 'admin'),
       ).toBeUndefined();
