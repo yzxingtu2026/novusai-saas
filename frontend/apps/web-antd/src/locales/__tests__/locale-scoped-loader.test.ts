@@ -87,4 +87,124 @@ describe('scoped locale loader', () => {
     await ensureLocaleScope('zh-CN', 'admin');
     expect(getLocaleMessage('zh-CN', 'admin.dashboard.title')).toBe('控制台');
   });
+
+  it('loads shared member panel text in the authenticated tenant locale scope', async () => {
+    const { i18n, loadLocaleMessages, setActiveLocaleScope, setupI18n } =
+      await import('../index');
+    const { resolveLocaleScope } = await import('../locale-scope');
+    const tenantScope = resolveLocaleScope({
+      endpoint: 'tenant',
+      hasToken: true,
+      isLoginRoute: false,
+      isPublicRoute: false,
+      path: '/tenant/system/organization',
+    });
+
+    setActiveLocaleScope(tenantScope);
+    await setupI18n(createApp({}), { defaultLocale: 'zh-CN' });
+
+    const getLocaleMessage = (locale: string, path: string) =>
+      getNestedMessage(i18n.global.getLocaleMessage(locale), path);
+    const memberFormTranslationKeys = [
+      'createTitle',
+      'editTitle',
+      'username',
+      'nickname',
+      'password',
+      'email',
+      'phone',
+      'newPassword',
+      'confirmPassword',
+      'resetPassword',
+      'placeholder.username',
+      'placeholder.nickname',
+      'placeholder.password',
+      'placeholder.email',
+      'placeholder.phone',
+      'placeholder.newPassword',
+      'placeholder.confirmPassword',
+      'help.usernameEdit',
+      'help.usernameCreate',
+      'validation.passwordMin',
+      'validation.confirmRequired',
+      'validation.passwordMismatch',
+      'messages.avatarUpdated',
+      'messages.avatarFailed',
+      'messages.avatarTypeError',
+      'messages.avatarSizeError',
+      'messages.resetPasswordSuccess',
+      'messages.resetPasswordFor',
+      'messages.missingOrgNode',
+    ];
+    const expectMemberFormTranslations = (locale: string) => {
+      for (const key of memberFormTranslationKeys) {
+        expect(
+          getLocaleMessage(locale, `shared.memberPanel.form.${key}`),
+        ).toEqual(expect.any(String));
+      }
+    };
+
+    expect(tenantScope).toBe('tenant');
+    expectMemberFormTranslations('zh-CN');
+    expect(
+      getLocaleMessage('zh-CN', 'shared.memberPanel.form.createTitle'),
+    ).toBe('新增账号');
+    expect(
+      getLocaleMessage('zh-CN', 'shared.memberPanel.form.resetPassword'),
+    ).toBe('重置密码');
+    expect(
+      getLocaleMessage(
+        'zh-CN',
+        'shared.memberPanel.form.validation.passwordMin',
+      ),
+    ).toBe('密码长度不能少于6位');
+    expect(
+      getLocaleMessage('zh-CN', 'shared.memberPanel.form.placeholder.username'),
+    ).toBe('请输入用户名');
+    expect(
+      getLocaleMessage(
+        'zh-CN',
+        'shared.memberPanel.form.messages.avatarUpdated',
+      ),
+    ).toBe('头像已更新');
+    expect(
+      getLocaleMessage(
+        'zh-CN',
+        'shared.memberPanel.form.messages.missingOrgNode',
+      ),
+    ).toBe('缺少组织节点信息，无法重置密码');
+    expect(
+      getLocaleMessage('zh-CN', 'admin.system.admin.username'),
+    ).toBeUndefined();
+
+    await loadLocaleMessages('en-US');
+
+    expectMemberFormTranslations('en-US');
+    expect(
+      getLocaleMessage('en-US', 'shared.memberPanel.form.createTitle'),
+    ).toBe('Create Account');
+    expect(
+      getLocaleMessage(
+        'en-US',
+        'shared.memberPanel.form.messages.resetPasswordFor',
+      ),
+    ).toBe('Resetting password for user "{name}"');
+    expect(
+      getLocaleMessage(
+        'en-US',
+        'shared.memberPanel.form.validation.passwordMismatch',
+      ),
+    ).toBe('Passwords do not match');
+    expect(
+      getLocaleMessage(
+        'en-US',
+        'shared.memberPanel.form.messages.missingOrgNode',
+      ),
+    ).toBe(
+      'Organization node information is missing, so the password cannot be reset',
+    );
+    expect(
+      getLocaleMessage('en-US', 'admin.system.admin.username'),
+    ).toBeUndefined();
+  });
 });

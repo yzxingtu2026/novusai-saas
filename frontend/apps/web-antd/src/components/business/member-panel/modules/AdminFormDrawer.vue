@@ -92,9 +92,9 @@ async function handleAvatarUpload(file: File) {
     );
     if (!attachmentId) throw new Error('Upload failed');
     avatarValue.value = attachmentId;
-    message.success($t('admin.profile.messages.avatarUpdated'));
+    message.success($t('shared.memberPanel.form.messages.avatarUpdated'));
   } catch {
-    message.error($t('admin.profile.messages.avatarFailed'));
+    message.error($t('shared.memberPanel.form.messages.avatarFailed'));
   } finally {
     avatarUploading.value = false;
   }
@@ -103,12 +103,12 @@ async function handleAvatarUpload(file: File) {
 function beforeAvatarUpload(file: File) {
   const isImage = file.type.startsWith('image/');
   if (!isImage) {
-    message.error($t('admin.profile.messages.avatarTypeError'));
+    message.error($t('shared.memberPanel.form.messages.avatarTypeError'));
     return false;
   }
   const isLt2M = file.size / 1024 / 1024 < 2;
   if (!isLt2M) {
-    message.error($t('admin.profile.messages.avatarSizeError'));
+    message.error($t('shared.memberPanel.form.messages.avatarSizeError'));
     return false;
   }
   handleAvatarUpload(file);
@@ -396,8 +396,8 @@ const [Drawer, drawerApi] = useVbenDrawer({
 // Title / 标题
 const title = computed(() =>
   isEdit.value
-    ? $t('admin.system.admin.edit')
-    : $t('admin.system.admin.create'),
+    ? $t('shared.memberPanel.form.editTitle')
+    : $t('shared.memberPanel.form.createTitle'),
 );
 
 // Open create form / 打开创建表单

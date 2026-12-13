@@ -111,29 +111,29 @@ export function useAdminFormSchema(options: {
       fieldName: 'divider_basic',
       label: '',
       renderComponentContent: () => ({
-        default: () => $t('admin.common.basicInfo'),
+        default: () => $t('shared.common.basicInfo'),
       }),
     },
     {
       component: 'Input',
       componentProps: {
         disabled: isEdit,
-        placeholder: $t('admin.system.admin.placeholder.inputUsername'),
+        placeholder: $t('shared.memberPanel.form.placeholder.username'),
       },
       fieldName: 'username',
-      label: $t('admin.system.admin.username'),
+      label: $t('shared.memberPanel.form.username'),
       rules: isEdit ? undefined : 'required',
       help: isEdit
-        ? $t('admin.system.admin.help.usernameEdit')
-        : $t('admin.system.admin.help.usernameCreate'),
+        ? $t('shared.memberPanel.form.help.usernameEdit')
+        : $t('shared.memberPanel.form.help.usernameCreate'),
     },
     {
       component: 'Input',
       componentProps: {
-        placeholder: $t('admin.system.admin.placeholder.inputNickname'),
+        placeholder: $t('shared.memberPanel.form.placeholder.nickname'),
       },
       fieldName: 'nickname',
-      label: $t('admin.system.admin.nickname'),
+      label: $t('shared.memberPanel.form.nickname'),
     },
     // Password field only shown in create mode / 密码字段仅在新建模式显示
     ...(isEdit
@@ -142,11 +142,11 @@ export function useAdminFormSchema(options: {
           {
             component: 'Input',
             componentProps: {
-              placeholder: $t('admin.system.admin.placeholder.inputPassword'),
+              placeholder: $t('shared.memberPanel.form.placeholder.password'),
               type: 'password',
             },
             fieldName: 'password',
-            label: $t('admin.system.admin.password'),
+            label: $t('shared.memberPanel.form.password'),
             rules: 'required',
           },
         ]),
@@ -159,25 +159,25 @@ export function useAdminFormSchema(options: {
       fieldName: 'divider_contact',
       label: '',
       renderComponentContent: () => ({
-        default: () => $t('admin.common.contactInfo'),
+        default: () => $t('shared.common.contactInfo'),
       }),
     },
     {
       component: 'Input',
       componentProps: {
-        placeholder: $t('admin.system.admin.placeholder.inputEmail'),
+        placeholder: $t('shared.memberPanel.form.placeholder.email'),
       },
       fieldName: 'email',
-      label: $t('admin.system.admin.email'),
+      label: $t('shared.memberPanel.form.email'),
       rules: 'required',
     },
     {
       component: 'Input',
       componentProps: {
-        placeholder: $t('admin.system.admin.placeholder.inputPhone'),
+        placeholder: $t('shared.memberPanel.form.placeholder.phone'),
       },
       fieldName: 'phone',
-      label: $t('admin.system.admin.phone'),
+      label: $t('shared.memberPanel.form.phone'),
     },
     // === Organization Assignment / 组织归属 ===
     {
@@ -216,13 +216,13 @@ export function useAdminFormSchema(options: {
         buttonStyle: 'solid',
         optionType: 'button',
         options: [
-          { label: $t('admin.common.enabled'), value: true },
-          { label: $t('admin.common.disabled'), value: false },
+          { label: $t('shared.common.enabled'), value: true },
+          { label: $t('shared.common.disabled'), value: false },
         ],
       },
       defaultValue: true,
       fieldName: 'is_active',
-      label: $t('admin.common.accountStatus'),
+      label: $t('shared.common.accountStatus'),
     },
     {
       component: 'Switch',
@@ -271,27 +271,31 @@ export function useResetPasswordSchema(): VbenFormSchema[] {
     {
       component: 'InputPassword',
       componentProps: {
-        placeholder: $t('admin.system.admin.placeholder.inputNewPassword'),
+        placeholder: $t('shared.memberPanel.form.placeholder.newPassword'),
       },
       fieldName: 'new_password',
-      label: $t('admin.system.admin.newPassword'),
-      rules: z.string().min(6, $t('admin.system.admin.validation.passwordMin')),
+      label: $t('shared.memberPanel.form.newPassword'),
+      rules: z
+        .string()
+        .min(6, $t('shared.memberPanel.form.validation.passwordMin')),
     },
     {
       component: 'InputPassword',
       componentProps: {
-        placeholder: $t('admin.system.admin.placeholder.confirmPassword'),
+        placeholder: $t('shared.memberPanel.form.placeholder.confirmPassword'),
       },
       fieldName: 'confirm_password',
-      label: $t('admin.system.admin.confirmPassword'),
+      label: $t('shared.memberPanel.form.confirmPassword'),
       dependencies: {
         triggerFields: ['new_password'],
         rules: (values) =>
           z
             .string()
-            .min(1, $t('admin.system.admin.validation.confirmRequired'))
+            .min(1, $t('shared.memberPanel.form.validation.confirmRequired'))
             .refine((v) => v === values.new_password, {
-              message: $t('admin.system.admin.messages.passwordMismatch'),
+              message: $t(
+                'shared.memberPanel.form.validation.passwordMismatch',
+              ),
             }),
       },
     },
