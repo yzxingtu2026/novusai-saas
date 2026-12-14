@@ -10,7 +10,7 @@
 
 企业附件管理页复用 `GET /tenant/attachments/upload-rules` 的 `supported_visibilities`。存储空间只支持一种可见性时，选择器自动使用该值并显示公开风险提示。平台和企业附件服务在秒传查重、普通上传、批量上传及分片合并时都以当前空间权限为准。驱动支持逐对象控制时保留调用方传值。驱动不可用或配置无法判断时停止写入。变更不会重写历史记录，也不会迁移已存储的文件。
 
-平台和企业品牌图使用 `/api/public/platform/brand-images/{attachment_id}` 和 `/api/public/tenant/brand-images/{attachment_id}`。接口只允许当前域名生效的 Logo、深色 Logo、站点图标与登录背景，校验企业归属和图片类型，按原配置回退到平台图片。私有图片返回最长五分钟的预览链接，重定向禁止缓存。浏览器仅保存稳定的品牌入口。普通业务附件继续使用原访问鉴权。
+平台和企业品牌图使用 `/api/public/platform/brand-images/{attachment_id}` 和 `/api/public/tenant/brand-images/{attachment_id}`。接口只允许当前域名生效的 Logo、深色 Logo、站点图标与登录背景，校验企业归属和图片类型，按原配置回退到平台图片。私有图片返回最长五分钟的预览链接，重定向禁止缓存。浏览器仅保存稳定的品牌入口。七牛品牌图在确认原存储范围、桶和对象前缀后，按当前空间权限生成链接。同一桶从公开改为私有后，旧 Logo 也获取短时签名。位置不匹配或签名失败时禁止回退到旧直链。普通业务附件继续使用原访问鉴权。
 
 FilePicker 未传入 `endpoint` 时使用 Vue Router 的当前 `route.path` 选择平台或企业接口，显式 `endpoint` 优先。接口端变化后重新读取上传规则，前一端尚未返回的规则不会写回当前状态。
 

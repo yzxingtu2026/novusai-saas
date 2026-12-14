@@ -5,8 +5,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.configs.service import PLATFORM_TENANT_ID, ConfigService
 from app.core.i18n import _
-from app.exceptions import NotFoundException
+from app.enums.attachment import AttachmentVisibility
+from app.exceptions import BusinessException, NotFoundException, StorageError
+from app.models.tenant.attachment import Attachment
+from app.services.common.storage_config_resolver import (
+    StorageConfigResolver,
+    resolve_upload_visibility,
+)
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
+from app.storage import StorageVisibility, storage_manager
 
 _BRAND_SLOTS = (
     ("tenant_logo", "site_logo"),
@@ -39,6 +46,26 @@ def _owner(
         ):
             return PLATFORM_TENANT_ID
     raise NotFoundException(message=_("error.common.not_found"))
+
+
+async def _qiniu_brand_url(db: AsyncSession, attachment: Attachment) -> str:
+    """Only a verified brand may follow a bucket permission change without rewriting the file."""
+    try:
+        config = await StorageConfigResolver(db).resolve_for_attachment_record(
+            attachment, strict_scope=True
+        )
+        if config.driver != attachment.driver:
+            raise NotFoundException(message=_("error.common.not_found"))
+        effective = resolve_upload_visibility(
+            config, AttachmentVisibility(attachment.visibility)
+        )
+        driver = storage_manager.get_driver(config)
+        return await driver.get_url(
+            attachment.path, expires=300, visibility=StorageVisibility(effective.value)
+        )
+    except (BusinessException, StorageError) as exc:
+        # Never fall back to an old public CDN URL on signing or location errors.
+        raise NotFoundException(message=_("error.common.not_found")) from exc
 
 
 async def public_brand_image(
@@ -74,7 +101,11 @@ async def public_brand_image(
         or attachment.business_type in {"design_asset", "design_export", "design_font"}
     ):
         raise NotFoundException(message=_("error.common.not_found"))
-    url = await service.get_redirect_url(attachment, expires=300, preview=True)
+    if attachment.driver == "qiniu-kodo":
+        url = await _qiniu_brand_url(db, attachment)
+        await service.record_download(attachment)
+    else:
+        url = await service.get_redirect_url(attachment, expires=300, preview=True)
     if attachment.driver != "local" and url.startswith("/api/"):
         raise NotFoundException(message=_("error.common.not_found"))
     return RedirectResponse(

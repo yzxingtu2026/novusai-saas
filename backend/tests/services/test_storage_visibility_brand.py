@@ -126,7 +126,7 @@ async def test_brand_cloud_redirect_preserves_signed_url_and_rejects_unowned_slo
     attachment = SimpleNamespace(
         id=9,
         tenant_id=4,
-        driver="qiniu-kodo",
+        driver="s3",
         path="brand.png",
         mime_type="image/png",
         business_type=None,
@@ -151,3 +151,125 @@ async def test_brand_cloud_redirect_preserves_signed_url_and_rejects_unowned_slo
     resolved.return_value = "/api/public/attachments/9/access"
     with pytest.raises(NotFoundException):
         await brand.public_brand_image(None, 9, tenant_id=4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "original,private,expected",
+    [
+        ("public", True, "private"),
+        ("private", False, "public"),
+        ("public", False, "public"),
+        ("private", True, "private"),
+    ],
+)
+async def test_brand_after_bucket_permission_change(
+    monkeypatch, original, private, expected
+):
+    """A matching bucket signs the active brand with current policy only."""
+    attachment = SimpleNamespace(
+        id=9,
+        tenant_id=4,
+        driver="qiniu-kodo",
+        path="brand.png",
+        size=300,
+        mime_type="image/png",
+        business_type=None,
+        visibility=original,
+        status="active",
+        is_deleted=False,
+        base_url="https://old.example.test",
+        meta={
+            "_storage_snapshot": {
+                "scope": "tenant",
+                "driver": "qiniu-kodo",
+                "root_path": "fixture",
+                "base_url": "https://old.example.test",
+                "location": {"bucket": "fixture", "prefix": ""},
+            }
+        },
+    )
+    config = StorageConfig(
+        driver=attachment.driver,
+        root_path="fixture",
+        base_url="https://current.example.test",
+        options={"is_private": private},
+    )
+    settings = SimpleNamespace(
+        get_tenant_configs_by_group=AsyncMock(return_value={"tenant_logo": "9"}),
+        get_platform_configs_by_group=AsyncMock(return_value={}),
+    )
+
+    class FixtureDriver:
+        def __init__(self, cfg):
+            self.config = cfg
+
+        @classmethod
+        def get_supported_visibilities(cls, cfg):
+            return ("private",) if cfg.options["is_private"] else ("public",)
+
+        async def get_url(self, path, expires, visibility):
+            assert expires == 300 and visibility.value == expected
+            return f"{self.config.base_url}/{path}" + (
+                "?e=fixture&token=test" if visibility.value == "private" else ""
+            )
+
+    monkeypatch.setitem(storage_manager._drivers, config.driver, FixtureDriver)
+    monkeypatch.setattr(brand, "ConfigService", lambda _: settings)
+    monkeypatch.setattr(
+        brand.StorageConfigResolver,
+        "resolve_tenant_config",
+        AsyncMock(return_value=config),
+    )
+    service = brand.AttachmentDownloadService
+    monkeypatch.setattr(service, "get_attachment", AsyncMock(return_value=attachment))
+    recorded = AsyncMock()
+    monkeypatch.setattr(service, "record_download", recorded)
+    response = await brand.public_brand_image(None, 9, tenant_id=4)
+    assert response.headers["location"] == "https://current.example.test/brand.png" + (
+        "?e=fixture&token=test" if private else ""
+    )
+    assert response.headers["cache-control"] == "private, no-store"
+    assert attachment.visibility == original
+    recorded.assert_awaited_once_with(attachment)
+    # A different bucket, driver or prefix must never yield the old direct link.
+    for field, bad in [
+        ("root_path", "different"),
+        ("driver", "local"),
+        ("options", {"is_private": private, "prefix": "elsewhere"}),
+    ]:
+        previous = getattr(config, field)
+        setattr(config, field, bad)
+        with pytest.raises(NotFoundException):
+            await brand.public_brand_image(None, 9, tenant_id=4)
+        setattr(config, field, previous)
+    monkeypatch.setattr(
+        FixtureDriver, "get_url", AsyncMock(side_effect=brand.StorageError())
+    )
+    with pytest.raises(NotFoundException):
+        await brand.public_brand_image(None, 9, tenant_id=4)
+    recorded.assert_awaited_once_with(attachment)
+
+
+@pytest.mark.asyncio
+async def test_brand_legacy_origin_must_be_known_and_match(monkeypatch):
+    config = StorageConfig(
+        driver="qiniu-kodo",
+        root_path="fixture",
+        base_url="https://original.example.test",
+    )
+    record = SimpleNamespace(
+        tenant_id=4, driver=config.driver, path="brand.png", meta={}, base_url=""
+    )
+    resolver = brand.StorageConfigResolver(None)
+    monkeypatch.setattr(
+        resolver, "resolve_tenant_config", AsyncMock(return_value=config)
+    )
+    monkeypatch.setattr(resolver, "_check_driver_available", AsyncMock())
+    for origin in ("", "https://different.example.test"):
+        record.base_url = origin
+        with pytest.raises(BusinessException):
+            await resolver.resolve_for_attachment_record(record, strict_scope=True)
+    record.base_url = config.base_url
+    matched = await resolver.resolve_for_attachment_record(record, strict_scope=True)
+    assert matched.base_url == record.base_url and record.meta == {}

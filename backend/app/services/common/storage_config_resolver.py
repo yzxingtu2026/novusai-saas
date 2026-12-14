@@ -428,6 +428,8 @@ class StorageConfigResolver:
     async def resolve_for_attachment_record(
         self,
         attachment: Attachment,
+        *,
+        strict_scope: bool = False,
     ) -> StorageConfig:
         """Resolve storage config for a full attachment record using snapshot/path hints."""
         effective_tenant_id = (
@@ -445,6 +447,16 @@ class StorageConfigResolver:
             if isinstance(getattr(attachment, "meta", None), dict)
             else None
         )
+
+        if strict_scope and (
+            not isinstance(snapshot, dict) or "location" not in snapshot
+        ):
+            # Legacy records can only prove their original download domain.
+            snapshot = dict(snapshot) if isinstance(snapshot, dict) else {}
+            domain = snapshot.get("base_url") or getattr(attachment, "base_url", None)
+            if not domain:
+                raise BusinessException(message=_("error.common.invalid_parameter"))
+            snapshot["base_url"] = domain
 
         if scope == "platform":
             config = await self.resolve_platform_config()
@@ -491,6 +503,10 @@ class StorageConfigResolver:
                         message=_("error.common.invalid_parameter"),
                         code=ErrorCode.INVALID_PARAMETER,
                     )
+
+        if strict_scope:
+            # Don't sign a guest preview with another storage owner's configuration.
+            raise BusinessException(message=_("error.common.invalid_parameter"))
 
         return await self.resolve_for_attachment(
             driver=attachment.driver,
