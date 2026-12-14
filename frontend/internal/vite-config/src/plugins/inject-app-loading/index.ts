@@ -25,8 +25,17 @@ async function viteInjectAppLoadingPlugin(
   // 保证黑暗主题下，刷新页面时，loading也是黑暗主题
   const injectScript = `
   <script data-app-loading="inject-js">
-  var theme = localStorage.getItem(${cacheName});
-  document.documentElement.classList.toggle('dark', /dark/.test(theme));
+  (function () {
+    var mode;
+    try {
+      var theme = JSON.parse(localStorage.getItem(${cacheName}) || 'null');
+      mode = typeof theme === 'string' ? theme : theme && theme.value;
+    } catch (_) {}
+    var dark = mode === 'auto'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : mode !== 'light';
+    document.documentElement.classList.toggle('dark', dark);
+  })();
 </script>
 `;
 

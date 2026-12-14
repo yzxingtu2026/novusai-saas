@@ -12,6 +12,7 @@ import { IconifyIcon } from '@vben/icons';
 import { LanguageToggle, ThemeToggle } from '@vben/layouts';
 import { preferences, usePreferences } from '@vben/preferences';
 
+import { useBrandLogo } from '#/composables/use-brand-logo';
 import { $t } from '#/locales';
 import { usePublicConfigStore } from '#/store';
 import { resolveCopyrightDisplay } from '#/utils/public-branding';
@@ -36,12 +37,11 @@ onMounted(async () => {
 
 const isTenantDomain = computed(() => publicConfigStore.isDomainTenantDomain);
 
-const siteLogo = computed(() => {
-  if (isTenantDomain.value) {
-    return publicConfigStore.tenantBrand?.logo || preferences.logo.source || '';
-  }
-  return preferences.logo.source || '';
-});
+const { logo, logoFailed } = useBrandLogo(() =>
+  isTenantDomain.value
+    ? publicConfigStore.tenantBrand
+    : publicConfigStore.platformBrand,
+);
 
 const siteName = computed(() => {
   if (isTenantDomain.value) {
@@ -99,13 +99,13 @@ const footerBranding = computed(() =>
       <!-- Branding：登录等窄表单 / 法律页顶栏 -->
       <div v-if="!isLegalDocumentPage" class="mb-8 flex flex-col items-center">
         <img
-          v-if="siteLogo"
-          :src="siteLogo"
-          :alt="siteName"
+          v-if="logo"
+          :key="logo.src"
+          v-bind="logo"
           class="mb-3 size-12 rounded-xl object-contain"
         />
         <div
-          v-else
+          v-else-if="!logoFailed"
           class="mb-3 flex size-12 items-center justify-center rounded-xl bg-primary/10"
         >
           <IconifyIcon icon="lucide:zap" class="size-6 text-primary" />
@@ -118,13 +118,13 @@ const footerBranding = computed(() =>
         class="legal-doc-header mb-6 flex shrink-0 items-center gap-3 border-b border-black/[0.06] pb-4 dark:border-border"
       >
         <img
-          v-if="siteLogo"
-          :src="siteLogo"
-          :alt="siteName"
+          v-if="logo"
+          :key="logo.src"
+          v-bind="logo"
           class="size-10 shrink-0 rounded-lg object-contain"
         />
         <div
-          v-else
+          v-else-if="!logoFailed"
           class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10"
         >
           <IconifyIcon icon="lucide:scale" class="size-5 text-primary" />

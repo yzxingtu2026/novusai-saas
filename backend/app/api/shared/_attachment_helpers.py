@@ -158,7 +158,10 @@ async def resolve_attachment_supported_visibilities(
     """
     resolver = StorageConfigResolver(db)
     try:
-        _, config, _ = await resolver.resolve_context(tenant_id)
+        if tenant_id == PLATFORM_TENANT_ID:
+            config = await resolver.resolve_config("platform")
+        else:
+            _, config, _ = await resolver.resolve_context(tenant_id)
         driver = storage_manager.get_driver_class(config.driver)
         if driver is None:
             return []
@@ -175,6 +178,7 @@ def with_attachment_preview_url(
     data: dict[str, Any],
     *,
     tenant_id: int | None,
+    driver: str | None = None,
     can_preview_private: bool = False,
 ) -> dict[str, Any]:
     """Inject preview_url into serialized attachment payloads."""
@@ -189,7 +193,9 @@ def with_attachment_preview_url(
     data["preview_url"] = AttachmentDownloadService.build_preview_url(
         attachment_id=data["id"],
         tenant_id=resolved_tenant_id,
-        visibility=data.get("visibility", "private"),
+        visibility="private"
+        if can_preview_private and (driver or data.get("driver")) == "qiniu-kodo"
+        else data.get("visibility", "private"),
     )
     return data
 

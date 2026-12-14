@@ -9,12 +9,19 @@ import ConfigImagePicker from '../ConfigImagePicker.vue';
 
 const mocks = vi.hoisted(() => ({
   openPicker: vi.fn(),
-  toAttachmentImageUrl: vi.fn((value: string, options?: { preset?: string }) =>
-    value
-      ? `/image/${value}${options?.preset ? `?p=${options.preset}` : ''}`
-      : '',
-  ),
+  route: { path: '/tenant/system/configs' },
+  admin: vi.fn(),
+  tenant: vi.fn(),
 }));
+
+vi.mock('vue-router', () => ({ useRoute: () => mocks.route }));
+vi.mock('#/api/admin/attachment', () => ({
+  getAttachmentPreviewUrlApi: mocks.admin,
+}));
+vi.mock('#/api/tenant/attachment', () => ({
+  getAttachmentPreviewUrlApi: mocks.tenant,
+}));
+vi.mock('#/utils/api-url', () => ({ getAppApiUrl: () => '' }));
 
 vi.mock('@vben/icons', () => ({
   IconifyIcon: defineComponent({ template: '<span />' }),
@@ -45,111 +52,128 @@ vi.mock('#/components/business/file-picker', () => ({
 }));
 
 vi.mock('#/locales', () => ({ $t: (key: string) => key }));
-vi.mock('#/utils/image', () => ({
-  toAttachmentImageUrl: mocks.toAttachmentImageUrl,
-}));
-
 const cleanups: Array<() => void> = [];
 
 describe('configImagePicker', () => {
   beforeEach(() => {
     mocks.openPicker.mockClear();
-    mocks.toAttachmentImageUrl.mockClear();
+    mocks.route.path = '/tenant/system/configs';
+    mocks.admin
+      .mockReset()
+      .mockResolvedValue({ url: '/authorized/admin?token=abc' });
+    mocks.tenant
+      .mockReset()
+      .mockResolvedValue({ url: '/authorized/tenant?token=def' });
   });
 
   afterEach(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
   });
 
-  it('loads only the medium thumbnail until preview opens and keeps file selection working', async () => {
-    const wrapper = mount(ConfigImagePicker, { props: { modelValue: '26' } });
-    cleanups.push(() => wrapper.unmount());
+  it.each([
+    ['admin', 'site_logo', 'platform'],
+    ['admin', 'site_favicon', 'platform'],
+    ['admin', 'logo_dark', 'platform'],
+    ['tenant', 'tenant_logo', 'tenant'],
+    ['tenant', 'tenant_logo_dark', 'tenant'],
+    ['tenant', 'tenant_favicon', 'tenant'],
+    ['tenant', 'tenant_login_bg', 'tenant'],
+  ])(
+    'uses the saved %s %s without attachment preview permission',
+    async (endpoint, savedKey, scope) => {
+      mocks.route.path = `/${endpoint}/settings`;
+      const wrapper = mount(ConfigImagePicker, {
+        props: { modelValue: '26', savedKey },
+      });
+      cleanups.push(() => wrapper.unmount());
+      const url = `/api/public/${scope}/brand-images/26`;
+      expect(wrapper.get('img').attributes('src')).toBe(url);
+      expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
+      await wrapper.get('img').trigger('click');
+      expect(wrapper.getComponent({ name: 'AImage' }).props('src')).toBe(url);
+      await flushPromises();
+      const close = document.body.querySelector<HTMLElement>(
+        '.ant-image-preview-operations-operation',
+      );
+      expect(close).not.toBeNull();
+      close?.click();
+      await nextTick();
+      expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
+      expect(mocks.tenant).not.toHaveBeenCalled();
+      expect(mocks.admin).not.toHaveBeenCalled();
+    },
+  );
 
-    expect(wrapper.find('img').attributes('src')).toBe('/image/26?p=medium');
-    expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
-    expect(mocks.toAttachmentImageUrl).toHaveBeenCalledWith('26', {
-      preset: 'medium',
+  it('keeps signed picker URLs out of the submitted model and switches to the saved entry', async () => {
+    const wrapper = mount(ConfigImagePicker, {
+      props: { modelValue: '26', savedKey: 'tenant_logo' },
     });
-    expect(mocks.toAttachmentImageUrl).not.toHaveBeenCalledWith('26');
-
-    await wrapper.find('img').trigger('click');
-    expect(wrapper.findComponent({ name: 'AImage' }).props('src')).toBe(
-      '/image/26',
-    );
-    expect(mocks.toAttachmentImageUrl).toHaveBeenCalledWith('26');
-
-    const preview = wrapper.findComponent({ name: 'AImage' });
-    await flushPromises();
-    const close = document.body.querySelector<HTMLElement>(
-      '.ant-image-preview-operations-operation',
-    );
-    expect(close).not.toBeNull();
-    close?.click();
-    await nextTick();
-    expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
-
-    await wrapper.find('img').trigger('click');
-    const reopened = wrapper.getComponent({ name: 'AImage' });
-    expect(reopened.vm).not.toBe(preview.vm);
-    expect(reopened.props('src')).toBe('/image/26');
-    await flushPromises();
-    document.body
-      .querySelector<HTMLElement>('.ant-image-preview-operations-operation')
-      ?.click();
-    await nextTick();
-    expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
-
-    const selectButton = wrapper.findAll('button').at(-1);
-    expect(selectButton).toBeDefined();
-    await selectButton?.trigger('click');
+    cleanups.push(() => wrapper.unmount());
+    await wrapper.get('img').trigger('click');
+    await wrapper.findAll('button').at(-1)?.trigger('click');
     expect(mocks.openPicker).toHaveBeenCalledOnce();
+    const signed = 'https://cdn.example/selected?e=1&token=signed';
     wrapper
-      .findComponent({ name: 'FilePickerStub' })
-      .vm.$emit('select', [{ id: 27 }]);
+      .getComponent({ name: 'FilePickerStub' })
+      .vm.$emit('select', [{ id: 27, previewUrl: signed }]);
     expect(wrapper.emitted('update:modelValue')).toEqual([['27']]);
-
-    await wrapper.setProps({ modelValue: '27' });
-    expect(wrapper.find('img').attributes('src')).toBe('/image/27?p=medium');
-    expect(mocks.toAttachmentImageUrl).not.toHaveBeenCalledWith('27');
-  });
-
-  it('allows retrying the original after its image request fails', async () => {
-    const wrapper = mount(ConfigImagePicker, { props: { modelValue: '26' } });
-    cleanups.push(() => wrapper.unmount());
-
-    await wrapper.get('img').trigger('click');
-    const failed = wrapper.getComponent({ name: 'AImage' });
-    await failed.get('img').trigger('error');
-    await flushPromises();
-
+    await wrapper.setProps({ modelValue: '27', savedKey: undefined });
     expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
+    expect(wrapper.get('img').attributes('src')).toBe(signed);
     await wrapper.get('img').trigger('click');
-    const retried = wrapper.getComponent({ name: 'AImage' });
-    expect(retried.vm).not.toBe(failed.vm);
-    expect(retried.props('src')).toBe('/image/26');
-    expect(retried.props('preview').visible).toBe(true);
-  });
-
-  it('closes an open preview before a changed or cleared value can load another original', async () => {
-    const wrapper = mount(ConfigImagePicker, { props: { modelValue: '26' } });
-    cleanups.push(() => wrapper.unmount());
-
-    await wrapper.get('img').trigger('click');
-    expect(wrapper.getComponent({ name: 'AImage' }).props('src')).toBe(
-      '/image/26',
+    expect(wrapper.getComponent({ name: 'AImage' }).props('src')).toBe(signed);
+    await wrapper.setProps({ savedKey: 'tenant_logo' });
+    expect(wrapper.get('img').attributes('src')).toBe(
+      '/api/public/tenant/brand-images/27',
     );
-    await wrapper.setProps({ modelValue: '27' });
-    expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
-    expect(wrapper.get('img').attributes('src')).toBe('/image/27?p=medium');
-    expect(mocks.toAttachmentImageUrl).not.toHaveBeenCalledWith('27');
-
-    await wrapper.get('img').trigger('click');
+    expect(mocks.tenant).not.toHaveBeenCalled();
     await wrapper.setProps({ modelValue: '' });
-    expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
     expect(wrapper.find('img').exists()).toBe(false);
-    await wrapper.setProps({ modelValue: '28' });
-    expect(wrapper.get('img').attributes('src')).toBe('/image/28?p=medium');
-    expect(wrapper.findComponent({ name: 'AImage' }).exists()).toBe(false);
-    expect(mocks.toAttachmentImageUrl).not.toHaveBeenCalledWith('28');
+  });
+
+  it('retries a failed preview once through the current endpoint and stops on denial', async () => {
+    const wrapper = mount(ConfigImagePicker, {
+      props: { modelValue: '26', savedKey: 'tenant_logo_dark' },
+    });
+    cleanups.push(() => wrapper.unmount());
+    await wrapper.get('img').trigger('error');
+    await flushPromises();
+    expect(wrapper.get('img').attributes('src')).toBe(
+      '/authorized/tenant?token=def',
+    );
+    await wrapper.get('img').trigger('error');
+    expect(wrapper.find('img').exists()).toBe(false);
+    expect(mocks.tenant).toHaveBeenCalledOnce();
+    mocks.tenant.mockRejectedValueOnce(new Error('denied'));
+    await wrapper.setProps({ modelValue: '27', savedKey: undefined });
+    await flushPromises();
+    expect(wrapper.find('img').exists()).toBe(false);
+    expect(mocks.admin).not.toHaveBeenCalled();
+  });
+
+  it('uses only admin previews for ordinary or wrong-scope settings, ignoring obsolete responses', async () => {
+    mocks.route.path = '/admin/plugins';
+    let finish!: (result: { url: string }) => void;
+    mocks.admin.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const wrapper = mount(ConfigImagePicker, {
+      props: { modelValue: '26', savedKey: 'tenant_logo' },
+    });
+    cleanups.push(() => wrapper.unmount());
+    await wrapper.setProps({ modelValue: '27', savedKey: 'plugin_image' });
+    await flushPromises();
+    expect(mocks.admin.mock.calls.map(([id]) => id)).toEqual([26, 27]);
+    expect(mocks.tenant).not.toHaveBeenCalled();
+    finish({ url: '/stale?token=old' });
+    await flushPromises();
+    expect(wrapper.get('img').attributes('src')).toBe(
+      '/authorized/admin?token=abc',
+    );
+    await wrapper.setProps({ modelValue: 'javascript:alert(1)' });
+    expect(wrapper.find('img').exists()).toBe(false);
+    expect(mocks.admin).toHaveBeenCalledTimes(2);
   });
 });

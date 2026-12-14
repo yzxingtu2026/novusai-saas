@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-
-import { VbenAvatar } from '../avatar';
+import { computed, ref, watch } from 'vue';
 
 interface Props {
   /**
@@ -52,35 +50,46 @@ const props = withDefaults(defineProps<Props>(), {
   fit: 'cover',
 });
 
-/**
- * @zh_CN 根据主题选择合适的 logo 图标
- */
-const logoSrc = computed(() => {
-  // 如果是暗色主题且提供了 srcDark，则使用暗色主题的 logo
-  if (props.theme === 'dark' && props.srcDark) {
-    return props.srcDark;
-  }
-  // 否则使用默认的 src
-  return props.src;
-});
+const failed = ref<string[]>([]);
+watch(
+  () => [props.theme, props.srcDark, props.src],
+  () => {
+    failed.value = [];
+  },
+);
+
+const logoSrc = computed(() =>
+  [props.theme === 'dark' && props.srcDark, props.src].find(
+    (url): url is string => !!url && !failed.value.includes(url),
+  ),
+);
+function discardLogo(event: Event) {
+  const src = (event.currentTarget as HTMLImageElement).getAttribute('src');
+  if (src && src === logoSrc.value) failed.value.push(src);
+}
 </script>
 
 <template>
   <div :class="theme" class="flex h-full items-center text-lg">
     <a
+      :aria-label="text"
+      :title="text"
       :class="$attrs.class"
       :href="href"
       class="flex h-full items-center gap-2 overflow-hidden px-3 text-lg leading-normal transition-all duration-500"
     >
-      <VbenAvatar
+      <img
         v-if="logoSrc"
-        :alt="text"
+        :key="logoSrc"
         :src="logoSrc"
-        :size="logoSize"
-        :fit="fit"
-        class="relative rounded-none bg-transparent"
+        :height="logoSize"
+        :width="logoSize"
+        :style="{ objectFit: fit }"
+        alt=""
+        class="shrink-0"
+        @error="discardLogo"
       />
-      <template v-if="!collapsed">
+      <template v-if="!collapsed || !logoSrc">
         <slot name="text">
           <span class="truncate text-nowrap font-semibold text-foreground">
             {{ text }}

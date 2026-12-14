@@ -36,7 +36,11 @@ router = APIRouter(prefix="/attachments", tags=["User Attachments"])
 
 
 def _with_preview_url(
-    data: dict, tenant_id: int, *, can_preview_private: bool = False
+    data: dict,
+    tenant_id: int,
+    *,
+    qiniu: bool = False,
+    can_preview_private: bool = False,
 ) -> dict:
     """Inject preview_url for user attachment payloads."""
     if data.get("visibility", "private") != "public" and not can_preview_private:
@@ -45,7 +49,7 @@ def _with_preview_url(
     data["preview_url"] = AttachmentDownloadService.build_preview_url(
         attachment_id=data["id"],
         tenant_id=tenant_id,
-        visibility=data.get("visibility", "private"),
+        visibility="private" if qiniu else data.get("visibility", "private"),
     )
     return data
 
@@ -72,6 +76,16 @@ async def _get_accessible_attachment(
     service = AttachmentDownloadService(db, current_user.tenant_id)
     attachment = await service.get_attachment(attachment_id)
     if not _can_user_access_attachment(attachment, current_user):
+        raise NotFoundException(message=_("error.common.not_found"))
+    own_upload = (
+        attachment.source == AttachmentSource.TENANT_USER.value
+        and attachment.uploader_id == current_user.id
+    )
+    if (
+        not own_upload
+        and getattr(attachment, "driver", None) == "qiniu-kodo"
+        and not await service.bucket_allows_public_read(attachment)
+    ):
         raise NotFoundException(message=_("error.common.not_found"))
     return service, attachment
 
@@ -200,6 +214,7 @@ async def get_upload_rules(
             config_service,
             db=db,
             tenant_id=current_user.tenant_id,
+            include_supported_visibilities=True,
         )
     )
 
@@ -222,6 +237,7 @@ async def get_attachment(
             from_attributes=True,
         ).model_dump(),
         current_user.tenant_id,
+        qiniu=getattr(attachment, "driver", None) == "qiniu-kodo",
         can_preview_private=True,
     )
     return success(data=data, message=_("common.success"))

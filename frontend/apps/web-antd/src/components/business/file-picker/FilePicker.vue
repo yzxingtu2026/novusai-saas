@@ -159,6 +159,7 @@ defineExpose({
             <Select
               v-if="supportedUploadVisibilities.length > 0"
               v-model:value="selectedUploadVisibility"
+              :disabled="supportedUploadVisibilities.length === 1"
               :aria-label="$t('shared.filePicker.visibilityLabel')"
               :placeholder="$t('shared.filePicker.visibilityPlaceholder')"
               :options="

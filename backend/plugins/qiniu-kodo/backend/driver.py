@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import mimetypes
 import tempfile
+from base64 import urlsafe_b64encode
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import quote
@@ -237,12 +239,103 @@ class KodoStorageDriver(StorageDriver):
         )
 
     async def get(self, path: str, *, maximum_bytes: int | None = None) -> BinaryIO:
+        stream = await self._read_object(path, maximum_bytes=maximum_bytes)
+        if isinstance(stream, bool):
+            raise StorageError()
+        return stream
+
+    async def _origin_info(self, path: str) -> tuple[int, str] | None:
+        """Only an authenticated Kodo stat can confirm a missing or changed object."""
+        key = self._key(path)
+
+        def stat() -> tuple[int, str] | None:
+            try:
+                with suppress_library_logging("qiniu", "urllib3"):
+                    payload, info = self.bucket_manager.stat(self.bucket_name, key)
+                if (
+                    info.exception is not None
+                    or not isinstance(info.req_id, str)
+                    or not info.req_id.strip()
+                    or type(info.status_code) is not int
+                    or not isinstance(info.text_body, str)
+                    or len(info.text_body) > 65536
+                ):
+                    raise ValueError
+                body = json.loads(info.text_body)
+                if not isinstance(body, dict):
+                    raise ValueError
+                if (
+                    info.status_code == 612
+                    and payload is None
+                    and isinstance(body.get("error"), str)
+                    and body["error"].strip()
+                ):
+                    return None
+                if info.status_code != 200 or body != payload or "error" in body:
+                    raise ValueError
+                if payload is None:
+                    return None
+                size, etag = payload["fsize"], payload["hash"]
+                if (
+                    type(size) is not int
+                    or size < 0
+                    or not isinstance(etag, str)
+                    or not etag
+                ):
+                    raise ValueError
+                return size, etag
+            except Exception:
+                raise StorageError(data={"reason": "qiniu_download_failed"}) from None
+
+        return await anyio.to_thread.run_sync(stat)
+
+    async def _check_origin(self, path: str, size: int, blocks: list[bytes]) -> bool:
+        # ResumeUploaderV1 uses the native 4 MiB QETag. It identifies the
+        # origin bytes, while SHA-256 still verifies the application digest.
+        origin = await self._origin_info(path)
+        if origin is None:
+            return False
+        if len(blocks) > 1:
+            raw = (
+                bytes([150])
+                + hashlib.sha1(b"".join(blocks), usedforsecurity=False).digest()
+            )
+        else:
+            raw = bytes([22]) + (
+                blocks[0]
+                if blocks
+                else hashlib.sha1(b"", usedforsecurity=False).digest()
+            )
+        if origin != (size, urlsafe_b64encode(raw).decode("ascii")):
+            # CDN may be stale in either direction. Never replace on disagreement.
+            raise StorageError(data={"reason": "qiniu_download_failed"})
+        return True
+
+    async def verify_object(self, path: str, size: int, digest: str | None) -> bool:
+        """Check bytes without buffering a large original or expanding the download limit."""
+        result = await self._read_object(
+            path, maximum_bytes=size, expected=(size, digest)
+        )
+        if not isinstance(result, bool):
+            result.close()
+            raise StorageError()
+        return result
+
+    async def _read_object(
+        self,
+        path: str,
+        *,
+        maximum_bytes: int | None,
+        expected: tuple[int, str | None] | None = None,
+    ) -> BinaryIO | bool:
         try:
             # 中文: 固定已验证的地址并保留原域名，探测额外限制时间和大小。
             # EN: Pin the validated address and preserve its TLS name, with tighter probe bounds.
             with (
                 suppress_library_logging("httpx"),
-                anyio.fail_after(10 if maximum_bytes is not None else None),
+                anyio.fail_after(
+                    90 if expected else 10 if maximum_bytes is not None else None
+                ),
             ):
                 url = await self.get_url(
                     path, expires=300 if maximum_bytes is not None else 3600
@@ -273,6 +366,32 @@ class KodoStorageDriver(StorageDriver):
                         != "identity"
                     ):
                         raise StorageError(data={"reason": "qiniu_download_failed"})
+                    if expected is not None:
+                        size, digest = expected
+                        total = 0
+                        sha = hashlib.sha256()
+                        blocks: list[bytes] = []
+                        async for chunk in response.aiter_bytes(
+                            chunk_size=4 * 1024 * 1024
+                        ):
+                            total += len(chunk)
+                            if total > size:
+                                # Do not consume unbounded data or trust a CDN error document.
+                                origin = await self._origin_info(path)
+                                if origin is None or origin[0] != size:
+                                    return False
+                                raise StorageError(
+                                    data={"reason": "qiniu_download_failed"}
+                                )
+                            sha.update(chunk)
+                            blocks.append(
+                                hashlib.sha1(chunk, usedforsecurity=False).digest()
+                            )
+                        if not await self._check_origin(path, total, blocks):
+                            return False
+                        return total == size and (
+                            digest is None or sha.hexdigest() == digest
+                        )
                     content_length = response.headers.get("content-length", "")
                     if (
                         content_length.strip().isdigit()
@@ -309,17 +428,7 @@ class KodoStorageDriver(StorageDriver):
         return result
 
     async def exists(self, path: str) -> bool:
-        key = self._key(path)
-
-        def _exists() -> bool:
-            _, info = self.bucket_manager.stat(self.bucket_name, key)
-            if info.status_code == 612:
-                return False
-            if info.status_code != 200:
-                raise StorageError(data={"provider_status": info.status_code})
-            return True
-
-        return await anyio.to_thread.run_sync(_exists)
+        return await self._origin_info(path) is not None
 
     async def _download_base_url(self) -> str:
         if self._use_managed_origin:

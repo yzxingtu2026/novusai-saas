@@ -21,8 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.configs.service import PLATFORM_TENANT_ID, ConfigService
 from app.core.i18n import _
 from app.enums import ErrorCode
+from app.enums.attachment import AttachmentVisibility
 from app.exceptions import BusinessException
-from app.storage import StorageConfig
+from app.storage import StorageConfig, StorageVisibility
 
 if TYPE_CHECKING:
     from app.models.tenant.attachment import Attachment
@@ -139,6 +140,68 @@ def _storage_snapshot_matches_config(
         and location.get("bucket") == current_location["bucket"]
         and location.get("prefix") == current_location["prefix"]
     )
+
+
+def effective_read_visibility(
+    config: StorageConfig, attachment: Attachment
+) -> StorageVisibility:
+    """Resolve delivery after authorization without changing the persisted grant."""
+    if attachment.driver != "qiniu-kodo":
+        return StorageVisibility(attachment.visibility)
+    if not matches_qiniu_location(attachment, config):
+        raise BusinessException(message=_("error.common.invalid_parameter"))
+    effective = resolve_upload_visibility(
+        config, AttachmentVisibility(attachment.visibility)
+    )
+    return StorageVisibility(effective.value)
+
+
+def matches_qiniu_location(attachment: Attachment, config: StorageConfig) -> bool:
+    """Only sign the original key. A legacy domain cannot prove a new prefix."""
+    if config.driver != "qiniu-kodo":
+        return False
+    path = attachment.path
+    if not path or "\\" in path or any(p in {"", ".", ".."} for p in path.split("/")):
+        return False
+    meta = getattr(attachment, "meta", None) or {}
+    if not isinstance(meta, dict):
+        return False
+    owner = getattr(attachment, "tenant_id", None)
+    if path.startswith("tenants/") and (
+        not owner or not path.startswith(f"tenants/{owner}/")
+    ):
+        return False
+    if owner and path.startswith("platform/"):
+        return False
+    saved = meta.get(ATTACHMENT_STORAGE_SNAPSHOT_KEY) or {}
+    if not isinstance(saved, dict):
+        return False
+    if "location" in saved:
+        if saved.get("driver") != config.driver:
+            return False
+        return _storage_snapshot_matches_config(saved, config)
+    domain = saved.get("base_url") or getattr(attachment, "base_url", None)
+    return bool(
+        domain
+        and domain == config.base_url
+        and not str((config.options or {}).get("prefix") or "").strip("/")
+    )
+
+
+def resolve_upload_visibility(
+    config: StorageConfig, requested: AttachmentVisibility
+) -> AttachmentVisibility:
+    """Use fixed bucket visibility before dedup, writes and metadata persistence."""
+    from app.storage.manager import storage_manager
+
+    driver = storage_manager.get_driver_class(config.driver)
+    supported = driver.get_supported_visibilities(config) if driver else ()
+    choices = set(supported)
+    if not choices or not choices <= {"private", "public"}:
+        raise BusinessException(message=_("config.storage.driver_not_available"))
+    if len(choices) == 1:
+        return AttachmentVisibility(next(iter(choices)))
+    return requested
 
 
 class StorageConfigResolver:
@@ -411,6 +474,8 @@ class StorageConfigResolver:
     async def resolve_for_attachment_record(
         self,
         attachment: Attachment,
+        *,
+        strict_scope: bool = False,
     ) -> StorageConfig:
         """Resolve storage config for a full attachment record using snapshot/path hints."""
         effective_tenant_id = (
@@ -429,9 +494,21 @@ class StorageConfigResolver:
             else None
         )
 
+        if strict_scope and (
+            not isinstance(snapshot, dict) or "location" not in snapshot
+        ):
+            # Legacy records can only prove their original download domain.
+            snapshot = dict(snapshot) if isinstance(snapshot, dict) else {}
+            domain = snapshot.get("base_url") or getattr(attachment, "base_url", None)
+            if not domain:
+                raise BusinessException(message=_("error.common.invalid_parameter"))
+            snapshot["base_url"] = domain
+
         if scope == "platform":
             config = await self.resolve_platform_config()
             if config.driver == attachment.driver:
+                if strict_scope and not matches_qiniu_location(attachment, config):
+                    raise BusinessException(message=_("error.common.invalid_parameter"))
                 if not _storage_snapshot_matches_config(
                     snapshot,
                     config,
@@ -458,6 +535,10 @@ class StorageConfigResolver:
                 pass
             else:
                 if config.driver == attachment.driver:
+                    if strict_scope and not matches_qiniu_location(attachment, config):
+                        raise BusinessException(
+                            message=_("error.common.invalid_parameter")
+                        )
                     if not _storage_snapshot_matches_config(
                         snapshot,
                         config,
@@ -475,6 +556,10 @@ class StorageConfigResolver:
                         code=ErrorCode.INVALID_PARAMETER,
                     )
 
+        if strict_scope:
+            # Don't sign a guest preview with another storage owner's configuration.
+            raise BusinessException(message=_("error.common.invalid_parameter"))
+
         return await self.resolve_for_attachment(
             driver=attachment.driver,
             tenant_id=effective_tenant_id,
@@ -484,6 +569,9 @@ class StorageConfigResolver:
 __all__ = [
     "ATTACHMENT_STORAGE_SNAPSHOT_KEY",
     "StorageConfigResolver",
+    "resolve_upload_visibility",
+    "effective_read_visibility",
+    "matches_qiniu_location",
     "build_attachment_storage_snapshot",
     "infer_attachment_storage_scope",
     "merge_attachment_storage_snapshot",

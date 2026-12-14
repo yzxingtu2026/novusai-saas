@@ -1,26 +1,21 @@
-/** * Config Image Picker * 配置项图片选择器 * * Used with ConfigForm, provides
-image selection for config items with value_type='image'. * 配合 ConfigForm
-使用，在系统配置中为 value_type='image' 的配置项提供图片选择功能。 * Selects
-images via FilePicker attachment manager modal, stores attachment ID (string), *
-通过 FilePicker 附件管理器弹窗选择图片，存储附件 ID（字符串）， * dynamically
-constructs image processing URL from ID for display. * 显示时根据 ID
-动态拼接图片处理 URL。 * * @example *
-<ConfigImagePicker v-model="formModel[cfg.key]" />
-*
-<ConfigImagePicker v-model="value" accept="image/png,image/jpeg" />
-*/
 <script setup lang="ts">
 import type { AttachmentInfo } from '#/types/attachment';
 
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { IconifyIcon } from '@vben/icons';
 
 import { Button, Form, Image } from 'ant-design-vue';
 
+import { getAttachmentPreviewUrlApi as previewAdmin } from '#/api/admin/attachment';
+import { getAttachmentPreviewUrlApi as previewTenant } from '#/api/tenant/attachment';
 import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
-import { toAttachmentImageUrl } from '#/utils/image';
+import { brandImageUrl } from '#/utils/brand-images';
+import { toAbsoluteApiUrl } from '#/utils/image';
+
+import { resolveFilePickerEndpoint } from '../file-picker/file-picker-contracts';
 
 const props = withDefaults(
   defineProps<{
@@ -30,48 +25,135 @@ const props = withDefaults(
     imageOnly?: boolean;
     /** Current value: canonical attachment ID / 当前值：规范附件 ID */
     modelValue?: string;
+    /** Provided only if the selected attachment matches the saved configuration. */
+    savedKey?: string;
   }>(),
   {
     accept: 'image/*',
     imageOnly: true,
     modelValue: '',
+    savedKey: '',
   },
 );
 
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>();
 
 const filePickerRef = ref<InstanceType<typeof FilePicker>>();
+const route = useRoute();
+const endpoint = computed(() =>
+  resolveFilePickerEndpoint(undefined, route.path),
+);
+const attachmentId = computed(() => {
+  const value = props.modelValue.trim();
+  return /^[1-9]\d{0,9}$/u.test(value) ? value : '';
+});
+const savedBrandUrl = computed(() => {
+  const key = props.savedKey;
+  if (endpoint.value === 'admin') {
+    if (!['logo_dark', 'site_favicon', 'site_logo'].includes(key)) return '';
+    return brandImageUrl('platform', attachmentId.value);
+  }
+  if (
+    ![
+      'tenant_favicon',
+      'tenant_login_bg',
+      'tenant_logo',
+      'tenant_logo_dark',
+    ].includes(key)
+  )
+    return '';
+  return brandImageUrl('tenant', attachmentId.value);
+});
 const previewVisible = ref(false);
-
-const thumbnailUrl = computed(() =>
-  toAttachmentImageUrl(props.modelValue, { preset: 'medium' }),
-);
+const thumbnailUrl = ref('');
 const previewUrl = computed(() =>
-  previewVisible.value ? toAttachmentImageUrl(props.modelValue) : '',
+  previewVisible.value ? thumbnailUrl.value : '',
 );
+const selected = ref<{ endpoint: string; id: string; url: string }>();
+let request = 0;
+let refreshed = false;
 
-watch(
-  () => props.modelValue,
-  () => {
-    previewVisible.value = false;
-  },
-);
+function previewImageUrl(value: null | string | undefined) {
+  const url = value?.trim();
+  if (!url || !/^(?:https?:\/\/|\/(?![\\/]))/iu.test(url)) return '';
+  return toAbsoluteApiUrl(url);
+}
 
-/** Open attachment manager modal / 打开附件管理器弹窗 */
+async function loadPreview(refresh = false) {
+  const current = ++request;
+  const id = attachmentId.value;
+  previewVisible.value = false;
+  thumbnailUrl.value = '';
+  refreshed = refresh;
+  if (!id) return;
+  if (!refresh) {
+    const picked = selected.value;
+    thumbnailUrl.value =
+      savedBrandUrl.value ||
+      (picked?.id === id && picked.endpoint === endpoint.value
+        ? picked.url
+        : '');
+    if (thumbnailUrl.value) return;
+  }
+
+  try {
+    const preview = endpoint.value === 'admin' ? previewAdmin : previewTenant;
+    const result = await preview(
+      Number(id),
+      { expires: 300 },
+      {
+        showCodeMessage: false,
+        showErrorMessage: false,
+      },
+    );
+    if (current === request) thumbnailUrl.value = previewImageUrl(result.url);
+  } catch {
+    // Authorization failure must never fall back to an anonymous attachment URL.
+  }
+}
+
+function handleImageError() {
+  previewVisible.value = false;
+  if (refreshed) {
+    thumbnailUrl.value = '';
+    return;
+  }
+  void loadPreview(true);
+}
+
+watch([attachmentId, endpoint, savedBrandUrl, selected], () => loadPreview(), {
+  immediate: true,
+});
+onBeforeUnmount(() => {
+  request++;
+});
+
+function openPreview() {
+  if (thumbnailUrl.value) {
+    previewVisible.value = true;
+  } else {
+    void loadPreview(true);
+  }
+}
+
 function openPicker() {
   filePickerRef.value?.open();
 }
 
-/** After selecting a file, emit attachment ID (string) via v-model / 选择文件后，将附件 ID（字符串）通过 v-model 传出 */
 function handleSelect(files: AttachmentInfo[]) {
-  if (files.length > 0) {
-    const file = files[0]!;
-    emit('update:modelValue', String(file.id));
-  }
+  const file = files[0];
+  if (!file) return;
+  const id = String(file.id);
+  selected.value = {
+    endpoint: endpoint.value,
+    id,
+    url: previewImageUrl(file.previewUrl),
+  };
+  emit('update:modelValue', id);
 }
 
-/** Remove selected image, clear value / 移除已选图片，清空值 */
 function handleRemove() {
+  selected.value = undefined;
   emit('update:modelValue', '');
 }
 </script>
@@ -80,15 +162,25 @@ function handleRemove() {
   <div class="flex items-start gap-3">
     <!-- Selected image preview card / 已选图片预览卡片 -->
     <div
-      v-if="thumbnailUrl"
+      v-if="attachmentId"
       class="group relative size-[120px] overflow-hidden rounded-lg border border-border"
     >
       <img
+        v-if="thumbnailUrl"
+        :key="thumbnailUrl"
+        loading="lazy"
         :src="thumbnailUrl"
+        @error="handleImageError"
         :alt="$t('shared.common.preview')"
         class="size-full cursor-pointer object-contain"
         @click="previewVisible = true"
       />
+      <span
+        v-else
+        class="grid size-full place-items-center text-muted-foreground"
+      >
+        <IconifyIcon icon="lucide:image" />
+      </span>
       <!-- Hover overlay: zoom / delete buttons / hover 遮罩：放大 / 删除按钮 -->
       <div
         class="absolute inset-0 flex items-center justify-center gap-2 bg-black/40 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -97,7 +189,7 @@ function handleRemove() {
           type="text"
           size="small"
           class="!size-8 !min-w-0 !rounded-full !bg-white/20 !text-white hover:!bg-white/40"
-          @click="previewVisible = true"
+          @click="openPreview"
         >
           <IconifyIcon icon="lucide:zoom-in" class="text-sm" />
         </Button>
@@ -118,7 +210,7 @@ function handleRemove() {
         <IconifyIcon icon="lucide:image-plus" />
       </template>
       {{
-        thumbnailUrl ? $t('shared.common.change') : $t('shared.common.select')
+        attachmentId ? $t('shared.common.change') : $t('shared.common.select')
       }}
     </Button>
 
@@ -139,14 +231,14 @@ function handleRemove() {
 
       <!-- Hidden Image component, only used to control antd image preview modal / 隐藏的 Image 组件，仅用于控制 antd 图片预览弹窗 -->
       <Image
-        v-if="previewVisible && previewUrl"
+        v-if="previewUrl"
         :src="previewUrl"
         :preview="{
           visible: previewVisible,
           onVisibleChange: (v: boolean) => (previewVisible = v),
         }"
         class="hidden"
-        @error="previewVisible = false"
+        @error="handleImageError"
       />
     </Form.ItemRest>
   </div>

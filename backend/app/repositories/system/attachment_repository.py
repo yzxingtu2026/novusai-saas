@@ -67,6 +67,7 @@ class AdminAttachmentRepository(BaseRepository[Attachment]):
         query = select(self.model).where(
             self.model.hash == file_hash,
             self.model.is_deleted.is_(False),
+            self.model.status == "active",
         )
         if tenant_id is not None:
             query = query.where(self.model.tenant_id == tenant_id)
@@ -74,7 +75,7 @@ class AdminAttachmentRepository(BaseRepository[Attachment]):
             query = query.where(self.model.driver == driver)
         if visibility is not None:
             query = query.where(self.model.visibility == visibility)
-        result = await self.db.execute(query)
+        result = await self.db.execute(query.order_by(self.model.id.desc()).limit(1))
         return result.scalar_one_or_none()
 
     async def sum_size(self, tenant_id: int | None = None) -> int:

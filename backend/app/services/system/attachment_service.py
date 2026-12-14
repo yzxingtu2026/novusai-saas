@@ -28,6 +28,7 @@ from app.enums.attachment import (
 from app.exceptions import BusinessException, NotFoundException
 from app.models.tenant.attachment import Attachment
 from app.repositories.system.attachment_repository import AdminAttachmentRepository
+from app.services.common.attachment_integrity import verify_reusable_attachment
 from app.services.common.attachment_upload_io import finish_upload_io
 from app.services.common.attachment_upload_transaction import (
     open_upload_temp_file,
@@ -39,6 +40,7 @@ from app.services.common.file_validator import FileValidator, validate_result_or
 from app.services.common.storage_config_resolver import (
     StorageConfigResolver,
     merge_attachment_storage_snapshot,
+    resolve_upload_visibility,
 )
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
 from app.storage import StorageConfig, StorageVisibility, storage_manager
@@ -116,16 +118,29 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
         validate_result_or_raise(validation_result)
 
         storage_config = await self._resolve_platform_storage_config()
-        temp_path, _size, file_hash = await self._save_to_temp(content)
+        visibility = resolve_upload_visibility(storage_config, visibility)
+        temp_path, size, file_hash = await self._save_to_temp(content)
 
         # 检查同企业是否已存在相同哈希的文件（同时匹配当前存储驱动与可见性） / Check duplicate hash in same tenant (driver + visibility)
-        existing = await self.repo.get_by_hash(
-            file_hash,
-            tenant_id=tenant_id,
-            driver=storage_config.driver,
-            visibility=visibility.value,
-        )
-        if existing:
+        try:
+            existing = await self.repo.get_by_hash(
+                file_hash,
+                tenant_id=tenant_id,
+                driver=storage_config.driver,
+                visibility=visibility.value,
+            )
+            reusable = existing and await verify_reusable_attachment(
+                self.db,
+                existing,
+                file_hash=file_hash,
+                size=size,
+                storage_config=storage_config,
+                storage_scope="platform",
+            )
+        except BaseException:
+            await finish_upload_io(self._remove_temp_file(temp_path))
+            raise
+        if reusable and existing:
             await self._remove_temp_file(temp_path)
             return {
                 "attachment": existing,
@@ -187,13 +202,21 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
         validate_result_or_raise(validation_result)
 
         storage_config = await self._resolve_platform_storage_config()
+        visibility = resolve_upload_visibility(storage_config, visibility)
         existing = await self.repo.get_by_hash(
             file_hash,
             tenant_id=tenant_id,
             driver=storage_config.driver,
             visibility=visibility.value,
         )
-        if existing:
+        if existing and await verify_reusable_attachment(
+            self.db,
+            existing,
+            file_hash=file_hash,
+            size=size,
+            storage_config=storage_config,
+            storage_scope="platform",
+        ):
             return {
                 "exists": True,
                 "attachment": existing,
@@ -295,16 +318,30 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
             )
         temp_path, size, file_hash = await self._merge_chunks(upload_id, chunk_count)
         storage_config = await self._resolve_platform_storage_config()
+        visibility = AttachmentVisibility(session["visibility"])
+        visibility = resolve_upload_visibility(storage_config, visibility)
         tenant_id = int(session["tenant_id"])
 
         # 检查是否已存在（同时匹配当前存储驱动与可见性） / Check exists (driver + visibility)
-        existing = await self.repo.get_by_hash(
-            file_hash,
-            tenant_id=tenant_id,
-            driver=storage_config.driver,
-            visibility=str(session["visibility"]),
-        )
-        if existing:
+        try:
+            existing = await self.repo.get_by_hash(
+                file_hash,
+                tenant_id=tenant_id,
+                driver=storage_config.driver,
+                visibility=visibility.value,
+            )
+            reusable = existing and await verify_reusable_attachment(
+                self.db,
+                existing,
+                file_hash=file_hash,
+                size=size,
+                storage_config=storage_config,
+                storage_scope="platform",
+            )
+        except BaseException:
+            await finish_upload_io(self._remove_temp_file(temp_path))
+            raise
+        if reusable and existing:
             await self._remove_temp_file(temp_path)
             if not remove_chunk_session_after_commit(
                 self.db, lambda: self._remove_session(upload_id)
@@ -321,7 +358,7 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
             storage_path=storage_path,
             temp_path=temp_path,
             mime_type=session.get("mime_type"),
-            visibility=AttachmentVisibility(session["visibility"]),
+            visibility=visibility,
             metadata=session.get("metadata"),
         )
         attachment = await self._create_attachment(
@@ -329,7 +366,7 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
             filename=session["filename"],
             storage_path=storage_path,
             upload_result=upload_result,
-            visibility=AttachmentVisibility(session["visibility"]),
+            visibility=visibility,
             source=AttachmentSource(session["source"]),
             uploader_id=session.get("uploader_id"),
             business_type=session.get("business_type"),

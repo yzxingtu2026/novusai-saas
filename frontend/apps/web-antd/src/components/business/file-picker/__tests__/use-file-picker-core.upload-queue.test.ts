@@ -178,7 +178,7 @@ afterEach(() => {
 });
 
 describe('use-file-picker-core upload queue', () => {
-  it('blocks click and drop while public storage awaits an explicit choice', async () => {
+  it('blocks uploads until rules load and selects a public-only bucket automatically', async () => {
     mockTenantApi.getUploadRulesApi.mockResolvedValue({
       supported_visibilities: ['public'],
     });
@@ -194,14 +194,11 @@ describe('use-file-picker-core upload queue', () => {
     vm.handleCustomUpload({ file, onSuccess });
     await flushPromises();
     expect(vm.supportedUploadVisibilities).toEqual(['public']);
-    expect(vm.effectiveUploadVisibility).toBeUndefined();
-
-    vm.onModalDrop(createDropEvent([file]));
+    expect(vm.effectiveUploadVisibility).toBe('public');
     expect(vm.uploadTasks).toEqual([]);
     expect(onSuccess).not.toHaveBeenCalled();
     expect(mockTenantApi.smartUploadFile).not.toHaveBeenCalled();
 
-    vm.selectedUploadVisibility = 'public';
     vm.handleCustomUpload({ file, onSuccess });
     await flushPromises();
     expect(mockTenantApi.smartUploadFile).toHaveBeenCalledOnce();
@@ -216,7 +213,7 @@ describe('use-file-picker-core upload queue', () => {
     modalLifecycle.onOpenChange?.(false);
     modalLifecycle.onOpenChange?.(true);
     await flushPromises();
-    expect(vm.effectiveUploadVisibility).toBeUndefined();
+    expect(vm.effectiveUploadVisibility).toBe('public');
     expect(mockTenantApi.getUploadRulesApi).toHaveBeenCalledTimes(2);
   });
 
@@ -256,7 +253,7 @@ describe('use-file-picker-core upload queue', () => {
 
     await vm.loadUploadRules();
     expect(vm.supportedUploadVisibilities).toEqual(['public']);
-    expect(vm.effectiveUploadVisibility).toBeUndefined();
+    expect(vm.effectiveUploadVisibility).toBe('public');
   });
 
   it('retries a failed batch item with its original visibility after selecting another', async () => {
@@ -342,16 +339,16 @@ describe('use-file-picker-core upload queue', () => {
     modalLifecycle.onOpenChange?.(true);
     await flushPromises();
     expect(vm.supportedUploadVisibilities).toEqual(['public']);
-    expect(vm.effectiveUploadVisibility).toBeUndefined();
+    expect(vm.effectiveUploadVisibility).toBe('public');
 
     if (!resolveEarlier) throw new Error('Expected the earlier rules read');
     resolveEarlier({ supported_visibilities: ['private'] });
     await flushPromises();
     expect(vm.supportedUploadVisibilities).toEqual(['public']);
-    expect(vm.effectiveUploadVisibility).toBeUndefined();
+    expect(vm.effectiveUploadVisibility).toBe('public');
   });
 
-  it('requires a new public choice after one multi-file chooser selection', async () => {
+  it('retains a public-only bucket across multi-file selections', async () => {
     mockTenantApi.getUploadRulesApi.mockResolvedValue({
       supported_visibilities: ['public'],
     });
@@ -378,7 +375,7 @@ describe('use-file-picker-core upload queue', () => {
         ([payload]) => payload.visibility,
       ),
     ).toEqual(['public', 'public']);
-    expect(vm.effectiveUploadVisibility).toBeUndefined();
+    expect(vm.effectiveUploadVisibility).toBe('public');
   });
 
   it('shows the storage configuration error without automatically retrying it', async () => {

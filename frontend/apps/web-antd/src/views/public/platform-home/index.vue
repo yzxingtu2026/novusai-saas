@@ -5,6 +5,7 @@ import { IconifyIcon } from '@vben/icons';
 import { LanguageToggle, ThemeToggle } from '@vben/layouts';
 import { preferences } from '@vben/preferences';
 
+import { useBrandLogo } from '#/composables/use-brand-logo';
 import { $t } from '#/locales';
 import { usePublicConfigStore } from '#/store';
 import { resolveCopyrightDisplay } from '#/utils/public-branding';
@@ -24,9 +25,7 @@ const brandDescription = computed(() => {
   );
 });
 
-const brandLogo = computed(() => {
-  return publicConfigStore.platformBrand?.logo || preferences.logo.source;
-});
+const { logo } = useBrandLogo(() => publicConfigStore.platformBrand);
 
 const footerBranding = computed(() =>
   resolveCopyrightDisplay(preferences.copyright),
@@ -108,9 +107,9 @@ onMounted(async () => {
       >
         <div class="flex min-w-0 items-center gap-3">
           <img
-            v-if="brandLogo"
-            :src="brandLogo"
-            :alt="brandName"
+            v-if="logo"
+            :key="logo.src"
+            v-bind="logo"
             class="size-10 rounded-2xl object-contain shadow-sm"
           />
           <div class="min-w-0">

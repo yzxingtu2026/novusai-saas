@@ -79,6 +79,8 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   );
   const selectedUploadVisibility = ref<StorageVisibility>();
   const effectiveUploadVisibility = computed(() => {
+    if (supportedUploadVisibilities.value.length === 1)
+      return supportedUploadVisibilities.value[0];
     if (!props.uploadVisibilityOptions) return props.visibility;
     const selected = selectedUploadVisibility.value;
     return selected && supportedUploadVisibilities.value.includes(selected)
@@ -122,9 +124,10 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
         : await api();
       if (request !== uploadRulesRequest) return;
       uploadRules.value = normalizeUploadRulesResponse(rules);
-      if (supportedUploadVisibilities.value.includes('private')) {
-        selectedUploadVisibility.value = 'private';
-      }
+      selectedUploadVisibility.value =
+        supportedUploadVisibilities.value.includes('private')
+          ? 'private'
+          : supportedUploadVisibilities.value[0];
     } catch {
       // A failed read keeps configurable upload visibility unavailable.
     } finally {
@@ -481,7 +484,11 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     if (uploadTasks.value.some((task) => task.status === 'pending')) {
       processQueue();
     }
-    if (props.uploadVisibilityOptions && visibility === 'public') {
+    if (
+      props.uploadVisibilityOptions &&
+      supportedUploadVisibilities.value.length > 1 &&
+      visibility === 'public'
+    ) {
       selectedUploadVisibility.value =
         supportedUploadVisibilities.value.includes('private')
           ? 'private'

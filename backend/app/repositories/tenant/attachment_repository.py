@@ -79,6 +79,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
             self.model.tenant_id == self.tenant_id,
             self.model.hash == file_hash,
             self.model.is_deleted.is_(False),
+            self.model.status == "active",
         )
         if driver is not None:
             query = query.where(self.model.driver == driver)
@@ -89,7 +90,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
                 self.model.source == AttachmentSource.TENANT_USER.value,
                 self.model.uploader_id == tenant_user_id,
             )
-        result = await self.db.execute(query.order_by(self.model.id).limit(1))
+        result = await self.db.execute(query.order_by(self.model.id.desc()).limit(1))
         return result.scalar_one_or_none()
 
     async def get_by_path(self, path: str) -> Attachment | None:
