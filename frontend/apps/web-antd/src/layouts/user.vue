@@ -13,6 +13,7 @@ import { useAccessStore, useUserStore } from '@vben/stores';
 import { Drawer, Dropdown, Tooltip } from 'ant-design-vue';
 
 import ReLoginForm from '#/components/business/re-login-form/ReLoginForm.vue';
+import { useBrandLogo } from '#/composables/use-brand-logo';
 import { $t } from '#/locales';
 import {
   useMultiAuthStore,
@@ -36,12 +37,11 @@ const presenceStore = usePresenceStore();
 // 域名感知品牌 / Domain-aware branding
 const isTenantDomain = computed(() => publicConfigStore.isDomainTenantDomain);
 
-const brandLogo = computed(() => {
-  if (isTenantDomain.value) {
-    return publicConfigStore.tenantBrand?.logo || preferences.logo.source;
-  }
-  return preferences.logo.source;
-});
+const { logo, logoFailed } = useBrandLogo(() =>
+  isTenantDomain.value
+    ? publicConfigStore.tenantBrand
+    : publicConfigStore.platformBrand,
+);
 
 const brandName = computed(() => {
   if (isTenantDomain.value) {
@@ -142,14 +142,10 @@ onBeforeUnmount(() => {
     >
       <!-- Logo + Brand -->
       <div class="flex shrink-0 items-center gap-2">
-        <img
-          v-if="brandLogo"
-          :src="brandLogo"
-          :alt="brandName"
-          class="size-7"
-        />
+        <img v-if="logo" :key="logo.src" v-bind="logo" class="size-7" />
         <span
-          class="hidden text-base font-semibold text-foreground sm:inline-block"
+          class="max-w-36 truncate text-base font-semibold text-foreground sm:inline-block"
+          :class="{ hidden: !logoFailed }"
         >
           {{ brandName }}
         </span>
@@ -269,12 +265,7 @@ onBeforeUnmount(() => {
     >
       <template #title>
         <div class="flex items-center gap-2">
-          <img
-            v-if="brandLogo"
-            :src="brandLogo"
-            :alt="brandName"
-            class="size-6"
-          />
+          <img v-if="logo" :key="logo.src" v-bind="logo" class="size-6" />
           <span class="font-semibold">{{ brandName }}</span>
         </div>
       </template>

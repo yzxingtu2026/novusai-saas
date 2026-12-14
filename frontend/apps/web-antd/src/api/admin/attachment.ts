@@ -16,6 +16,10 @@ import type {
 import type { PaginatedResponse, SelectOption } from '#/types/query';
 import type { ApiRequestOptions } from '#/utils/request';
 
+import {
+  checkedPreflight,
+  FILE_PREFLIGHT_TIMEOUT_MS,
+} from '#/api/shared/attachment-preflight';
 import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
 import {
   FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
@@ -442,7 +446,11 @@ export async function preflightCheckApi(
   return requestClient.post<AdminPreflightResponse>(
     `${API_PREFIX}/preflight`,
     params,
-    { ...options, params: { tenant_id: tenantId } },
+    {
+      ...options,
+      timeout: options?.timeout ?? FILE_PREFLIGHT_TIMEOUT_MS,
+      params: { tenant_id: tenantId },
+    },
   );
 }
 
@@ -494,28 +502,26 @@ export async function smartUploadFile(
 
   // ===== Step 2: Preflight (instant upload, only when hash available) / 第二步：预检秒传 =====
   onProgress?.({ percent: HASH_PROGRESS_END });
+  options?.signal?.throwIfAborted();
   if (fileHash) {
-    try {
-      const preflight = await preflightCheckApi(
-        {
-          hash: fileHash,
-          filename: file.name,
-          size: file.size,
-          visibility: params.visibility ?? 'private',
-        },
-        params.tenant_id ?? 0,
-        options,
-      );
-      if (preflight.exists && preflight.attachment) {
-        onProgress?.({ percent: 100 });
-        return {
-          attachment: preflight.attachment,
-          url: preflight.url ?? '',
-          used_bytes: 0,
-        };
-      }
-    } catch {
-      // Preflight failure doesn't affect normal upload flow / 预检失败不影响正常上传流程
+    const preflight = await preflightCheckApi(
+      {
+        hash: fileHash,
+        filename: file.name,
+        size: file.size,
+        visibility: params.visibility ?? 'private',
+      },
+      params.tenant_id ?? 0,
+      options,
+    );
+    const attachment = checkedPreflight(preflight, options?.signal);
+    if (attachment) {
+      onProgress?.({ percent: 100 });
+      return {
+        attachment,
+        url: preflight.url ?? '',
+        used_bytes: 0,
+      };
     }
   }
 

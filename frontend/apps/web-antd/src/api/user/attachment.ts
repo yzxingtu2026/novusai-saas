@@ -10,6 +10,10 @@ import type {
 } from '#/types/attachment';
 import type { ApiRequestOptions } from '#/utils/request';
 
+import {
+  checkedPreflight,
+  FILE_PREFLIGHT_TIMEOUT_MS,
+} from '#/api/shared/attachment-preflight';
 import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
 import { FILE_UPLOAD_TIMEOUT_MS } from '#/constants/upload';
 import { downloadBlob } from '#/utils/download';
@@ -62,7 +66,7 @@ async function preflightCheckApi(
   return requestClient.post<PreflightResult>(
     `${API_PREFIX}/preflight`,
     params,
-    options,
+    { ...options, timeout: options?.timeout ?? FILE_PREFLIGHT_TIMEOUT_MS },
   );
 }
 
@@ -180,27 +184,25 @@ export async function smartUploadFile(
 
   // Step 2: preflight (instant upload, only when hash is available) / 第二步：预检（秒传，仅在哈希可用时执行）
   onProgress?.({ percent: HASH_PROGRESS_END });
+  options?.signal?.throwIfAborted();
   if (fileHash) {
-    try {
-      const preflight = await preflightCheckApi(
-        {
-          hash: fileHash,
-          filename: file.name,
-          size: file.size,
-          visibility: params.visibility ?? 'private',
-        },
-        options,
-      );
-      if (preflight.exists && preflight.attachment) {
-        onProgress?.({ percent: 100 });
-        return {
-          attachment: preflight.attachment,
-          url: preflight.url ?? '',
-          used_bytes: preflight.used_bytes ?? 0,
-        };
-      }
-    } catch {
-      // Preflight failure does not affect normal upload / 预检失败不影响正常上传
+    const preflight = await preflightCheckApi(
+      {
+        hash: fileHash,
+        filename: file.name,
+        size: file.size,
+        visibility: params.visibility ?? 'private',
+      },
+      options,
+    );
+    const attachment = checkedPreflight(preflight, options?.signal);
+    if (attachment) {
+      onProgress?.({ percent: 100 });
+      return {
+        attachment,
+        url: preflight.url ?? '',
+        used_bytes: preflight.used_bytes ?? 0,
+      };
     }
   }
 

@@ -12,6 +12,7 @@ import { useUserStore } from '@vben/stores';
 
 import { Empty, Spin } from 'ant-design-vue';
 
+import { useBrandLogo } from '#/composables/use-brand-logo';
 import { USER_HOME_PATH, USER_LOGIN_PATH } from '#/constants/endpoints';
 import { $t } from '#/locales';
 import { useMultiAuthStore, usePublicConfigStore } from '#/store';
@@ -51,9 +52,7 @@ const brandDescription = computed(() => {
   );
 });
 
-const brandLogo = computed(() => {
-  return publicConfigStore.tenantBrand?.logo || preferences.logo.source;
-});
+const { logo } = useBrandLogo(() => publicConfigStore.tenantBrand);
 
 const userName = computed(() => {
   return userStore.userInfo?.realName || userStore.userInfo?.username || '';
@@ -583,9 +582,9 @@ onMounted(async () => {
             </div>
             <div class="flex items-center gap-4">
               <img
-                v-if="brandLogo"
-                :src="brandLogo"
-                :alt="brandName"
+                v-if="logo"
+                :key="logo.src"
+                v-bind="logo"
                 class="size-16 rounded-[20px] object-contain shadow-lg"
               />
               <div>

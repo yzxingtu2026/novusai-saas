@@ -31,13 +31,25 @@
     object-fit: contain;
   }
 
-  #__app-loading__ img[hidden] + span {
+  #__app-loading__ img[hidden] + span:empty {
     width: 28px;
     height: 28px;
     border: 3px solid #94a3b840;
     border-top-color: #94a3b8;
     border-radius: 50%;
     animation: app-loading-spin 0.9s linear infinite;
+  }
+
+  #__app-loading__ span:not(:empty) {
+    max-width: 85vw;
+    text-align: center;
+    overflow-wrap: anywhere;
+    font: 600 1.125rem system-ui, sans-serif;
+    color: #475569;
+  }
+
+  .dark #__app-loading__ span:not(:empty) {
+    color: #e2e8f0;
   }
 
   @keyframes app-loading-spin {
@@ -47,7 +59,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    #__app-loading__ img[hidden] + span {
+    #__app-loading__ img[hidden] + span:empty {
       animation: none;
     }
   }

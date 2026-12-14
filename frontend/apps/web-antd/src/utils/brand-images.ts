@@ -44,11 +44,30 @@ export function showLoadingBrand(brand: BrandConfig) {
   const logo = loading.querySelector('img');
   if (!logo) return;
   const dark = document.documentElement.classList.contains('dark');
-  const url = (dark && brand.logoDark) || brand.logo;
-  if (!url) return;
+  const preferred = (dark && brand.logoDark) || brand.logo;
+  const fallback = preferred === brand.logo ? undefined : brand.logo;
+  // Replace the element to discard late load/error events from a previous config.
+  const image = logo.dataset.brand ? document.createElement('img') : logo;
+  image.dataset.brand = 'active';
+  const placeholder = loading.querySelector('span');
+  if (placeholder) placeholder.textContent = '';
+  image.alt = '';
+  image.hidden = true;
+  if (logo !== image) logo.replaceWith(image);
+  if (!preferred) return;
 
-  logo.addEventListener('load', () => {
-    logo.hidden = false;
+  image.addEventListener('load', () => {
+    if (image.hasAttribute('src')) image.hidden = false;
   });
-  logo.src = url;
+  image.addEventListener('error', () => {
+    if (!loading.contains(image)) return;
+    image.hidden = true;
+    if (fallback && image.getAttribute('src') === preferred) {
+      image.src = fallback;
+      return;
+    }
+    image.removeAttribute('src');
+    if (placeholder) placeholder.textContent = brand.siteName || '';
+  });
+  image.src = preferred;
 }

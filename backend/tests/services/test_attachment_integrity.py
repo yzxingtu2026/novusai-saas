@@ -211,7 +211,19 @@ async def test_signing_failure_never_uses_historical_direct_link(cloud, monkeypa
 
 
 @pytest.mark.parametrize(
-    "case", ["correct", "same_length", "too_large", "truncated", "outage"]
+    "case",
+    [
+        "correct",
+        "same_length",
+        "too_large",
+        "truncated",
+        "outage",
+        "deleted",
+        "stale",
+        "stat_error",
+        "invalid_stat",
+        "multi",
+    ],
 )
 async def test_kodo_stream_validation_with_offline_transport(monkeypatch, case):
     import httpx
@@ -228,15 +240,48 @@ async def test_kodo_stream_validation_with_offline_transport(monkeypatch, case):
         module, "resolve_public_http", AsyncMock(return_value=(url, url, url.host))
     )
 
+    import json
+    from base64 import urlsafe_b64encode
+    from unittest.mock import Mock
+
+    source = BODY if case != "multi" else b"x" * (4 * 1024 * 1024) + b"last"
+    cached = source
+    if case == "same_length":
+        cached = BODY[:5] + b"x" * len(BODY[5:])
+    if case == "too_large":
+        cached += b"!"
+    if case == "truncated":
+        cached = BODY[:5]
+    original = b"z" * len(source) if case == "stale" else cached
+
+    def block_hash(data):
+        return hashlib.sha1(data, usedforsecurity=False).digest()
+
+    if case == "multi":
+        raw = bytes([150]) + block_hash(block_hash(original[:-4]) + block_hash(b"last"))
+    else:
+        raw = bytes([22]) + block_hash(original)
+    payload = {"fsize": len(original), "hash": urlsafe_b64encode(raw).decode()}
+    status = {"deleted": 612, "stat_error": 503, "invalid_stat": 612}.get(case, 200)
+    reply = payload if status == 200 else {"error": "missing"}
+    info = SimpleNamespace(
+        status_code=status,
+        text_body=json.dumps(reply),
+        req_id="" if case == "invalid_stat" else "offline",
+        exception=None,
+    )
+    driver.prefix = "files"
+    driver.bucket_name = "fixture"
+    driver.bucket_manager = SimpleNamespace(
+        stat=Mock(return_value=(payload if status == 200 else None, info))
+    )
+
     class Content(httpx.AsyncByteStream):
         async def __aiter__(self):
-            yield BODY[:5]
+            yield cached[:5]
             if case == "outage":
                 raise httpx.ReadTimeout("fixture")
-            if case != "truncated":
-                yield b"x" * len(BODY[5:]) if case == "same_length" else BODY[5:]
-            if case == "too_large":
-                yield b"!"
+            yield cached[5:]
 
     def handle(request):
         assert request.headers["accept-encoding"] == "identity"
@@ -248,10 +293,12 @@ async def test_kodo_stream_validation_with_offline_transport(monkeypatch, case):
         "AsyncClient",
         lambda **kw: client(transport=httpx.MockTransport(handle), **kw),
     )
-    if case == "outage":
+    if case in {"outage", "stale", "stat_error", "invalid_stat"}:
         with pytest.raises(StorageError):
             await driver.verify_object("file", len(BODY), DIGEST)
     else:
-        assert await driver.verify_object("file", len(BODY), DIGEST) == (
-            case == "correct"
-        )
+        assert await driver.verify_object(
+            "file", len(source), hashlib.sha256(source).hexdigest()
+        ) == (case in {"correct", "multi"})
+    if case != "outage":
+        driver.bucket_manager.stat.assert_called_once_with("fixture", "files/file")

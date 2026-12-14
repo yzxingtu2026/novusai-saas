@@ -9,6 +9,7 @@ import {
   usePreferences,
 } from '@vben/preferences';
 
+import { useBrandLogo } from '#/composables/use-brand-logo';
 import { $t } from '#/locales';
 import { usePublicConfigStore } from '#/store/shared/public-config';
 import { resolveCopyrightDisplay } from '#/utils/public-branding';
@@ -17,7 +18,8 @@ defineOptions({ name: 'TenantAuthLayout' });
 
 const publicConfigStore = usePublicConfigStore();
 
-const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
+const appVersion =
+  typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSION__;
 
 onMounted(() => {
   updatePreferences({
@@ -26,8 +28,6 @@ onMounted(() => {
 });
 
 const appName = computed(() => preferences.app.name);
-const logo = computed(() => preferences.logo.source);
-const logoDark = computed(() => preferences.logo.sourceDark);
 const loginBg = computed(() => publicConfigStore.tenantBrand?.loginBg);
 const siteDescription = computed(
   () => publicConfigStore.tenantBrand?.siteDescription,
@@ -38,12 +38,7 @@ const footerBranding = computed(() =>
 
 const { isDark } = usePreferences();
 
-const logoSrc = computed(() => {
-  if (isDark.value && logoDark.value) {
-    return logoDark.value;
-  }
-  return logo.value;
-});
+const { logo } = useBrandLogo();
 </script>
 
 <template>
@@ -65,7 +60,7 @@ const logoSrc = computed(() => {
     >
       <!-- Mobile logo -->
       <div class="mb-8 flex items-center gap-3 lg:hidden">
-        <img v-if="logoSrc" :alt="appName" :src="logoSrc" width="36" />
+        <img v-if="logo" :key="logo.src" v-bind="logo" width="36" />
         <span class="text-lg font-medium text-foreground">{{ appName }}</span>
       </div>
 
@@ -74,9 +69,7 @@ const logoSrc = computed(() => {
       </div>
 
       <!-- Copyright -->
-      <div
-        class="absolute bottom-4 text-center text-xs text-muted-foreground"
-      >
+      <div class="absolute bottom-4 text-center text-xs text-muted-foreground">
         <div v-if="footerBranding.visible">
           {{ footerBranding.companyName }}
           <span v-if="footerBranding.meta">{{ footerBranding.meta }}</span>
@@ -134,7 +127,7 @@ const logoSrc = computed(() => {
 
       <!-- Logo -->
       <div class="absolute left-8 top-8 flex items-center gap-3">
-        <img v-if="logoSrc" :alt="appName" :src="logoSrc" width="36" />
+        <img v-if="logo" :key="logo.src" v-bind="logo" width="36" />
         <span class="text-lg font-medium text-white/90">{{ appName }}</span>
       </div>
 
