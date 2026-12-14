@@ -6,6 +6,7 @@ import type {
   AttachmentInfo,
   AttachmentInfoRaw,
   AttachmentUrlResult,
+  StorageVisibility,
 } from '#/types/attachment';
 import type { ApiRequestOptions } from '#/utils/request';
 
@@ -43,6 +44,7 @@ export interface UploadRulesResponse {
   allowed_extensions: string;
   denied_extensions: string;
   max_file_size_mb: number;
+  supported_visibilities: StorageVisibility[];
 }
 
 /**

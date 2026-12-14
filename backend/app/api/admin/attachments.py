@@ -13,6 +13,7 @@ from app.api.shared._attachment_helpers import (
     can_preview_private_attachment,
     normalize_attachment_hash,
     resolve_attachment_default_visibility,
+    resolve_attachment_supported_visibilities,
     resolve_attachment_upload_rules,
     with_attachment_preview_url,
 )
@@ -98,7 +99,14 @@ class AdminAttachmentController(GlobalController):
             权限 / Permission: attachment:upload_rules
             """
             config_service = ConfigService(db)
-            return success(data=await resolve_attachment_upload_rules(config_service))
+            # Platform size limits must not depend on a tenant subscription.
+            rules = await resolve_attachment_upload_rules(config_service)
+            rules[
+                "supported_visibilities"
+            ] = await resolve_attachment_supported_visibilities(
+                db, tenant_id=PLATFORM_TENANT_ID
+            )
+            return success(data=rules)
 
         # ========== 预检接口（秒传） / Preflight (Instant Upload) ==========
 

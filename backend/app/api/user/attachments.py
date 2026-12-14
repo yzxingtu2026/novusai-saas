@@ -200,6 +200,7 @@ async def get_upload_rules(
             config_service,
             db=db,
             tenant_id=current_user.tenant_id,
+            include_supported_visibilities=True,
         )
     )
 

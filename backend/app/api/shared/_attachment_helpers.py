@@ -158,7 +158,10 @@ async def resolve_attachment_supported_visibilities(
     """
     resolver = StorageConfigResolver(db)
     try:
-        _, config, _ = await resolver.resolve_context(tenant_id)
+        if tenant_id == PLATFORM_TENANT_ID:
+            config = await resolver.resolve_config("platform")
+        else:
+            _, config, _ = await resolver.resolve_context(tenant_id)
         driver = storage_manager.get_driver_class(config.driver)
         if driver is None:
             return []

@@ -11,6 +11,7 @@ import type {
   AttachmentStats,
   AttachmentStatsByTenant,
   AttachmentUrlResult,
+  StorageVisibility,
 } from '#/types/attachment';
 import type { PaginatedResponse, SelectOption } from '#/types/query';
 import type { ApiRequestOptions } from '#/utils/request';
@@ -421,6 +422,7 @@ export interface AdminUploadRulesResponse {
   allowed_extensions: string;
   denied_extensions: string;
   max_file_size_mb: number;
+  supported_visibilities: StorageVisibility[];
 }
 
 /**
