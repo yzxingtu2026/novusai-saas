@@ -237,12 +237,36 @@ class KodoStorageDriver(StorageDriver):
         )
 
     async def get(self, path: str, *, maximum_bytes: int | None = None) -> BinaryIO:
+        stream = await self._read_object(path, maximum_bytes=maximum_bytes)
+        if isinstance(stream, bool):
+            raise StorageError()
+        return stream
+
+    async def verify_object(self, path: str, size: int, digest: str | None) -> bool:
+        """Check bytes without buffering a large original or expanding the download limit."""
+        result = await self._read_object(
+            path, maximum_bytes=size, expected=(size, digest)
+        )
+        if not isinstance(result, bool):
+            result.close()
+            raise StorageError()
+        return result
+
+    async def _read_object(
+        self,
+        path: str,
+        *,
+        maximum_bytes: int | None,
+        expected: tuple[int, str | None] | None = None,
+    ) -> BinaryIO | bool:
         try:
             # 中文: 固定已验证的地址并保留原域名，探测额外限制时间和大小。
             # EN: Pin the validated address and preserve its TLS name, with tighter probe bounds.
             with (
                 suppress_library_logging("httpx"),
-                anyio.fail_after(10 if maximum_bytes is not None else None),
+                anyio.fail_after(
+                    90 if expected else 10 if maximum_bytes is not None else None
+                ),
             ):
                 url = await self.get_url(
                     path, expires=300 if maximum_bytes is not None else 3600
@@ -273,6 +297,18 @@ class KodoStorageDriver(StorageDriver):
                         != "identity"
                     ):
                         raise StorageError(data={"reason": "qiniu_download_failed"})
+                    if expected is not None:
+                        size, digest = expected
+                        total = 0
+                        sha = hashlib.sha256()
+                        async for chunk in response.aiter_bytes():
+                            total += len(chunk)
+                            if total > size:
+                                return False
+                            sha.update(chunk)
+                        return total == size and (
+                            digest is None or sha.hexdigest() == digest
+                        )
                     content_length = response.headers.get("content-length", "")
                     if (
                         content_length.strip().isdigit()

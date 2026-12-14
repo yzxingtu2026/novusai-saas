@@ -473,45 +473,31 @@ class AdminKnowledgeBaseController(GlobalController):
                 attachment = upload_result["attachment"]
             else:
                 # 全局/管理端 KB：直接使用平台存储，跳过企业校验 / Global/admin KB: use platform storage directly, skip tenant validation
-                from app.configs.service import ConfigService
-                from app.models.tenant.attachment import Attachment as AttachmentModel
-                from app.storage import storage_manager
-                from app.storage.base import StorageConfig
-
-                config_service = ConfigService(db)
-                driver_name = await config_service.get_platform_config(
-                    "platform_storage_driver", default="local"
-                )
-                if str(driver_name) == "local":
-                    from app.storage import LOCAL_STORAGE_ROOT
-
-                    root_path = str(LOCAL_STORAGE_ROOT)
-                else:
-                    root_path = str(
-                        await config_service.get_platform_config(
-                            "platform_storage_root_path", default=""
-                        )
-                    )
-                base_url = await config_service.get_platform_config(
-                    "platform_storage_base_url", default=None
-                )
-                options = await config_service.get_platform_config(
-                    "platform_storage_options", default={}
-                )
-                storage_config = StorageConfig(
-                    driver=str(driver_name),
-                    root_path=root_path,
-                    base_url=base_url,
-                    options=options or {},
-                )
-
                 import uuid
 
+                from app.models.tenant.attachment import Attachment as AttachmentModel
+                from app.services.common.storage_config_resolver import (
+                    StorageConfigResolver,
+                    merge_attachment_storage_snapshot,
+                    resolve_upload_visibility,
+                )
+                from app.storage import StorageVisibility, storage_manager
+
+                storage_config = await StorageConfigResolver(
+                    db
+                ).resolve_platform_config()
+                effective = resolve_upload_visibility(
+                    storage_config, AttachmentVisibility.PRIVATE
+                )
                 storage_path = (
                     f"knowledge-bases/admin/{kb_id}/{uuid.uuid4().hex}_{filename}"
                 )
                 driver = storage_manager.get_driver(storage_config)
-                await driver.put(storage_path, io.BytesIO(file_bytes))
+                await driver.put(
+                    storage_path,
+                    io.BytesIO(file_bytes),
+                    visibility=StorageVisibility(effective.value),
+                )
 
                 attachment = AttachmentModel(
                     tenant_id=None,
@@ -523,8 +509,11 @@ class AdminKnowledgeBaseController(GlobalController):
                     mime_type=file.content_type or "application/octet-stream",
                     extension=ext,
                     hash=file_hash,
-                    driver=str(driver_name),
-                    visibility=AttachmentVisibility.PRIVATE.value,
+                    driver=storage_config.driver,
+                    visibility=effective.value,
+                    meta=merge_attachment_storage_snapshot(
+                        None, storage_config, "platform"
+                    ),
                     source=AttachmentSource.TENANT_ADMIN.value,
                     uploader_id=admin.id,
                     business_type="knowledge_document",

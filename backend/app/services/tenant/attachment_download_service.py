@@ -22,6 +22,7 @@ from app.enums.attachment import AttachmentVisibility
 from app.exceptions import BusinessException, NotFoundException
 from app.models.tenant.attachment import Attachment
 from app.repositories.tenant.attachment_repository import AttachmentRepository
+from app.services.common.storage_config_resolver import effective_read_visibility
 from app.storage import (
     StorageConfig,
     StorageVisibility,
@@ -106,7 +107,10 @@ class AttachmentDownloadService:
         attachment: Attachment, response: Response
     ) -> Response:
         """私有附件禁用缓存 / Prevent caching of private attachment responses."""
-        if attachment.visibility != AttachmentVisibility.PUBLIC.value:
+        if (
+            attachment.visibility != AttachmentVisibility.PUBLIC.value
+            or getattr(attachment, "driver", None) == "qiniu-kodo"
+        ):
             response.headers["Cache-Control"] = "private, no-store"
         return response
 
@@ -163,6 +167,13 @@ class AttachmentDownloadService:
             )
         return payload
 
+    async def bucket_allows_public_read(self, attachment: Attachment) -> bool:
+        """A historical public row alone cannot grant access to a private bucket."""
+        if getattr(attachment, "driver", None) != "qiniu-kodo":
+            return True
+        config = await self._resolve_storage_config_for_attachment(attachment)
+        return effective_read_visibility(config, attachment) == StorageVisibility.PUBLIC
+
     async def validate_access(
         self,
         attachment: Attachment,
@@ -175,7 +186,10 @@ class AttachmentDownloadService:
         - 公开文件：直接放行
         - 私有文件（所有驱动）：需有效签名 Token
         """
-        if attachment.visibility == AttachmentVisibility.PUBLIC.value:
+        if (
+            attachment.visibility == AttachmentVisibility.PUBLIC.value
+            and await self.bucket_allows_public_read(attachment)
+        ):
             return
         if not token:
             raise BusinessException(
@@ -225,6 +239,17 @@ class AttachmentDownloadService:
                 expires=expires,
             )
 
+        # Access has been authorized by the caller. A signing failure must not
+        # expose an old bare URL or silently switch to another bucket.
+        if attachment.driver == "qiniu-kodo":
+            config = await self._resolve_storage_config_for_attachment(attachment)
+            driver = storage_manager.get_driver(config)
+            return await driver.get_url(
+                attachment.path,
+                expires=expires,
+                visibility=effective_read_visibility(config, attachment),
+            )
+
         # Cloud: try to resolve a matching config for proper signed URL / 云端签名 URL / cloud signed URL
         try:
             storage_config = await self._resolve_storage_config_for_attachment(
@@ -262,6 +287,10 @@ class AttachmentDownloadService:
         from app.services.common.storage_config_resolver import StorageConfigResolver
 
         resolver = StorageConfigResolver(self.db)
+        if attachment.driver == "qiniu-kodo":
+            return await resolver.resolve_for_attachment_record(
+                attachment, strict_scope=True
+            )
         return await resolver.resolve_for_attachment_record(attachment)
 
     @staticmethod

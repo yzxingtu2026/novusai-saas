@@ -243,3 +243,38 @@ async def test_lost_commit_receipt_keeps_committed_attachment_and_object(
     assert repeated.status_code == 200, repeated.text
     assert repeated.json()["data"]["attachment"]["id"] == committed.id
     assert [item.id for item in await attachments(sessions)] == [committed.id]
+
+
+@pytest.mark.parametrize("damage", ["missing", "same_length", "truncated"])
+async def test_bad_object_is_replaced_once_and_new_copy_is_reused(
+    upload_postgres, damage
+):
+    client, sessions, storage, _state = upload_postgres
+    body = b"fictional-original"
+    assert (await upload(client, "initial.png", body)).status_code == 200
+    [old] = await attachments(sessions)
+    original = storage / old.path
+    if damage == "missing":
+        original.unlink()
+    else:
+        original.write_bytes(b"x" * len(body) if damage == "same_length" else body[:4])
+    before = objects(storage)
+    check = await client.post(
+        "/attachments/preflight",
+        json={
+            "hash": sha256(body).hexdigest(),
+            "filename": "retry.png",
+            "size": len(body),
+            "visibility": "private",
+        },
+    )
+    assert check.status_code == 200 and check.json()["data"]["exists"] is False
+    assert (await upload(client, "retry.png", body)).status_code == 200
+    first, replacement = await attachments(sessions)
+    assert first.path == old.path and replacement.path != first.path
+    assert (storage / replacement.path).read_bytes() == body
+    assert all(objects(storage)[k] == v for k, v in before.items())
+    assert original.exists() == (damage != "missing")
+    retry = await upload(client, "again.png", body)
+    assert retry.json()["data"]["attachment"]["id"] == replacement.id
+    assert [row.id for row in await attachments(sessions)] == [first.id, replacement.id]

@@ -34,6 +34,7 @@ from app.exceptions import BusinessException, NotFoundException
 from app.models.tenant.attachment import Attachment
 from app.models.tenant.tenant import Tenant
 from app.repositories.tenant.attachment_repository import AttachmentRepository
+from app.services.common.attachment_integrity import verify_reusable_attachment
 from app.services.common.attachment_upload_io import finish_upload_io
 from app.services.common.attachment_upload_transaction import (
     open_upload_temp_file,
@@ -144,14 +145,26 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
         # 检查配额 / Check quota
         await self._check_quota(actual_size)
         # Hash de-duplication must stay visibility-scoped; public/private records cannot be reused interchangeably. / 秒传按可见性隔离 / hash dedupe visibility scoped
-        existing = await self._find_reusable_attachment(
-            file_hash,
-            driver=storage_config.driver,
-            visibility=visibility,
-            source=source,
-            uploader_id=uploader_id,
-        )
-        if existing:
+        try:
+            existing = await self._find_reusable_attachment(
+                file_hash,
+                driver=storage_config.driver,
+                visibility=visibility,
+                source=source,
+                uploader_id=uploader_id,
+            )
+            reusable = existing and await verify_reusable_attachment(
+                self.db,
+                existing,
+                file_hash=file_hash,
+                size=size,
+                storage_config=storage_config,
+                storage_scope=("platform" if storage_mode == "platform" else "tenant"),
+            )
+        except BaseException:
+            await finish_upload_io(self._remove_temp_file(temp_path))
+            raise
+        if reusable and existing:
             await self._remove_temp_file(temp_path)
             return {
                 "attachment": existing,
@@ -230,7 +243,14 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             source=source,
             uploader_id=uploader_id,
         )
-        if existing:
+        if existing and await verify_reusable_attachment(
+            self.db,
+            existing,
+            file_hash=file_hash,
+            size=size,
+            storage_config=storage_config,
+            storage_scope=("platform" if _storage_mode == "platform" else "tenant"),
+        ):
             return {
                 "exists": True,
                 "attachment": existing,
@@ -359,14 +379,26 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
         visibility = resolve_upload_visibility(storage_config, visibility)
         source = AttachmentSource(session["source"])
 
-        existing = await self._find_reusable_attachment(
-            file_hash,
-            driver=storage_config.driver,
-            visibility=visibility,
-            source=source,
-            uploader_id=session.get("uploader_id"),
-        )
-        if existing:
+        try:
+            existing = await self._find_reusable_attachment(
+                file_hash,
+                driver=storage_config.driver,
+                visibility=visibility,
+                source=source,
+                uploader_id=session.get("uploader_id"),
+            )
+            reusable = existing and await verify_reusable_attachment(
+                self.db,
+                existing,
+                file_hash=file_hash,
+                size=size,
+                storage_config=storage_config,
+                storage_scope=("platform" if storage_mode == "platform" else "tenant"),
+            )
+        except BaseException:
+            await finish_upload_io(self._remove_temp_file(temp_path))
+            raise
+        if reusable and existing:
             await self._remove_temp_file(temp_path)
             if not remove_chunk_session_after_commit(
                 self.db, lambda: self._remove_session(upload_id)

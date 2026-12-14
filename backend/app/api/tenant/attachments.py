@@ -500,6 +500,7 @@ class TenantAttachmentController(TenantController):
                     AttachmentSafeListItem.model_validate(
                         item, from_attributes=True
                     ).model_dump(),
+                    driver=item.driver,
                     tenant_id=current_admin.tenant_id,
                     can_preview_private=can_preview_private,
                 )
@@ -539,6 +540,7 @@ class TenantAttachmentController(TenantController):
                 AttachmentSafeResponse.model_validate(
                     attachment, from_attributes=True
                 ).model_dump(),
+                driver=attachment.driver,
                 tenant_id=current_admin.tenant_id,
                 can_preview_private=can_preview_private,
             )

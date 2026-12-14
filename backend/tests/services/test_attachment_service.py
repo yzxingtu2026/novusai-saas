@@ -55,6 +55,13 @@ class TestAttachmentDedupVisibility:
         from app.storage import StorageDriver, storage_manager
 
         monkeypatch.setitem(storage_manager._drivers, "s3", StorageDriver)
+        # Isolate these lookup-scope tests from I/O with their synthetic S3 rows.
+        # Real bytes, replacement and provider failures are tested separately.
+        for scope in ("tenant", "system"):
+            monkeypatch.setattr(
+                f"app.services.{scope}.attachment_service.verify_reusable_attachment",
+                AsyncMock(return_value=True),
+            )
 
     @pytest.mark.asyncio
     async def test_tenant_preflight_hash_lookup_scopes_by_visibility(self, mock_db):

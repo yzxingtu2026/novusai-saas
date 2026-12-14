@@ -178,6 +178,7 @@ def with_attachment_preview_url(
     data: dict[str, Any],
     *,
     tenant_id: int | None,
+    driver: str | None = None,
     can_preview_private: bool = False,
 ) -> dict[str, Any]:
     """Inject preview_url into serialized attachment payloads."""
@@ -192,7 +193,9 @@ def with_attachment_preview_url(
     data["preview_url"] = AttachmentDownloadService.build_preview_url(
         attachment_id=data["id"],
         tenant_id=resolved_tenant_id,
-        visibility=data.get("visibility", "private"),
+        visibility="private"
+        if can_preview_private and (driver or data.get("driver")) == "qiniu-kodo"
+        else data.get("visibility", "private"),
     )
     return data
 

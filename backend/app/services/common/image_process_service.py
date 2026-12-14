@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.configs.service import ConfigService
-from app.storage import StorageConfig, StorageVisibility, storage_manager
+from app.services.common.storage_config_resolver import effective_read_visibility
+from app.storage import StorageConfig, storage_manager
 from app.utils.image import PRESETS, ImageProcessParams
 
 if TYPE_CHECKING:
@@ -164,7 +165,7 @@ class ImageProcessService:
 
         storage_config = await self._resolve_storage_config(attachment)
         driver = storage_manager.get_driver(storage_config)
-        visibility = StorageVisibility(attachment.visibility)
+        visibility = effective_read_visibility(storage_config, attachment)
 
         return await driver.get_image_url(
             attachment.path,
@@ -223,6 +224,8 @@ class ImageProcessService:
         try:
             storage_config = await self._resolve_storage_config(attachment)
         except Exception:
+            if attachment.driver == "qiniu-kodo":
+                raise
             # Config resolution failed — try direct CDN URL fallback / 配置解析失败回退 CDN / config resolution CDN fallback
             direct = self._build_direct_cdn_url(attachment)
             if direct:
@@ -236,7 +239,7 @@ class ImageProcessService:
                 return direct
 
         driver = storage_manager.get_driver(storage_config)
-        visibility = StorageVisibility(attachment.visibility)
+        visibility = effective_read_visibility(storage_config, attachment)
 
         # 云存储原生处理，返回重定向 URL
         if driver.supports_native_image_processing(visibility):
@@ -252,7 +255,7 @@ class ImageProcessService:
         result = await driver.get_processed_image(attachment.path, params)
         if result is None:
             # 无需处理，返回原始 URL
-            visibility = StorageVisibility(attachment.visibility)
+            visibility = effective_read_visibility(storage_config, attachment)
             return await driver.get_url(
                 attachment.path, expires=expires, visibility=visibility
             )
@@ -278,7 +281,7 @@ class ImageProcessService:
         """
         storage_config = await self._resolve_storage_config(attachment)
         driver = storage_manager.get_driver(storage_config)
-        visibility = StorageVisibility(attachment.visibility)
+        visibility = effective_read_visibility(storage_config, attachment)
 
         url = await self.get_image_url(attachment, params)
 
@@ -306,7 +309,7 @@ class ImageProcessService:
         """
         storage_config = await self._resolve_storage_config(attachment)
         driver = storage_manager.get_driver(storage_config)
-        visibility = StorageVisibility(attachment.visibility)
+        visibility = effective_read_visibility(storage_config, attachment)
         return await driver.get_url(
             attachment.path, expires=expires, visibility=visibility
         )
@@ -321,6 +324,10 @@ class ImageProcessService:
         from app.services.common.storage_config_resolver import StorageConfigResolver
 
         resolver = StorageConfigResolver(self.db)
+        if attachment.driver == "qiniu-kodo":
+            return await resolver.resolve_for_attachment_record(
+                attachment, strict_scope=True
+            )
         return await resolver.resolve_for_attachment_record(attachment)
 
     @staticmethod
@@ -334,7 +341,10 @@ class ImageProcessService:
 
         if attachment.driver == "local":
             return None
-        if attachment.visibility != AttachmentVisibility.PUBLIC.value:
+        if (
+            attachment.driver == "qiniu-kodo"
+            or attachment.visibility != AttachmentVisibility.PUBLIC.value
+        ):
             return None
         base_url = attachment.base_url
         if not base_url:
