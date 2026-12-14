@@ -121,7 +121,7 @@ describe('file-picker route endpoint', () => {
       const upload = side === 'admin' ? api.adminUpload : api.tenantUpload;
       expect(upload.mock.calls[0]?.[0]).toMatchObject({
         file,
-        visibility: 'private',
+        visibility: side === 'tenant' ? 'public' : 'private',
       });
     },
   );

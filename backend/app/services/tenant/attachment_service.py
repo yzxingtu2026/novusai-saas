@@ -45,6 +45,7 @@ from app.services.common.file_validator import FileValidator, validate_result_or
 from app.services.common.storage_config_resolver import (
     StorageConfigResolver,
     merge_attachment_storage_snapshot,
+    resolve_upload_visibility,
 )
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
 from app.services.tenant.quota_service import QuotaService
@@ -136,6 +137,7 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             storage_config,
             _apply_quota,
         ) = await self._resolve_storage_context()
+        visibility = resolve_upload_visibility(storage_config, visibility)
         temp_path, size, file_hash = await self._save_to_temp(content)
         actual_size = file_size or size
 
@@ -220,6 +222,7 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
             storage_config,
             _apply_quota,
         ) = await self._resolve_storage_context()
+        visibility = resolve_upload_visibility(storage_config, visibility)
         existing = await self._find_reusable_attachment(
             file_hash,
             driver=storage_config.driver,
@@ -352,8 +355,9 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
         storage_mode = session.get("storage_mode", "platform")
         await self._check_quota(size)
         storage_config = await self._resolve_storage_config(storage_mode)
-        source = AttachmentSource(session["source"])
         visibility = AttachmentVisibility(session["visibility"])
+        visibility = resolve_upload_visibility(storage_config, visibility)
+        source = AttachmentSource(session["source"])
 
         existing = await self._find_reusable_attachment(
             file_hash,

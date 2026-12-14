@@ -9,8 +9,15 @@ from app.core.response import success
 from app.rbac.decorators import public
 from app.schemas.public import PlatformPublicConfig
 from app.schemas.public.platform import StoragePublicConfig
+from app.services.common.public_brand_images import public_brand_image
 
 router = APIRouter(prefix="/platform", tags=["平台公开接口 / Platform Public API"])
+
+
+@router.get("/brand-images/{attachment_id}", summary="公开品牌图片短时预览")
+@public
+async def platform_brand_image(attachment_id: int, db: DbSession):
+    return await public_brand_image(db, attachment_id)
 
 
 @router.get("/config", summary="获取平台公开配置 / Get platform public config")

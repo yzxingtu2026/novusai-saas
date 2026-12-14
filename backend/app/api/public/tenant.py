@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.deps import DbSession
 from app.core.i18n import _
 from app.core.response import success
+from app.exceptions import NotFoundException
 from app.middleware.tenant import get_tenant_context
 from app.rbac.decorators import public
 from app.schemas.public import (
@@ -23,12 +24,22 @@ from app.schemas.public import (
 )
 from app.schemas.public.platform import StoragePublicConfig
 from app.schemas.tenant.domain import TenantDomainCreateRequest
+from app.services.common.public_brand_images import public_brand_image
 from app.utils.config_html_sanitize import (
     sanitize_config_html,
     tenant_legal_html_has_meaningful_body,
 )
 
 router = APIRouter(prefix="/tenant", tags=["企业公开接口 / Tenant Public API"])
+
+
+@router.get("/brand-images/{attachment_id}", summary="公开品牌图片短时预览")
+@public
+async def tenant_brand_image(request: Request, attachment_id: int, db: DbSession):
+    context = get_tenant_context(request)
+    if not context or not context.is_resolved or not context.tenant:
+        raise NotFoundException(message=_("tenant.not_found"))
+    return await public_brand_image(db, attachment_id, tenant_id=context.tenant.id)
 
 
 @router.get(

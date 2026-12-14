@@ -2,7 +2,7 @@
  * Public config API / 公开配置 API
  * Get platform/tenant public config, no auth required / 获取平台/企业公开配置，无需认证
  */
-import { toAttachmentImageUrl } from '#/utils/image';
+import { toAbsoluteApiUrl } from '#/utils/image';
 import { baseRequestClient } from '#/utils/request';
 
 interface HttpResponse<T = unknown> {
@@ -44,13 +44,11 @@ function pickDefined<T, K extends keyof T>(
   return result;
 }
 
-/**
- * Convert attachment ID string to image URL / 将附件 ID 字符串转为图片访问 URL
- * Config stores attachment IDs (e.g. "10"), needs conversion to /api/public/attachments/{id}/image
- */
-function attachmentIdToUrl(idStr: string | undefined): string | undefined {
-  const url = toAttachmentImageUrl(idStr);
-  return url || undefined;
+// Keep a stable entry point in preferences. Each request gets a fresh, scoped preview.
+function brandImageUrl(scope: 'platform'|'tenant', id: string|undefined): string|undefined {
+  const value=String(id??'').trim();
+  if(!/^[1-9]\d{0,9}$/u.test(value)) return undefined;
+  return toAbsoluteApiUrl(`/api/public/${scope}/brand-images/${value}`) || undefined;
 }
 
 // ============================================================
@@ -357,9 +355,9 @@ function transformPlatformConfig(
     brand: {
       siteName: raw.site_name,
       siteDescription: raw.site_description,
-      logo: attachmentIdToUrl(raw.site_logo),
-      logoDark: attachmentIdToUrl(raw.logo_dark),
-      favicon: attachmentIdToUrl(raw.site_favicon),
+      logo: brandImageUrl('platform',raw.site_logo),
+      logoDark: brandImageUrl('platform',raw.logo_dark),
+      favicon: brandImageUrl('platform',raw.site_favicon),
       primaryColor: raw.primary_color,
       copyright: raw.site_copyright,
       icp: raw.site_icp,
@@ -423,10 +421,10 @@ function transformTenantConfig(raw: TenantPublicConfigRaw): TenantPublicConfig {
     brand: {
       siteName: raw.login_title || undefined,
       siteDescription: raw.login_subtitle,
-      logo: attachmentIdToUrl(raw.logo_url),
-      logoDark: attachmentIdToUrl(raw.logo_dark_url),
-      favicon: attachmentIdToUrl(raw.favicon_url),
-      loginBg: attachmentIdToUrl(raw.login_bg),
+      logo: brandImageUrl('tenant',raw.logo_url),
+      logoDark: brandImageUrl('tenant',raw.logo_dark_url),
+      favicon: brandImageUrl('tenant',raw.favicon_url),
+      loginBg: brandImageUrl('tenant',raw.login_bg),
       copyright: raw.footer_copyright,
       icp: raw.icp,
     },

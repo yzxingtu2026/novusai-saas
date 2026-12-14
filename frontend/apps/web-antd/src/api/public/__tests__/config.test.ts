@@ -14,6 +14,7 @@ vi.mock('#/utils/request', () => ({
 }));
 
 vi.mock('#/utils/image', () => ({
+  toAbsoluteApiUrl:(value:string)=>value,
   toAttachmentImageUrl: (value?: string) =>
     value ? `/api/public/attachments/${value}/image` : '',
 }));
@@ -54,10 +55,10 @@ describe('public config api transforms', () => {
 
     expect(result.brand).toEqual({
       copyright: 'Platform Copyright',
-      favicon: '/api/public/attachments/26/image',
+      favicon: '/api/public/platform/brand-images/26',
       icp: 'ICP 123456',
-      logo: '/api/public/attachments/10/image',
-      logoDark: '/api/public/attachments/15/image',
+      logo: '/api/public/platform/brand-images/10',
+      logoDark: '/api/public/platform/brand-images/15',
       primaryColor: undefined,
       siteDescription: 'Platform Description',
       siteName: 'Platform Site',
@@ -107,11 +108,11 @@ describe('public config api transforms', () => {
 
     expect(result.brand).toEqual({
       copyright: 'Tenant Copyright',
-      favicon: '/api/public/attachments/12/image',
+      favicon: '/api/public/tenant/brand-images/12',
       icp: 'ICP 654321',
-      loginBg: '/api/public/attachments/13/image',
-      logo: '/api/public/attachments/11/image',
-      logoDark: '/api/public/attachments/14/image',
+      loginBg: '/api/public/tenant/brand-images/13',
+      logo: '/api/public/tenant/brand-images/11',
+      logoDark: '/api/public/tenant/brand-images/14',
       siteDescription: 'Tenant Subtitle',
       siteName: 'Tenant Site',
     });

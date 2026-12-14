@@ -49,6 +49,13 @@ class TestAttachmentUpload:
 
 
 class TestAttachmentDedupVisibility:
+    @pytest.fixture(autouse=True)
+    def _register_test_driver(self, monkeypatch):
+        # The isolated test process does not load optional S3 plugins.
+        from app.storage import StorageDriver, storage_manager
+
+        monkeypatch.setitem(storage_manager._drivers, "s3", StorageDriver)
+
     @pytest.mark.asyncio
     async def test_tenant_preflight_hash_lookup_scopes_by_visibility(self, mock_db):
         from app.enums.attachment import AttachmentVisibility

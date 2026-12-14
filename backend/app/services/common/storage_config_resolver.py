@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.configs.service import PLATFORM_TENANT_ID, ConfigService
 from app.core.i18n import _
 from app.enums import ErrorCode
+from app.enums.attachment import AttachmentVisibility
 from app.exceptions import BusinessException
 from app.storage import StorageConfig
 
@@ -139,6 +140,22 @@ def _storage_snapshot_matches_config(
         and location.get("bucket") == current_location["bucket"]
         and location.get("prefix") == current_location["prefix"]
     )
+
+
+def resolve_upload_visibility(
+    config: StorageConfig, requested: AttachmentVisibility
+) -> AttachmentVisibility:
+    """Use fixed bucket visibility before dedup, writes and metadata persistence."""
+    from app.storage.manager import storage_manager
+
+    driver = storage_manager.get_driver_class(config.driver)
+    supported = driver.get_supported_visibilities(config) if driver else ()
+    choices = set(supported)
+    if not choices or not choices <= {"private", "public"}:
+        raise BusinessException(message=_("config.storage.driver_not_available"))
+    if len(choices) == 1:
+        return AttachmentVisibility(next(iter(choices)))
+    return requested
 
 
 class StorageConfigResolver:
@@ -484,6 +501,7 @@ class StorageConfigResolver:
 __all__ = [
     "ATTACHMENT_STORAGE_SNAPSHOT_KEY",
     "StorageConfigResolver",
+    "resolve_upload_visibility",
     "build_attachment_storage_snapshot",
     "infer_attachment_storage_scope",
     "merge_attachment_storage_snapshot",
