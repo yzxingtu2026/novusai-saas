@@ -6,5 +6,6 @@
   "plugin.qiniu-kodo.config.bucket": "Bucket",
   "plugin.qiniu-kodo.config.base_url": "HTTPS Download Domain",
   "plugin.qiniu-kodo.config.prefix": "Key Prefix",
-  "plugin.qiniu-kodo.config.is_private": "Private Bucket"
+  "plugin.qiniu-kodo.config.is_private": "Private Bucket",
+  "plugin.qiniu-kodo.config.upload_url": "HTTPS Upload Endpoint"
 }

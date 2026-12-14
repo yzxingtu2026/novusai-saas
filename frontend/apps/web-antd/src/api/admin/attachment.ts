@@ -20,6 +20,11 @@ import {
   checkedPreflight,
   FILE_PREFLIGHT_TIMEOUT_MS,
 } from '#/api/shared/attachment-preflight';
+import {
+  initDirectUploadApi,
+  isDirectUploadUnsupported,
+  uploadDirectObject,
+} from '#/api/shared/attachment-direct-upload';
 import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
 import {
   FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
@@ -523,6 +528,39 @@ export async function smartUploadFile(
         used_bytes: 0,
       };
     }
+  }
+
+  try {
+    const {
+      business_type,
+      business_id,
+      tenant_id = 0,
+      visibility = 'private',
+    } = params;
+    const ticket = await initDirectUploadApi(
+      '/admin/attachments',
+      {
+        filename: file.name,
+        size: file.size,
+        mime_type: file.type,
+        hash: fileHash || undefined,
+        visibility,
+        business_type,
+        business_id,
+      },
+      options,
+      { tenant_id },
+    );
+    const directResult = await uploadDirectObject(ticket, file, {
+      signal: options?.signal,
+      onProgress: onProgress
+        ? (progress) => onProgress({ percent: 5 + Math.round(progress.percent * 0.95) })
+        : undefined,
+    });
+    onProgress?.({ percent: 100 });
+    return directResult as AdminUploadAttachmentResponse;
+  } catch (error) {
+    if (!isDirectUploadUnsupported(error)) throw error;
   }
 
   // ===== Step 3: Actual upload / 第三步：实际上传 =====

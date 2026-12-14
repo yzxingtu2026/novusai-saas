@@ -14,6 +14,11 @@ import {
   checkedPreflight,
   FILE_PREFLIGHT_TIMEOUT_MS,
 } from '#/api/shared/attachment-preflight';
+import {
+  initDirectUploadApi,
+  isDirectUploadUnsupported,
+  uploadDirectObject,
+} from '#/api/shared/attachment-direct-upload';
 import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
 import { FILE_UPLOAD_TIMEOUT_MS } from '#/constants/upload';
 import { downloadBlob } from '#/utils/download';
@@ -204,6 +209,30 @@ export async function smartUploadFile(
         used_bytes: preflight.used_bytes ?? 0,
       };
     }
+  }
+
+  try {
+    const ticket = await initDirectUploadApi(
+      API_PREFIX,
+      {
+        filename: file.name,
+        size: file.size,
+        mime_type: file.type,
+        hash: fileHash || undefined,
+        visibility: params.visibility ?? 'private',
+      },
+      options,
+    );
+    const directResult = await uploadDirectObject(ticket, file, {
+      signal: options?.signal,
+      onProgress: onProgress
+        ? (progress) => onProgress({ percent: 5 + Math.round(progress.percent * 0.95) })
+        : undefined,
+    });
+    onProgress?.({ percent: 100 });
+    return directResult as UploadResult;
+  } catch (error) {
+    if (!isDirectUploadUnsupported(error)) throw error;
   }
 
   // Step 3: normal upload / 第三步：普通上传

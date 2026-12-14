@@ -200,6 +200,33 @@ class AttachmentPreflightRequest(BaseSchema):
     visibility: str = Field("private", description="可见性 (private/public)")
 
 
+class DirectUploadInitRequest(BaseSchema):
+    """浏览器直传授权请求 / Browser direct upload authorization request."""
+
+    filename: str = Field(..., min_length=1, max_length=255)
+    size: int = Field(..., gt=0)
+    mime_type: str | None = Field(None, max_length=100)
+    hash: str | None = Field(None, min_length=10, max_length=128)
+    visibility: str = Field("private")
+    business_type: str | None = Field(None, max_length=50)
+    business_id: int | None = Field(None)
+
+
+class DirectUploadInitResponse(BaseSchema):
+    """短时上传表单 / Short lived upload form."""
+
+    upload_id: str
+    upload_url: str
+    fields: dict[str, str]
+    expires_in: int
+    complete_url: str
+    abort_url: str
+
+
+class DirectUploadActionRequest(BaseSchema):
+    upload_id: str = Field(..., min_length=16, max_length=96)
+
+
 class AttachmentPreflightResponse(BaseSchema):
     """附件预检响应（管理端完整版） / Attachment preflight response (admin full)"""
 

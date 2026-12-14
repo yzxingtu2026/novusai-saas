@@ -13,7 +13,7 @@ import tempfile
 from base64 import urlsafe_b64encode
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, BinaryIO
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import anyio
 import httpx
@@ -97,6 +97,11 @@ class KodoStorageDriver(StorageDriver):
                 "type": "boolean",
                 "title": "plugin.qiniu-kodo.config.is_private",
                 "default": False,
+            },
+            "upload_url": {
+                "type": "string",
+                "title": "plugin.qiniu-kodo.config.upload_url",
+                "description": "HTTPS Qiniu upload endpoint for browser direct uploads",
             },
         },
         "required": ["root_path", "access_key", "secret_key"],
@@ -237,6 +242,58 @@ class KodoStorageDriver(StorageDriver):
             mime_type=final_mime_type,
             driver=self.name,
         )
+
+    async def create_direct_upload_form(
+        self,
+        path: str,
+        *,
+        size: int,
+        mime_type: str | None = None,
+        expires_in: int = 600,
+        metadata: dict | None = None,
+    ) -> dict:
+        """Create a short lived browser form for a single immutable object."""
+        if size <= 0:
+            raise StorageError(data={"reason": "invalid_upload_size"})
+        key = self._key(path)
+        ttl = max(60, min(int(expires_in), 900))
+        final_mime_type = (
+            mime_type or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        )
+
+        def _token() -> str:
+            return self.auth.upload_token(
+                self.bucket_name,
+                key,
+                ttl,
+                {"mimeLimit": final_mime_type, "fsizeLimit": size, "insertOnly": 1},
+            )
+
+        token = await anyio.to_thread.run_sync(_token)
+        upload_url = str(
+            (self.config.options or {}).get("upload_url") or "https://upload.qiniup.com"
+        ).rstrip("/")
+        parsed_upload_url = urlparse(upload_url)
+        if (
+            parsed_upload_url.scheme != "https"
+            or not parsed_upload_url.hostname
+            or not any(
+                parsed_upload_url.hostname.lower() == suffix
+                or parsed_upload_url.hostname.lower().endswith(f".{suffix}")
+                for suffix in ("qiniup.com", "qiniu.com", "qbox.me", "clouddn.com")
+            )
+        ):
+            raise StorageConfigError(data={"reason": "qiniu_upload_endpoint_invalid"})
+        fields = {
+            "key": key,
+            "token": token,
+            "x:size": str(size),
+            "x:visibility": self.get_probe_visibility().value,
+            "mimeType": final_mime_type,
+        }
+        for name, value in (metadata or {}).items():
+            fields[f"x:{name}"] = str(value)
+        return {"upload_url": upload_url, "fields": fields, "expires_in": ttl}
 
     async def get(self, path: str, *, maximum_bytes: int | None = None) -> BinaryIO:
         stream = await self._read_object(path, maximum_bytes=maximum_bytes)
@@ -580,12 +637,16 @@ class KodoStorageDriver(StorageDriver):
         params: ImageProcessParams,
         expires: int = 3600,
         visibility: StorageVisibility | None = None,
+        source_size: int | None = None,
     ) -> str:
         if params.is_empty():
             return await self.get_url(path, expires=expires, visibility=visibility)
 
-        info = await self.get_info(path)
-        if info and info.size > self.MAX_PROCESS_SIZE:
+        size = source_size
+        if size is None:
+            info = await self.get_info(path)
+            size = info.size if info else None
+        if size is not None and size > self.MAX_PROCESS_SIZE:
             return await self.get_url(path, expires=expires, visibility=visibility)
 
         return await self._download_url(

@@ -21,6 +21,11 @@ import {
   FILE_PREFLIGHT_TIMEOUT_MS,
 } from '#/api/shared/attachment-preflight';
 import {
+  initDirectUploadApi,
+  isDirectUploadUnsupported,
+  uploadDirectObject,
+} from '#/api/shared/attachment-direct-upload';
+import {
   transformAttachmentInfo,
   transformStorageQuota,
 } from '#/api/shared/attachment-transform';
@@ -512,6 +517,35 @@ export async function smartUploadFile(
         used_bytes: preflight.used_bytes ?? 0,
       };
     }
+  }
+
+  // Qiniu gets a browser form; other drivers explicitly opt out and retain the
+  // existing application upload path. A real direct upload failure is surfaced.
+  try {
+    const { business_type, business_id, visibility = 'private' } = params;
+    const ticket = await initDirectUploadApi(
+      '/tenant/attachments',
+      {
+        filename: file.name,
+        size: file.size,
+        mime_type: file.type,
+        hash: fileHash || undefined,
+        visibility,
+        business_type,
+        business_id,
+      },
+      options,
+    );
+    const directResult = await uploadDirectObject(ticket, file, {
+      signal: options?.signal,
+      onProgress: onProgress
+        ? (progress) => onProgress({ percent: 5 + Math.round(progress.percent * 0.95) })
+        : undefined,
+    });
+    onProgress?.({ percent: 100 });
+    return directResult as UploadAttachmentResponse;
+  } catch (error) {
+    if (!isDirectUploadUnsupported(error)) throw error;
   }
 
   // ===== Step 3: Actual upload / 第三步：实际上传 =====

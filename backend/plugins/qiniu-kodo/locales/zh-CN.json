@@ -6,5 +6,6 @@
   "plugin.qiniu-kodo.config.bucket": "Bucket",
   "plugin.qiniu-kodo.config.base_url": "HTTPS 下载域名",
   "plugin.qiniu-kodo.config.prefix": "Key 前缀",
-  "plugin.qiniu-kodo.config.is_private": "私有空间"
+  "plugin.qiniu-kodo.config.is_private": "私有空间",
+  "plugin.qiniu-kodo.config.upload_url": "HTTPS 上传节点"
 }

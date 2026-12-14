@@ -167,11 +167,15 @@ class ImageProcessService:
         driver = storage_manager.get_driver(storage_config)
         visibility = effective_read_visibility(storage_config, attachment)
 
+        image_kwargs = (
+            {"source_size": attachment.size} if driver.name == "qiniu-kodo" else {}
+        )
         return await driver.get_image_url(
             attachment.path,
             params,
             expires=expires,
             visibility=visibility,
+            **image_kwargs,
         )
 
     async def get_processed_image(
@@ -243,11 +247,15 @@ class ImageProcessService:
 
         # 云存储原生处理，返回重定向 URL
         if driver.supports_native_image_processing(visibility):
+            image_kwargs = (
+                {"source_size": attachment.size} if driver.name == "qiniu-kodo" else {}
+            )
             url = await driver.get_image_url(
                 attachment.path,
                 params,
                 expires=expires,
                 visibility=visibility,
+                **image_kwargs,
             )
             return url
 

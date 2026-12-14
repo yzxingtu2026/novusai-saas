@@ -46,7 +46,11 @@ from app.schemas.tenant.attachment import (
     BatchUploadResponse,
     ChunkUploadInitResponse,
     ChunkUploadProgressResponse,
+    DirectUploadActionRequest,
+    DirectUploadInitRequest,
+    DirectUploadInitResponse,
 )
+from app.services.common.attachment_direct_upload import DirectUploadService
 from app.services.common.attachment_upload_transaction import (
     attachment_upload_transaction,
 )
@@ -154,6 +158,85 @@ class AdminAttachmentController(GlobalController):
                 used_bytes=0,
             )
             return success(data=resp, message=_("common.success"))
+
+        @router.post("/direct-upload/init", summary="初始化七牛浏览器直传")
+        @action_create("action.attachment.upload")
+        async def init_direct_upload(
+            request: Request,
+            db: DbSession,
+            current_admin: ActiveAdmin,
+            body: DirectUploadInitRequest,
+            tenant_id: int = Query(PLATFORM_TENANT_ID, ge=0),
+        ):
+            service = DirectUploadService(
+                db,
+                tenant_id=tenant_id,
+                actor_id=current_admin.id,
+                platform=True,
+                source=AttachmentSource.PLATFORM_ADMIN,
+            )
+            result = await service.init(
+                filename=body.filename,
+                size=body.size,
+                mime_type=body.mime_type,
+                digest=normalize_attachment_hash(body.hash) if body.hash else None,
+                visibility=AttachmentVisibility(body.visibility),
+                business_type=body.business_type,
+                business_id=body.business_id,
+                complete_url="/admin/attachments/direct-upload/complete",
+                abort_url="/admin/attachments/direct-upload/abort",
+            )
+            return success(
+                data=DirectUploadInitResponse(**result), message=_("common.success")
+            )
+
+        @router.post("/direct-upload/complete", summary="完成七牛浏览器直传")
+        @action_create("action.attachment.upload")
+        async def complete_direct_upload(
+            request: Request,
+            db: DbSession,
+            current_admin: ActiveAdmin,
+            body: DirectUploadActionRequest,
+            tenant_id: int = Query(PLATFORM_TENANT_ID, ge=0),
+        ):
+            async with attachment_upload_transaction(db):
+                service = DirectUploadService(
+                    db,
+                    tenant_id=tenant_id,
+                    actor_id=current_admin.id,
+                    platform=True,
+                    source=AttachmentSource.PLATFORM_ADMIN,
+                )
+                result = await service.complete(body.upload_id)
+                return success(
+                    data=AttachmentUploadResponse(
+                        attachment=AttachmentResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ),
+                        url=result["url"],
+                        used_bytes=0,
+                    ),
+                    message=_("file.upload_success"),
+                )
+
+        @router.post("/direct-upload/abort", summary="取消七牛浏览器直传")
+        @action_create("action.attachment.upload")
+        async def abort_direct_upload(
+            request: Request,
+            db: DbSession,
+            current_admin: ActiveAdmin,
+            body: DirectUploadActionRequest,
+            tenant_id: int = Query(PLATFORM_TENANT_ID, ge=0),
+        ):
+            service = DirectUploadService(
+                db,
+                tenant_id=tenant_id,
+                actor_id=current_admin.id,
+                platform=True,
+                source=AttachmentSource.PLATFORM_ADMIN,
+            )
+            await service.abort(body.upload_id)
+            return success(message=_("common.success"))
 
         # ========== 上传接口 / Upload Endpoints ==========
 
