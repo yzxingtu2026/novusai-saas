@@ -19,43 +19,15 @@ import {
   getTenantPublicConfigApi,
 } from '#/api/public/config';
 import { overridesPreferences } from '#/preferences';
+import { updateBrandHead } from '#/utils/brand-images';
 import { ensureCaptchaPluginReady } from '#/utils/captcha-plugin';
 import { mergeBrandConfig } from '#/utils/public-branding';
 import {
+  isPlatformHostname,
   isUnknownTenantDomainError,
   normalizeDomainHostname,
   shouldRequestTenantPublicConfig,
 } from '#/utils/public-config-domain';
-
-/**
- * Update page head info (Favicon, Meta Description)
- * 更新页面 Head 信息
- */
-function updateHead(brand: BrandConfig) {
-  // Update Favicon / 更新 Favicon
-  if (brand.favicon) {
-    let link = document.querySelector("link[rel~='icon']") as HTMLLinkElement;
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'icon';
-      document.head.append(link);
-    }
-    link.href = brand.favicon;
-  }
-
-  // Update Meta Description / 更新 Meta Description
-  if (brand.siteDescription) {
-    let meta = document.querySelector(
-      "meta[name='description']",
-    ) as HTMLMetaElement;
-    if (!meta) {
-      meta = document.createElement('meta');
-      meta.name = 'description';
-      document.head.append(meta);
-    }
-    meta.content = brand.siteDescription;
-  }
-}
 
 const BRAND_CONFIG_CACHE_KEY = '__applied_brand_config__';
 
@@ -79,7 +51,7 @@ const DEFAULT_BRAND_CONFIG: BrandConfig = {
 function applyBrandConfig(brand: BrandConfig) {
   updatePreferences({
     app: { name: brand.siteName },
-    logo: { source: brand.logo, sourceDark: brand.logoDark },
+    logo: { source: brand.logo ?? '', sourceDark: brand.logoDark ?? '' },
     copyright: {
       companyName: brand.copyright,
       companySiteLink: '',
@@ -103,7 +75,7 @@ function applyBrandConfig(brand: BrandConfig) {
     localStorage.setItem(BRAND_CONFIG_CACHE_KEY, brandSnapshot);
   }
 
-  updateHead(brand);
+  updateBrandHead(brand);
 }
 
 function resetHead(): void {
@@ -525,20 +497,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
         return;
       }
 
-      const runtimeDomains =
-        import.meta.env.PROD && typeof window !== 'undefined'
-          ? window._VBEN_ADMIN_PRO_APP_CONF_?.VITE_PLATFORM_DOMAINS
-          : undefined;
-      const envDomains = (
-        runtimeDomains ??
-        import.meta.env.VITE_PLATFORM_DOMAINS ??
-        ''
-      )
-        .split(',')
-        .map((domain: string) => normalizeDomainHostname(domain))
-        .filter(Boolean);
-
-      if (hostname && envDomains.includes(hostname)) {
+      if (isPlatformHostname(hostname)) {
         this.isDomainTenantDomain = false;
         this.isDomainDetected = true;
         return;
@@ -548,13 +507,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
         applyBrand: false,
       });
       if (!platformConfig) return;
-
-      if (
-        hostname &&
-        platformConfig.platformDomains
-          .map((domain) => normalizeDomainHostname(domain))
-          .includes(hostname)
-      ) {
+      if (isPlatformHostname(hostname, platformConfig.platformDomains)) {
         this.isDomainTenantDomain = false;
         this.isDomainDetected = true;
         applyBrandConfig(platformConfig.brand);

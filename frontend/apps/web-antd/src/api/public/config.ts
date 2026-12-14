@@ -2,7 +2,12 @@
  * Public config API / 公开配置 API
  * Get platform/tenant public config, no auth required / 获取平台/企业公开配置，无需认证
  */
-import { toAbsoluteApiUrl } from '#/utils/image';
+import { brandImageUrl, showLoadingBrand } from '#/utils/brand-images';
+import { mergeBrandConfig } from '#/utils/public-branding';
+import {
+  isPlatformHostname,
+  normalizeDomainHostname,
+} from '#/utils/public-config-domain';
 import { baseRequestClient } from '#/utils/request';
 
 interface HttpResponse<T = unknown> {
@@ -42,13 +47,6 @@ function pickDefined<T, K extends keyof T>(
     }
   }
   return result;
-}
-
-// Keep a stable entry point in preferences. Each request gets a fresh, scoped preview.
-function brandImageUrl(scope: 'platform'|'tenant', id: string|undefined): string|undefined {
-  const value=String(id??'').trim();
-  if(!/^[1-9]\d{0,9}$/u.test(value)) return undefined;
-  return toAbsoluteApiUrl(`/api/public/${scope}/brand-images/${value}`) || undefined;
 }
 
 // ============================================================
@@ -503,12 +501,42 @@ interface HttpResponse<T> {
   message: string;
 }
 
+// One document, one handoff to the normal store. A later settings refresh always
+// makes a new request. Never display a cached identity or cache a signed URL.
+let startupPlatform: Promise<PlatformPublicConfig> | undefined;
+let startupTenant: Promise<TenantPublicConfig> | undefined;
+
+export async function preloadPublicBrand() {
+  const hostname = normalizeDomainHostname(window.location.hostname);
+  if (!hostname) return;
+  startupPlatform = requestPlatformConfig();
+  const platform = await startupPlatform;
+  if (
+    isPlatformHostname(hostname) ||
+    isPlatformHostname(hostname, platform.platformDomains)
+  ) {
+    showLoadingBrand(platform.brand);
+    return;
+  }
+
+  // Platform defaults may only be shown once the tenant is positively identified.
+  startupTenant = requestTenantConfig();
+  const tenant = await startupTenant;
+  showLoadingBrand(mergeBrandConfig(platform.brand, tenant.brand));
+}
+
 /**
  * Get platform public config / 获取平台公开配置
  * GET /api/public/platform/config
  * No auth required / 无需认证
  */
 export async function getPlatformPublicConfigApi(): Promise<PlatformPublicConfig> {
+  const pending = startupPlatform;
+  startupPlatform = undefined;
+  return pending ?? requestPlatformConfig();
+}
+
+async function requestPlatformConfig(): Promise<PlatformPublicConfig> {
   // baseRequestClient has no interceptor, returns raw AxiosResponse / 无拦截器，原始 Axios 响应
   // AxiosResponse.data = HttpResponse { code, message, data } / data 为统一包装体
   const response = await baseRequestClient.get<
@@ -530,6 +558,12 @@ export async function getPlatformPublicConfigApi(): Promise<PlatformPublicConfig
  * No auth required, tenant auto-detected by domain middleware / 无需认证，自动识别企业
  */
 export async function getTenantPublicConfigApi(): Promise<TenantPublicConfig> {
+  const pending = startupTenant;
+  startupTenant = undefined;
+  return pending ?? requestTenantConfig();
+}
+
+async function requestTenantConfig(): Promise<TenantPublicConfig> {
   const response = await baseRequestClient.get<
     HttpResponse<TenantPublicConfigRaw>
   >('/api/public/tenant/config');

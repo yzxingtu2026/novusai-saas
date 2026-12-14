@@ -100,6 +100,8 @@ async function bootstrap(namespace: string) {
 
   // 配置路由及路由守卫 / router + navigation guards
   app.use(router);
+  // Keep the neutral/verified splash until the initial guard has replaced cached preferences.
+  const initialRoute = router.isReady().catch(() => undefined);
   app.onUnmount(trackSharedSessionRefresh());
 
   // 配置Motion插件
@@ -107,6 +109,7 @@ async function bootstrap(namespace: string) {
   app.use(MotionPlugin);
 
   // 动态更新标题 / document title from route meta
+  await initialRoute;
   setupDocumentTitleSync({
     appName: () => preferences.app.name,
     dynamicTitle: () => preferences.app.dynamicTitle,

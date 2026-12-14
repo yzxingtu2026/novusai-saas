@@ -37,10 +37,13 @@ onMounted(async () => {
 const isTenantDomain = computed(() => publicConfigStore.isDomainTenantDomain);
 
 const siteLogo = computed(() => {
-  if (isTenantDomain.value) {
-    return publicConfigStore.tenantBrand?.logo || preferences.logo.source || '';
-  }
-  return preferences.logo.source || '';
+  const brand = isTenantDomain.value
+    ? publicConfigStore.tenantBrand
+    : publicConfigStore.platformBrand;
+  const darkLogo = brand?.logoDark || preferences.logo.sourceDark;
+  return (
+    (isDark.value && darkLogo) || brand?.logo || preferences.logo.source || ''
+  );
 });
 
 const siteName = computed(() => {

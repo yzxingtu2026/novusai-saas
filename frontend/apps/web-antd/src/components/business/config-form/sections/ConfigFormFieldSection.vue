@@ -166,6 +166,11 @@ function updateJson(val: string) {
   <ConfigImagePicker
     v-else-if="config.value_type === 'image'"
     :model-value="fieldApi.getImageValue(config.key)"
+    :saved-key="
+      String(config.value ?? '') === fieldApi.getImageValue(config.key)
+        ? config.key
+        : undefined
+    "
     @update:model-value="(val) => fieldApi.setImageValue(config.key, val)"
   />
 

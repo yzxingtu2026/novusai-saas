@@ -48,3 +48,23 @@ export function shouldRequestTenantPublicConfig(
 ): boolean {
   return isDomainDetected && isDomainTenantDomain === true;
 }
+
+/** Exact host matches only. Neither DNS nor a tenant suffix proves ownership. */
+export function isPlatformHostname(
+  hostname: string,
+  domains?: string[],
+): boolean {
+  const runtimeDomains =
+    import.meta.env.PROD && typeof window !== 'undefined'
+      ? window._VBEN_ADMIN_PRO_APP_CONF_?.VITE_PLATFORM_DOMAINS
+      : undefined;
+  const configured =
+    runtimeDomains ?? import.meta.env.VITE_PLATFORM_DOMAINS ?? '';
+  const candidates = domains ?? configured.split(',');
+  return Boolean(
+    hostname &&
+    candidates.some(
+      (domain: string) => normalizeDomainHostname(domain) === hostname,
+    ),
+  );
+}

@@ -219,7 +219,7 @@ function setupAccessGuard(router: Router) {
     );
 
     // 首次访问时加载对应端的公开配置（品牌、验证码等） / load public config per endpoint
-    if (currentEndpoint === 'admin') {
+    if (currentEndpoint === 'admin' || isPlatformDomain) {
       if (!publicConfigStore.platformConfigLoaded) {
         // 平台端：加载平台公开配置 / admin: platform public config
         await Promise.all([

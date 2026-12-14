@@ -1,4 +1,4 @@
-import { initPreferences } from '@vben/preferences';
+import { initPreferences, updatePreferences } from '@vben/preferences';
 import { unmountGlobalLoading } from '@vben/utils';
 
 import { overridesPreferences } from './preferences';
@@ -22,6 +22,21 @@ async function initApplication() {
     namespace,
     overrides: overridesPreferences,
   });
+
+  // Persisted preferences can belong to a previous brand. A failed config
+  // request must leave the host visible without reviving old images.
+  updatePreferences({
+    app: { name: window.location.hostname },
+    logo: { source: '', sourceDark: '' },
+    copyright: { companyName: '', companySiteLink: '', icp: '' },
+  });
+
+  // Overlap domain detection with the app bundle. The router owns errors and retries.
+  if (import.meta.env.PROD) {
+    void import('./api/public/config')
+      .then(({ preloadPublicBrand }) => preloadPublicBrand())
+      .catch(() => undefined);
+  }
 
   // 启动应用并挂载 / Start app and mount Vue
   const { bootstrap } = await import('./bootstrap');

@@ -25,78 +25,35 @@
     transition: all 0.6s ease-out;
   }
 
-  .loading-icon {
-    width: 120px;
-    height: 60px;
+  #__app-loading__ img {
+    max-width: min(180px, 50vw);
+    max-height: 88px;
+    object-fit: contain;
   }
 
-  .loading-icon svg {
-    width: 100%;
-    height: 100%;
-    display: block;
+  #__app-loading__ img[hidden] + span {
+    width: 28px;
+    height: 28px;
+    border: 3px solid #94a3b840;
+    border-top-color: #94a3b8;
+    border-radius: 50%;
+    animation: app-loading-spin 0.9s linear infinite;
   }
 
-  .inf-strand {
-    fill: none;
-    stroke: url(#novus-grad);
-    stroke-width: 8;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .inf-eraser {
-    fill: none;
-    stroke: #ffffff;
-    stroke-width: 12;
-    stroke-linecap: butt;
-  }
-
-  .dark .inf-eraser {
-    stroke: #0a0e1a;
-  }
-
-  @keyframes fade-pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.4;
+  @keyframes app-loading-spin {
+    to {
+      transform: rotate(360deg);
     }
   }
 
-  .loading-icon {
-    animation: fade-pulse 2.5s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    #__app-loading__ img[hidden] + span {
+      animation: none;
+    }
   }
 </style>
 
-<div id="__app-loading__">
-  <div class="loading-icon">
-    <svg viewBox="0 0 100 50">
-      <defs>
-        <linearGradient
-          id="novus-grad"
-          gradientUnits="userSpaceOnUse"
-          x1="12"
-          y1="25"
-          x2="88"
-          y2="25"
-        >
-          <stop offset="0%" stop-color="#FF6B35" />
-          <stop offset="33%" stop-color="#FF2D87" />
-          <stop offset="66%" stop-color="#9333EA" />
-          <stop offset="100%" stop-color="#38BDF8" />
-        </linearGradient>
-      </defs>
-      <!-- Layer 1: Full infinity path (behind) -->
-      <path
-        class="inf-strand"
-        d="M 27 40 C 45 40 55 10 73 10 A 15 15 0 1 1 73 40 C 55 40 45 10 27 10 A 15 15 0 1 0 27 40 Z"
-      />
-      <!-- Layer 2: Eraser - background-colored stroke to create gap -->
-      <path class="inf-eraser" d="M 35 12 C 46 17 54 33 65 38" />
-      <!-- Layer 3: The "over" diagonal drawn on top -->
-      <path class="inf-strand" d="M 27 10 C 45 10 55 40 73 40" />
-    </svg>
-  </div>
+<div id="__app-loading__" role="status" aria-busy="true">
+  <img hidden alt="" />
+  <span aria-hidden="true"></span>
 </div>
