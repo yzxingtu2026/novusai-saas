@@ -273,3 +273,35 @@ async def test_brand_legacy_origin_must_be_known_and_match(monkeypatch):
     record.base_url = config.base_url
     matched = await resolver.resolve_for_attachment_record(record, strict_scope=True)
     assert matched.base_url == record.base_url and record.meta == {}
+
+
+@pytest.mark.asyncio
+async def test_public_defaults_do_not_shadow_a_tenant_favicon():
+    original = {"site_logo": "11", "logo_dark": "22", "site_name": "Fixture"}
+    db = AsyncMock()
+    db.scalars.return_value = [
+        SimpleNamespace(
+            id=11,
+            tenant_id=0,
+            is_deleted=False,
+            status="active",
+            visibility="private",
+            mime_type="image/png",
+            business_type=None,
+        ),
+        SimpleNamespace(
+            id=22,
+            tenant_id=4,
+            is_deleted=False,
+            status="active",
+            visibility="private",
+            mime_type="image/png",
+            business_type=None,
+        ),
+    ]
+    filtered = await brand.public_platform_brand_config(db, original)
+    assert filtered == {"site_logo": "11", "logo_dark": "", "site_name": "Fixture"}
+    assert original["logo_dark"] == "22"
+    assert brand._owner(22, 4, {"tenant_favicon": "22"}, original) == 4
+    with pytest.raises(NotFoundException):
+        brand._owner(22, 5, {}, filtered)

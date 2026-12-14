@@ -1,6 +1,7 @@
 """Short-lived guest previews for the active public brand only."""
 
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.configs.service import PLATFORM_TENANT_ID, ConfigService
@@ -33,18 +34,70 @@ _IMAGE_TYPES = {
 }
 
 
+def _usable_image(attachment: Attachment, owner_id: int) -> bool:
+    return (
+        attachment.tenant_id == owner_id
+        and not attachment.is_deleted
+        and attachment.status == "active"
+        and attachment.visibility in {"public", "private"}
+        and (attachment.mime_type or "").partition(";")[0].strip().lower()
+        in _IMAGE_TYPES
+        and attachment.business_type
+        not in {"design_asset", "design_export", "design_font"}
+    )
+
+
+async def public_platform_brand_config(db: AsyncSession, config: dict) -> dict:
+    """Omit unusable platform images from public responses without changing saved settings."""
+    slots = {
+        key: str(config[key]).strip()
+        for _, key in _BRAND_SLOTS
+        if key and config.get(key)
+    }
+    ids = {
+        int(value)
+        for value in slots.values()
+        if value.isascii()
+        and value.isdigit()
+        and len(value) <= 10
+        and 0 < int(value) <= 2_147_483_647
+    }
+    if not ids:
+        return config
+    images = await db.scalars(
+        select(Attachment).where(
+            Attachment.tenant_id == PLATFORM_TENANT_ID, Attachment.id.in_(ids)
+        )
+    )
+    allowed = {str(row.id) for row in images if _usable_image(row, PLATFORM_TENANT_ID)}
+    # A group may be cached. Do not mutate the shared configuration.
+    return {
+        **config,
+        **{
+            key: ""
+            for key, value in slots.items()
+            if value.isdecimal() and value not in allowed
+        },
+    }
+
+
 def _owner(
     attachment_id: int, tenant_id: int | None, tenant: dict, platform: dict
 ) -> int:
-    for key, fallback in _BRAND_SLOTS:
-        configured = tenant.get(key)
-        if configured:
-            if str(configured).strip() == str(attachment_id) and tenant_id:
-                return tenant_id
-        elif fallback and str(platform.get(fallback) or "").strip() == str(
-            attachment_id
-        ):
-            return PLATFORM_TENANT_ID
+    # Check all explicit tenant slots first. An older platform default can
+    # point to the same ID as a later slot (for example, the tenant favicon).
+    if tenant_id and any(
+        str(tenant.get(key) or "").strip() == str(attachment_id)
+        for key, _ in _BRAND_SLOTS
+    ):
+        return tenant_id
+    if any(
+        not tenant.get(key)
+        and fallback
+        and str(platform.get(fallback) or "").strip() == str(attachment_id)
+        for key, fallback in _BRAND_SLOTS
+    ):
+        return PLATFORM_TENANT_ID
     raise NotFoundException(message=_("error.common.not_found"))
 
 
@@ -91,15 +144,7 @@ async def public_brand_image(
     owner_id = _owner(attachment_id, tenant_id, tenant, platform)
     service = AttachmentDownloadService(db)
     attachment = await service.get_attachment(attachment_id)
-    if (
-        attachment.tenant_id != owner_id
-        or attachment.is_deleted
-        or attachment.status != "active"
-        or attachment.visibility not in {"public", "private"}
-        or (attachment.mime_type or "").partition(";")[0].strip().lower()
-        not in _IMAGE_TYPES
-        or attachment.business_type in {"design_asset", "design_export", "design_font"}
-    ):
+    if not _usable_image(attachment, owner_id):
         raise NotFoundException(message=_("error.common.not_found"))
     if attachment.driver == "qiniu-kodo":
         url = await _qiniu_brand_url(db, attachment)

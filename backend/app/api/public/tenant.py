@@ -24,7 +24,10 @@ from app.schemas.public import (
 )
 from app.schemas.public.platform import StoragePublicConfig
 from app.schemas.tenant.domain import TenantDomainCreateRequest
-from app.services.common.public_brand_images import public_brand_image
+from app.services.common.public_brand_images import (
+    public_brand_image,
+    public_platform_brand_config,
+)
 from app.utils.config_html_sanitize import (
     sanitize_config_html,
     tenant_legal_html_has_meaningful_body,
@@ -110,6 +113,9 @@ async def get_tenant_public_config(request: Request, db: DbSession):
     # 加载平台品牌配置（用于企业未设置时的 fallback） / Load platform brand config (fallback when tenant not configured)
     platform_general_config = await config_service.get_platform_configs_by_group(
         group_code="platform_general",
+    )
+    platform_general_config = await public_platform_brand_config(
+        db, platform_general_config
     )
 
     # 确定存储配置：如果企业使用平台托管存储，则使用平台的配置 / Determine storage config: use platform config if tenant uses platform-managed storage

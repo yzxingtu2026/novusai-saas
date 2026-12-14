@@ -9,7 +9,10 @@ from app.core.response import success
 from app.rbac.decorators import public
 from app.schemas.public import PlatformPublicConfig
 from app.schemas.public.platform import StoragePublicConfig
-from app.services.common.public_brand_images import public_brand_image
+from app.services.common.public_brand_images import (
+    public_brand_image,
+    public_platform_brand_config,
+)
 
 router = APIRouter(prefix="/platform", tags=["平台公开接口 / Platform Public API"])
 
@@ -27,6 +30,7 @@ async def get_platform_public_config(db: DbSession):
     general_config = await config_service.get_platform_configs_by_group(
         group_code="platform_general",
     )
+    general_config = await public_platform_brand_config(db, general_config)
     domain_config = await config_service.get_platform_configs_by_group(
         group_code="platform_domain",
     )
