@@ -114,10 +114,36 @@ defineExpose({
   <Modal
     :title="$t('shared.filePicker.title')"
     :footer="multiple"
-    footer-class="justify-between gap-2 px-4 py-3"
+    header-class="shrink-0 !pr-20"
+    content-class="min-h-0 overflow-y-auto"
+    footer-class="shrink-0 justify-between gap-2 px-4 py-3"
     :fullscreen-button="true"
     class="w-[1100px] max-w-[95vw]"
   >
+    <template #title>
+      <div class="flex min-w-0 items-center gap-2">
+        <span class="min-w-0 truncate" :title="$t('shared.filePicker.title')">
+          {{ $t('shared.filePicker.title') }}
+        </span>
+        <Button
+          v-if="multiple"
+          type="primary"
+          size="small"
+          class="shrink-0"
+          :disabled="selectedIds.size === 0"
+          @mousedown.stop
+          @click.stop="handleConfirm"
+        >
+          <span class="max-[380px]:hidden">
+            {{ $t('shared.filePicker.confirmSelection') }}
+          </span>
+          <span class="hidden max-[380px]:inline">
+            {{ $t('shared.filePicker.confirmSelectionShort') }}
+          </span>
+          <span v-if="selectedIds.size > 0"> ({{ selectedIds.size }})</span>
+        </Button>
+      </div>
+    </template>
     <div
       class="relative flex min-h-[520px] flex-col"
       @dragenter.prevent="onModalDragEnter"
@@ -676,7 +702,7 @@ defineExpose({
           :disabled="selectedIds.size === 0"
           @click="handleConfirm"
         >
-          {{ $t('shared.common.select') }}
+          {{ $t('shared.filePicker.confirmSelection') }}
         </Button>
       </div>
     </template>

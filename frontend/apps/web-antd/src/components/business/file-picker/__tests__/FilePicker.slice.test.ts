@@ -23,6 +23,10 @@ type UploadTask = {
 const ModalStub = defineComponent({
   name: 'ModalStub',
   props: {
+    contentClass: {
+      default: '',
+      type: String,
+    },
     footer: Boolean,
     footerClass: {
       default: '',
@@ -32,11 +36,24 @@ const ModalStub = defineComponent({
       default: '',
       type: String,
     },
+    headerClass: {
+      default: '',
+      type: String,
+    },
   },
   setup(props, { slots }) {
     return () =>
       h('div', { 'data-testid': 'modal' }, [
-        h('div', { 'data-testid': 'modal-content' }, slots.default?.()),
+        h(
+          'div',
+          { 'data-testid': 'modal-header', class: props.headerClass },
+          slots.title?.() ?? props.title,
+        ),
+        h(
+          'div',
+          { 'data-testid': 'modal-content', class: props.contentClass },
+          slots.default?.(),
+        ),
         ...(props.footer
           ? [
               h(
@@ -364,7 +381,7 @@ describe('filePicker shell slice', () => {
   });
 
   it('keeps the multi-select actions outside a long scrolling grid', async () => {
-    const files = Array.from({ length: 18 }, (_, index) => ({
+    const files = Array.from({ length: 19 }, (_, index) => ({
       id: index + 1,
       name: `file-${index + 1}.txt`,
       size: 128,
@@ -379,15 +396,21 @@ describe('filePicker shell slice', () => {
     });
 
     const wrapper = mountFilePicker({ props: { multiple: true } });
+    const header = wrapper.get('[data-testid="modal-header"]');
     const content = wrapper.get('[data-testid="modal-content"]');
     const footer = wrapper.get('[data-testid="modal-footer"]');
 
+    expect(header.classes()).toContain('shrink-0');
+    expect(header.classes()).toContain('!pr-20');
+    expect(content.classes()).toContain('min-h-0');
+    expect(content.classes()).toContain('overflow-y-auto');
     expect(content.element.nextElementSibling).toBe(footer.element);
-    expect(content.findAll('[data-xs]')).toHaveLength(18);
-    expect(content.find('[title="file-18.txt"]').exists()).toBe(true);
+    expect(content.findAll('[data-xs]')).toHaveLength(19);
+    expect(content.find('[title="file-19.txt"]').exists()).toBe(true);
     expect(content.find('[data-testid="pagination"]').exists()).toBe(true);
     expect(content.text()).not.toContain('shared.common.cancel');
     expect(footer.classes()).toContain('justify-between');
+    expect(footer.classes()).toContain('shrink-0');
     expect(footer.text()).toContain('shared.filePicker.selectedCount');
 
     content.element.scrollTop = 500;
@@ -396,12 +419,12 @@ describe('filePicker shell slice', () => {
     expect(content.element.scrollTop).toBe(500);
     expect(content.element.nextElementSibling).toBe(footer.element);
     expect(footer.text()).toContain('shared.common.cancel');
-    expect(footer.text()).toContain('shared.common.select');
+    expect(footer.text()).toContain('shared.filePicker.confirmSelection');
 
     coreState.current.viewMode.value = 'list';
     await nextTick();
     expect(content.findAll('[data-xs]')).toHaveLength(0);
-    expect(content.find('[title="file-18.txt"]').exists()).toBe(true);
+    expect(content.find('[title="file-19.txt"]').exists()).toBe(true);
     expect(footer.element).toBe(content.element.nextElementSibling);
 
     const [cancel, confirm] = footer.findAll('button');
@@ -412,7 +435,36 @@ describe('filePicker shell slice', () => {
     expect(coreState.current.handleConfirm).toHaveBeenCalledOnce();
   });
 
-  it('keeps actions available in an empty multi-select list and hides them in single-select mode', () => {
+  it('shares selection state and one submit handler between header and footer', async () => {
+    const selectedIds = ref(new Set<number>());
+    coreState.current = createCoreState({ selectedIds });
+    const wrapper = mountFilePicker({ props: { multiple: true } });
+    const header = wrapper.get('[data-testid="modal-header"]');
+    const footer = wrapper.get('[data-testid="modal-footer"]');
+    const topConfirm = header.get('button');
+    const bottomConfirm = footer.findAll('button')[1];
+    if (!bottomConfirm) throw new Error('Expected footer confirmation');
+
+    expect(topConfirm.attributes('disabled')).toBeDefined();
+    expect(bottomConfirm.attributes('disabled')).toBeDefined();
+    expect(header.text()).not.toContain('(2)');
+    await topConfirm.trigger('click');
+    expect(coreState.current.handleConfirm).not.toHaveBeenCalled();
+
+    selectedIds.value = new Set([1, 2]);
+    await nextTick();
+    expect(topConfirm.attributes('disabled')).toBeUndefined();
+    expect(bottomConfirm.attributes('disabled')).toBeUndefined();
+    expect(header.text()).toContain('(2)');
+    expect(footer.text()).toContain('shared.filePicker.selectedCount');
+
+    await topConfirm.trigger('click');
+    expect(coreState.current.handleConfirm).toHaveBeenCalledOnce();
+    await bottomConfirm.trigger('click');
+    expect(coreState.current.handleConfirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps actions available in an empty multi-select list and selects immediately in single-select mode', async () => {
     const multiple = mountFilePicker({ props: { multiple: true } });
     const footer = multiple.get('[data-testid="modal-footer"]');
     expect(multiple.get('[data-testid="modal-content"]').text()).toContain(
@@ -422,6 +474,24 @@ describe('filePicker shell slice', () => {
 
     const single = mountFilePicker();
     expect(single.find('[data-testid="modal-footer"]').exists()).toBe(false);
+    expect(single.find('[data-testid="modal-header"] button').exists()).toBe(
+      false,
+    );
+
+    const file = {
+      id: 1,
+      name: 'single.txt',
+      size: 128,
+      visibility: 'private' as const,
+      status: 'active',
+      createdAt: '2026-01-01',
+    };
+    coreState.current.files.value = [file];
+    await nextTick();
+    await single.get('[title="single.txt"]').trigger('click');
+    expect(coreState.current.handleFileClick).toHaveBeenCalledOnce();
+    expect(coreState.current.handleFileClick).toHaveBeenCalledWith(file);
+    expect(coreState.current.handleConfirm).not.toHaveBeenCalled();
   });
 
   it('toggles drag overlay visibility from isDragOver', async () => {
@@ -614,8 +684,11 @@ describe('filePicker shell slice', () => {
 
     const getConfirmButton = () =>
       wrapper
+        .get('[data-testid="modal-footer"]')
         .findAll('button')
-        .find((button) => button.text().includes('shared.common.select'));
+        .find((button) =>
+          button.text().includes('shared.filePicker.confirmSelection'),
+        );
 
     const confirmButton = getConfirmButton();
     if (!confirmButton) {
