@@ -3,7 +3,7 @@ import type { GenerateResultPayload } from '../composables/use-codegen-builder-w
 
 import type { CodegenVersionItem } from '#/api/admin/codegen';
 
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
@@ -18,6 +18,7 @@ import {
   Tooltip,
 } from 'ant-design-vue';
 
+import { FilePicker } from '#/components/business/file-picker';
 import { formatDate } from '#/utils/common';
 
 const props = defineProps<{
@@ -32,7 +33,7 @@ const props = defineProps<{
   isVersionLoading: boolean;
   lastResult: GenerateResultPayload | null;
   onConfirmImportYaml: () => Promise<void> | void;
-  onImportYamlFile: (event: Event) => void;
+  onImportYamlFile: (files: File[]) => void;
   onPreviewVersion: (version: CodegenVersionItem) => Promise<void> | void;
   onRestoreVersion: (version: CodegenVersionItem) => Promise<void> | void;
   openPreviewFromResult: () => void;
@@ -53,6 +54,8 @@ const emit = defineEmits<{
   'update:versionHistoryVisible': [value: boolean];
   'update:versionPreviewVisible': [value: boolean];
 }>();
+
+const yamlPicker = ref<InstanceType<typeof FilePicker> | null>(null);
 
 const importYamlOpen = computed({
   get: () => props.importYamlVisible,
@@ -96,20 +99,23 @@ const resultModalOpen = computed({
         :rows="12"
         class="font-mono text-sm"
       />
-      <label
-        class="inline-flex cursor-pointer items-center gap-1 text-sm text-muted-foreground underline"
+      <button
+        type="button"
+        class="inline-flex items-center gap-1 text-sm text-muted-foreground underline"
+        @click="yamlPicker?.open()"
       >
-        <input
-          type="file"
-          accept=".yaml,.yml"
-          class="sr-only"
-          @change="onImportYamlFile"
-        />
         <IconifyIcon icon="lucide:upload" class="size-4" />
         <span>{{
           $t('admin.system.codegen.builder.importYamlSelectFile')
         }}</span>
-      </label>
+      </button>
+      <FilePicker
+        ref="yamlPicker"
+        local-only
+        accept=".yaml,.yml"
+        :max-file-size="Number.MAX_SAFE_INTEGER"
+        @local-select="onImportYamlFile"
+      />
     </div>
   </Modal>
 

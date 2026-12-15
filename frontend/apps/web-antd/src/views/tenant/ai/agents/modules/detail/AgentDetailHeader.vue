@@ -1,13 +1,14 @@
 <script lang="ts" setup>
 import type { AgentInfo } from '#/api/tenant/agents';
+import type { AttachmentInfo } from '#/types/attachment';
 
 import { computed, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
-import { Button, message, Spin, Tag, Upload } from 'ant-design-vue';
+import { Button, Spin, Tag } from 'ant-design-vue';
 
-import { smartUploadFile } from '#/api/tenant/attachment';
+import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
 import { showRequestError } from '#/utils/error-helpers';
 import { toAvatarDisplayUrl } from '#/utils/image';
@@ -35,6 +36,7 @@ const props = defineProps<{
 }>();
 
 const avatarUploading = ref(false);
+const avatarPicker = ref<InstanceType<typeof FilePicker> | null>(null);
 
 const avatarDisplayUrl = computed(() => {
   const val = props.agent.avatar;
@@ -65,31 +67,11 @@ function getExecutionModeIcon(mode: string): string {
   }
 }
 
-function beforeAvatarUpload(file: File) {
-  const isImage = file.type.startsWith('image/');
-  if (!isImage) {
-    message.error($t('tenant.profile.messages.avatarTypeError'));
-    return false;
-  }
-  const isLt2M = file.size / 1024 / 1024 < 2;
-  if (!isLt2M) {
-    message.error($t('tenant.profile.messages.avatarSizeError'));
-    return false;
-  }
-  void handleAvatarUpload(file);
-  return false;
-}
-
-async function handleAvatarUpload(file: File) {
+async function handleAvatarSelect(files: AttachmentInfo[]) {
+  const attachmentId = String(files[0]?.id ?? '');
+  if (!attachmentId) return;
   avatarUploading.value = true;
   try {
-    const result = await smartUploadFile({
-      file,
-      visibility: 'public',
-      business_type: 'avatar',
-    });
-    const attachmentId = String(result.attachment?.id || '');
-    if (!attachmentId) throw new Error('Upload failed');
     await props.onSaveFields({ avatar: attachmentId });
   } catch (error) {
     showRequestError(error, 'shared.common.uploadFailed');
@@ -144,12 +126,10 @@ async function removeAvatar() {
 
       <div class="flex items-start gap-5">
         <div class="group relative shrink-0">
-          <Upload
+          <div
             v-if="isTenantOwned"
-            :show-upload-list="false"
-            :before-upload="beforeAvatarUpload"
+            @click="avatarPicker?.open()"
             :aria-label="$t('tenant.ai.agent.detail.uploadAvatar')"
-            accept="image/*"
           >
             <div
               class="relative flex size-16 cursor-pointer items-center justify-center overflow-hidden rounded-2xl text-2xl font-bold shadow-sm ring-2 ring-offset-2 ring-offset-card"
@@ -179,7 +159,7 @@ async function removeAvatar() {
                 />
               </div>
             </div>
-          </Upload>
+          </div>
           <div
             v-else
             class="flex size-16 items-center justify-center overflow-hidden rounded-2xl text-2xl font-bold shadow-sm ring-2 ring-offset-2 ring-offset-card"
@@ -197,6 +177,17 @@ async function removeAvatar() {
             />
             <span v-else>{{ avatarInitial }}</span>
           </div>
+          <FilePicker
+            ref="avatarPicker"
+            endpoint="tenant"
+            accept="image/*"
+            image-only
+            business-type="avatar"
+            visibility="public"
+            selection-visibility="public"
+            :max-file-size="2 * 1024 * 1024"
+            @select="handleAvatarSelect"
+          />
           <button
             v-if="isTenantOwned && avatarDisplayUrl && !avatarUploading"
             class="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-destructive text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100"

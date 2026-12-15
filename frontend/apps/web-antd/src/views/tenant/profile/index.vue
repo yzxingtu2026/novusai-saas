@@ -4,6 +4,8 @@
  *
  * 现代化布局：顶部 Hero 区域（头像+基本信息） + 下方 Tab 内容
  */
+import type { AttachmentInfo } from '#/types/attachment';
+
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 
@@ -11,24 +13,15 @@ import { Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
-import {
-  Button,
-  Card,
-  Form,
-  Input,
-  message,
-  Spin,
-  Tabs,
-  Upload,
-} from 'ant-design-vue';
+import { Button, Card, Form, Input, message, Spin, Tabs } from 'ant-design-vue';
 
 import { getTenantAdminIdentityDetailApi } from '#/api/tenant/admins';
-import { smartUploadFile } from '#/api/tenant/attachment';
 import {
   getTenantAdminInfoApi,
   tenantChangePasswordApi,
   updateTenantProfileApi,
 } from '#/api/tenant/auth';
+import { FilePicker } from '#/components/business/file-picker';
 import { IdentityDisplay } from '#/components/business/identity-display';
 import WeComSecurity from '#/components/business/wecom-login/WeComSecurity.vue';
 import { $t } from '#/locales';
@@ -41,6 +34,7 @@ const userStore = useUserStore();
 const loading = ref(false);
 const saving = ref(false);
 const avatarUploading = ref(false);
+const avatarPicker = ref<InstanceType<typeof FilePicker> | null>(null);
 const activeTab = ref(
   useRoute().query.tab === 'password' ? 'password' : 'basic',
 );
@@ -220,16 +214,11 @@ async function handleChangePassword() {
   }
 }
 
-async function handleAvatarUpload(file: File) {
+async function handleAvatarSelect(files: AttachmentInfo[]) {
+  const attachmentId = String(files[0]?.id ?? '');
+  if (!attachmentId) return;
   avatarUploading.value = true;
   try {
-    const result = await smartUploadFile({
-      file,
-      visibility: 'public',
-      business_type: 'avatar',
-    });
-    const attachmentId = String(result.attachment?.id || '');
-    if (!attachmentId) throw new Error('Upload failed');
     form.value.avatar = attachmentId;
 
     // save immediately / 立即保存
@@ -245,21 +234,6 @@ async function handleAvatarUpload(file: File) {
   } finally {
     avatarUploading.value = false;
   }
-}
-
-function beforeAvatarUpload(file: File) {
-  const isImage = file.type.startsWith('image/');
-  if (!isImage) {
-    message.error($t('tenant.profile.messages.avatarTypeError'));
-    return false;
-  }
-  const isLt2M = file.size / 1024 / 1024 < 2;
-  if (!isLt2M) {
-    message.error($t('tenant.profile.messages.avatarSizeError'));
-    return false;
-  }
-  handleAvatarUpload(file);
-  return false;
 }
 
 onMounted(() => {
@@ -318,12 +292,7 @@ onMounted(() => {
                 </template>
               </IdentityDisplay>
 
-              <Upload
-                :show-upload-list="false"
-                :before-upload="beforeAvatarUpload"
-                accept="image/*"
-                class="absolute left-0 top-0"
-              >
+              <div class="absolute left-0 top-0" @click="avatarPicker?.open()">
                 <div class="group relative size-24 cursor-pointer rounded-full">
                   <div
                     class="absolute inset-0 rounded-full transition-all"
@@ -341,7 +310,18 @@ onMounted(() => {
                     />
                   </div>
                 </div>
-              </Upload>
+              </div>
+              <FilePicker
+                ref="avatarPicker"
+                endpoint="tenant"
+                accept="image/*"
+                image-only
+                business-type="avatar"
+                visibility="public"
+                selection-visibility="public"
+                :max-file-size="2 * 1024 * 1024"
+                @select="handleAvatarSelect"
+              />
             </div>
           </div>
         </div>

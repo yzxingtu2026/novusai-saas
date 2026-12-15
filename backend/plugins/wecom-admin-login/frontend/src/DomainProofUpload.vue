@@ -3,7 +3,12 @@ import type { DomainProof } from "./domain-proof";
 
 import { computed, onBeforeUnmount, ref, useId } from "vue";
 
-import { $t, IconifyIcon, requestClient } from "@novus/plugin-shared";
+import {
+  $t,
+  FilePicker,
+  IconifyIcon,
+  requestClient,
+} from "@novus/plugin-shared";
 import { Alert, Button, Form, Tag } from "ant-design-vue";
 
 import { configRequestOptions, requestFailure } from "./config-request";
@@ -24,7 +29,7 @@ const emit = defineEmits<{
 
 const requestOptions = configRequestOptions();
 const guideId = useId();
-const fileInput = ref<HTMLInputElement>();
+const filePicker = ref<InstanceType<typeof FilePicker>>();
 const uploadButton = ref<{ $el?: HTMLElement } | HTMLElement>();
 const pending = ref(false);
 const errorKey = ref<string>();
@@ -47,14 +52,11 @@ onBeforeUnmount(() => {
 
 function openFilePicker() {
   if (!active || !props.canConfigure || blocked.value) return;
-  fileInput.value?.click();
+  filePicker.value?.open();
 }
 
-function chooseFile(event: Event) {
-  const input = event.currentTarget;
-  if (!(input instanceof HTMLInputElement)) return;
-  const file = input.files?.item(0);
-  input.value = "";
+function chooseFile(files: File[]) {
+  const file = files[0];
   restoreButtonFocus();
   if (file) void upload(file);
 }
@@ -66,8 +68,7 @@ function restoreButtonFocus() {
   if (
     element instanceof HTMLElement &&
     element.isConnected &&
-    (document.activeElement === document.body ||
-      document.activeElement === fileInput.value)
+    document.activeElement === document.body
   ) {
     element.focus();
   }
@@ -162,15 +163,12 @@ async function upload(file: File) {
         </div>
       </div>
       <template v-if="canConfigure">
-        <input
-          ref="fileInput"
-          class="wecom-domain-proof__input"
-          type="file"
-          hidden
+        <FilePicker
+          ref="filePicker"
+          local-only
           accept=".txt,text/plain"
-          :disabled="blocked"
-          @change="chooseFile"
-          @cancel="restoreButtonFocus"
+          :max-file-size="512"
+          @local-select="chooseFile"
         />
         <Button
           ref="uploadButton"
@@ -256,10 +254,6 @@ async function upload(file: File) {
   font-size: 0.8125rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
-}
-
-.wecom-domain-proof .wecom-domain-proof__input[hidden] {
-  display: none;
 }
 
 .wecom-domain-proof__error {

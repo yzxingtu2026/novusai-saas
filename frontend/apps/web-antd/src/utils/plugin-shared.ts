@@ -29,6 +29,7 @@ import { useAccessStore, useUserStore } from '@vben/stores';
 import * as AntDesignVue from 'ant-design-vue';
 
 import { registerCaptchaProvider as registerCaptchaProviderRegistry } from '#/components/business/captcha';
+import { FilePicker } from '#/components/business/file-picker';
 import {
   mountRichTextEditor,
   RichTextEditor,
@@ -53,6 +54,7 @@ export {
   $t,
   buildPluginApiBase,
   downloadBlob,
+  FilePicker,
   getAccessCodes,
   getAuthToken,
   getCurrentUser,
@@ -178,6 +180,8 @@ export interface NovusPluginSharedAPI {
   $t: typeof $t;
   /** Icon component / 图标组件 */
   IconifyIcon: typeof IconifyIcon;
+  /** Shared attachment or local file picker / 统一文件选择器 */
+  FilePicker: typeof FilePicker;
   /** Platform-level rich text editor component / 平台级富文本编辑器组件 */
   RichTextEditor: typeof RichTextEditor;
   /** Imperative mount API for rich text editor / 富文本编辑器命令式挂载 API */
@@ -243,6 +247,7 @@ export function exposePluginShared(): void {
     buildPluginApiBase,
     $t,
     IconifyIcon,
+    FilePicker,
     RichTextEditor,
     mountRichTextEditor,
     usePluginSlotsStore,

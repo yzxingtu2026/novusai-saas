@@ -1,5 +1,3 @@
-import type { UploadRequestOption } from 'ant-design-vue/es/vc-upload/interface';
-
 import type { AdminSkillPackageInfo } from '#/api/admin/skill-packages';
 
 import { ref } from 'vue';
@@ -131,17 +129,15 @@ export function useSkillPackageActions(options: UseSkillPackageActionsOptions) {
     uploadModalVisible.value = true;
   }
 
-  async function handleCustomUpload(optionsArg: UploadRequestOption) {
-    const file = optionsArg.file as File;
+  async function handleCustomUpload(file: File) {
     uploading.value = true;
     try {
       await uploadSkillPackageApi(file);
       message.success($t('admin.ai.skillPackage.messages.uploadSuccess'));
       uploadModalVisible.value = false;
       await options.loadPackages();
-      optionsArg.onSuccess?.({}, new XMLHttpRequest());
     } catch {
-      optionsArg.onError?.(new Error($t('common.uploadFailed')));
+      message.error($t('common.uploadFailed'));
     } finally {
       uploading.value = false;
     }

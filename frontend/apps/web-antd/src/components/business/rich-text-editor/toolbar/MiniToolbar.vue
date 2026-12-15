@@ -1,9 +1,16 @@
 <script lang="ts" setup>
 import type { Editor } from '@tiptap/core';
 
+import { ref } from 'vue';
+
 import { $t } from '@vben/locales';
 
+import { FilePicker } from '#/components/business/file-picker';
+
 import {
+  getUploadEndpoint,
+  insertSelectedAttachment,
+  insertSelectedImage,
   triggerAttachmentUpload,
   triggerImageUpload,
 } from '../useEditorUpload';
@@ -14,15 +21,24 @@ const props = defineProps<{
   upload?: boolean;
 }>();
 
+const imagePicker = ref<InstanceType<typeof FilePicker> | null>(null);
+const attachmentPicker = ref<InstanceType<typeof FilePicker> | null>(null);
+const endpoint = getUploadEndpoint();
+const nonUserEndpoint = endpoint === 'user' ? null : endpoint;
+
 const isActive = (name: string, attrs?: Record<string, unknown>) =>
   props.editor?.isActive(name, attrs) ?? false;
 
 function onImageUpload() {
-  if (props.editor) triggerImageUpload(props.editor);
+  if (!props.editor) return;
+  if (nonUserEndpoint) imagePicker.value?.open();
+  else triggerImageUpload(props.editor);
 }
 
 function onAttachmentUpload() {
-  if (props.editor) triggerAttachmentUpload(props.editor);
+  if (!props.editor) return;
+  if (nonUserEndpoint) attachmentPicker.value?.open();
+  else triggerAttachmentUpload(props.editor);
 }
 </script>
 
@@ -100,6 +116,28 @@ function onAttachmentUpload() {
       icon="lucide:paperclip"
       :title="$t('common.attachment')"
       @click="onAttachmentUpload"
+    />
+    <FilePicker
+      v-if="nonUserEndpoint"
+      ref="imagePicker"
+      :endpoint="nonUserEndpoint"
+      accept="image/*"
+      image-only
+      visibility="public"
+      selection-visibility="public"
+      :tenant-id="nonUserEndpoint === 'admin' ? 0 : undefined"
+      :max-file-size="10 * 1024 * 1024"
+      @select="(files) => editor && insertSelectedImage(editor, files)"
+    />
+    <FilePicker
+      v-if="nonUserEndpoint"
+      ref="attachmentPicker"
+      :endpoint="nonUserEndpoint"
+      visibility="public"
+      selection-visibility="public"
+      :tenant-id="nonUserEndpoint === 'admin' ? 0 : undefined"
+      :max-file-size="50 * 1024 * 1024"
+      @select="(files) => editor && insertSelectedAttachment(editor, files)"
     />
   </div>
 </template>

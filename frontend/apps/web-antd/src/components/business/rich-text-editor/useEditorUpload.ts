@@ -6,6 +6,8 @@ import type { Editor } from '@tiptap/core';
 
 import type { AttachmentInfo } from './types';
 
+import type { AttachmentInfo as SelectedAttachmentInfo } from '#/types/attachment';
+
 import { $t } from '@vben/locales';
 
 import { message } from 'ant-design-vue';
@@ -13,7 +15,7 @@ import { message } from 'ant-design-vue';
 import { smartUploadFile as adminSmartUploadFile } from '#/api/admin/attachment';
 import { smartUploadFile as tenantSmartUploadFile } from '#/api/tenant/attachment';
 import { smartUploadFile as userSmartUploadFile } from '#/api/user/attachment';
-import { toAttachmentImageUrl } from '#/utils/image';
+import { getAttachmentUrl, toAttachmentImageUrl } from '#/utils/image';
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10 MB
 const MAX_ATTACHMENT_SIZE = 50 * 1024 * 1024; // 50 MB
@@ -32,7 +34,7 @@ interface UploadResponseLike {
 
 type UploadEndpoint = 'admin' | 'tenant' | 'user';
 
-function getUploadEndpoint(): UploadEndpoint {
+export function getUploadEndpoint(): UploadEndpoint {
   if (window.location.pathname.startsWith('/admin')) {
     return 'admin';
   }
@@ -249,6 +251,44 @@ export function triggerAttachmentUpload(editor: Editor) {
     });
   });
   input.click();
+}
+
+export function insertSelectedImage(
+  editor: Editor,
+  files: SelectedAttachmentInfo[],
+) {
+  const file = files[0];
+  if (!file) return;
+  editor
+    .chain()
+    .focus()
+    .setImage({ src: getAttachmentUrl(file) })
+    .run();
+}
+
+export function insertSelectedAttachment(
+  editor: Editor,
+  files: SelectedAttachmentInfo[],
+) {
+  const file = files[0];
+  if (!file) return;
+  editor
+    .chain()
+    .focus()
+    .insertContent({
+      type: 'paragraph',
+      content: [
+        {
+          type: 'text',
+          marks: [{ type: 'link', attrs: { href: getAttachmentUrl(file) } }],
+          text: $t('common.attachmentInlineText', {
+            name: file.name,
+            size: formatFileSize(file.size),
+          }),
+        },
+      ],
+    })
+    .run();
 }
 
 function formatFileSize(bytes: number): string {

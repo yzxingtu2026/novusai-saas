@@ -5,6 +5,7 @@ import { IconifyIcon } from '@vben/icons';
 
 import { Input, Spin, Tooltip } from 'ant-design-vue';
 
+import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
 
 type ComposerSendState = 'idle' | 'routing' | 'sending' | 'streaming';
@@ -86,7 +87,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'dragover', event: DragEvent): void;
   (e: 'drop', event: DragEvent): void;
-  (e: 'fileSelect', event: Event): void;
+  (e: 'fileSelect', files: File[]): void;
   (e: 'keydown', event: KeyboardEvent): void;
   (e: 'paste', event: ClipboardEvent): void;
   (e: 'removeAttachment', index: number): void;
@@ -102,6 +103,8 @@ const emit = defineEmits<{
 }>();
 
 const fileInputEl = ref<HTMLInputElement | null>(null);
+const localPicker = ref<InstanceType<typeof FilePicker> | null>(null);
+const isUserRoute = window.location.pathname.startsWith('/user');
 const inputModel = computed({
   get: () => props.modelValue,
   set: (value: string) => emit('update:modelValue', value),
@@ -111,7 +114,14 @@ function openFilePicker() {
   if (props.disabled || props.attachDisabled) {
     return;
   }
-  fileInputEl.value?.click();
+  if (isUserRoute) fileInputEl.value?.click();
+  else localPicker.value?.open();
+}
+
+function onUserFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  emit('fileSelect', [...(input.files ?? [])]);
+  input.value = '';
 }
 
 function onSendClick() {
@@ -367,12 +377,23 @@ function onSendClick() {
           </button>
         </Tooltip>
         <input
+          v-if="isUserRoute"
           ref="fileInputEl"
           type="file"
           multiple
           :accept="attachmentAccept"
           class="hidden"
-          @change="emit('fileSelect', $event)"
+          @change="onUserFileChange"
+        />
+        <FilePicker
+          v-else
+          ref="localPicker"
+          local-only
+          multiple
+          :accept="attachmentAccept"
+          :max-count="Number.MAX_SAFE_INTEGER"
+          :max-file-size="Number.MAX_SAFE_INTEGER"
+          @local-select="emit('fileSelect', $event)"
         />
         <Input.TextArea
           v-model:value="inputModel"
