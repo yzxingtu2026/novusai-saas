@@ -15,6 +15,7 @@ import {
   FILE_PREFLIGHT_TIMEOUT_MS,
 } from '#/api/shared/attachment-preflight';
 import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
+import { uploadOrdinaryDirect } from '#/api/shared/ordinary-direct-upload';
 import { FILE_UPLOAD_TIMEOUT_MS } from '#/constants/upload';
 import { downloadBlob } from '#/utils/download';
 import { computeFileHash } from '#/utils/file-hash';
@@ -31,6 +32,7 @@ export interface UploadResult {
 
 /** Preflight response / 预检响应 */
 interface PreflightResult {
+  direct_upload?: boolean;
   attachment?: AttachmentInfoRaw;
   exists: boolean;
   url?: string;
@@ -203,6 +205,14 @@ export async function smartUploadFile(
         url: preflight.url ?? '',
         used_bytes: preflight.used_bytes ?? 0,
       };
+    }
+    if (preflight.direct_upload && file.size > 0) {
+      return uploadOrdinaryDirect<UploadResult>(
+        API_PREFIX,
+        params,
+        onProgress,
+        options,
+      );
     }
   }
 

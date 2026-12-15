@@ -224,6 +224,9 @@ class AdminAttachmentService(GlobalService[Attachment, AdminAttachmentRepository
             }
         return {
             "exists": False,
+            **(
+                {"direct_upload": True} if storage_config.driver == "qiniu-kodo" else {}
+            ),
             "attachment": None,
             "url": None,
         }

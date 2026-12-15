@@ -21,6 +21,7 @@ import {
   FILE_PREFLIGHT_TIMEOUT_MS,
 } from '#/api/shared/attachment-preflight';
 import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
+import { uploadOrdinaryDirect } from '#/api/shared/ordinary-direct-upload';
 import {
   FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
   FILE_UPLOAD_TIMEOUT_MS,
@@ -301,31 +302,43 @@ export async function batchUploadAttachmentsApi(
   },
   options?: ApiRequestOptions,
 ): Promise<AdminBatchUploadResponse> {
-  const {
-    files,
-    tenant_id = 0,
-    visibility = 'private',
-    business_type,
-    business_id,
-  } = params;
-  const formData = new FormData();
+  const { files, ...shared } = params;
+  if (files.length === 0 || files.length > 20)
+    throw new RangeError('Invalid batch size');
+  const items: AdminBatchUploadItemResult[] = [];
+  let usedBytes = 0;
+  // Keep per-file outcomes and avoid contention on the tenant quota row.
   for (const file of files) {
-    formData.append('files', file);
+    options?.signal?.throwIfAborted();
+    try {
+      const result = await smartUploadFile(
+        { ...shared, file },
+        undefined,
+        options,
+      );
+      usedBytes = result.used_bytes;
+      items.push({
+        filename: file.name,
+        success: true,
+        attachment: result.attachment,
+        url: result.url,
+      });
+    } catch (error) {
+      options?.signal?.throwIfAborted();
+      items.push({
+        filename: file.name,
+        success: false,
+        error: error instanceof Error ? error.message : 'Upload failed',
+      });
+    }
   }
-  formData.append('tenant_id', String(tenant_id));
-  if (visibility) formData.append('visibility', visibility);
-  if (business_type) formData.append('business_type', business_type);
-  if (business_id) formData.append('business_id', String(business_id));
-  return requestClient.post<AdminBatchUploadResponse>(
-    `${API_PREFIX}/batch-upload`,
-    formData,
-    {
-      ...options,
-      headers: { 'Content-Type': 'multipart/form-data' },
-      cancelDuplicateRequest: false,
-      timeout: options?.timeout ?? FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
-    },
-  );
+  const successes = items.filter((item) => item.success).length;
+  return {
+    items,
+    success_count: successes,
+    failure_count: items.length - successes,
+    used_bytes: usedBytes,
+  };
 }
 
 /**
@@ -415,6 +428,7 @@ export async function cancelChunkUploadApi(
 
 /** Preflight response / 预检响应 */
 export interface AdminPreflightResponse {
+  direct_upload?: boolean;
   exists: boolean;
   attachment: AttachmentInfoRaw | null;
   url: null | string;
@@ -522,6 +536,14 @@ export async function smartUploadFile(
         url: preflight.url ?? '',
         used_bytes: 0,
       };
+    }
+    if (preflight.direct_upload && file.size > 0) {
+      return uploadOrdinaryDirect<AdminUploadAttachmentResponse>(
+        API_PREFIX,
+        params,
+        onProgress,
+        options,
+      );
     }
   }
 

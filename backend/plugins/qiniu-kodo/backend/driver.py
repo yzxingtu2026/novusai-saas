@@ -9,9 +9,12 @@ import hashlib
 import io
 import json
 import mimetypes
+import re
 import tempfile
+import time
 from base64 import urlsafe_b64encode
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import quote
 
@@ -61,6 +64,30 @@ def _require_qiniu_sdk():
             ),
         )
     return qiniu
+
+
+@lru_cache(maxsize=128)
+def _upload_endpoint(access_key: str, bucket: str, window: int) -> str:
+    """Cache only a provider endpoint, never an upload credential."""
+    from qiniu.http.endpoint import Endpoint
+    from qiniu.http.region import ServiceName
+    from qiniu.http.regions_provider import QueryRegionsProvider
+
+    regions = QueryRegionsProvider(
+        access_key,
+        bucket,
+        [Endpoint("uc.qiniuapi.com"), Endpoint("kodo-config.qiniuapi.com")],
+        preferred_scheme="https",
+    )
+    region = next(iter(regions))
+    for endpoint in region.services[ServiceName.UP]:
+        host = endpoint.host.lower()
+        if re.fullmatch(
+            r"(?:up|upload)(?:-[a-z0-9-]+)?[.](?:qiniup[.]com|qbox[.]me|qiniu[.]com)",
+            host,
+        ):
+            return "https://" + host
+    raise StorageConfigError()
 
 
 class KodoStorageDriver(StorageDriver):
@@ -171,6 +198,82 @@ class KodoStorageDriver(StorageDriver):
             status_code=422,
             data={"reason": "qiniu_visibility_conflict"},
         )
+
+    async def create_direct_upload_form(
+        self, path: str, *, size: int, mime_type: str, expires_in: int = 600
+    ) -> dict:
+        """One immutable, exact-size object. Never use a bucket-wide upload token."""
+        if (
+            not path
+            or path.startswith("/")
+            or ".." in path.split("/")
+            or not 0 < size <= 1024**3
+            or not 1 <= expires_in <= 900
+            or not re.fullmatch(r"[a-z0-9.+_-]+/[a-z0-9.+_-]+", mime_type)
+        ):
+            raise StorageConfigError()
+        key = self._key(path)
+        await self._download_base_url()
+
+        def prepare() -> dict:
+            try:
+                with suppress_library_logging("qiniu", "urllib3"):
+                    endpoint = _upload_endpoint(
+                        self.auth.get_access_key(),
+                        self.bucket_name,
+                        int(time.time()) // 600,
+                    )
+                    token = self.auth.upload_token(
+                        self.bucket_name,
+                        key,
+                        expires_in,
+                        policy={
+                            "insertOnly": 1,
+                            "fsizeMin": size,
+                            "fsizeLimit": size,
+                            "mimeLimit": mime_type,
+                        },
+                    )
+                return {
+                    "upload_url": endpoint,
+                    "fields": {"token": token, "key": key},
+                    "expires_in": expires_in,
+                }
+            except Exception:
+                raise StorageError(
+                    message=_("config.storage.qiniu_upload_failed")
+                ) from None
+
+        return await anyio.to_thread.run_sync(prepare)
+
+    async def inspect_direct_upload(self, path: str) -> tuple[int, str, str]:
+        """Stat is authoritative. Never accept client-reported upload metadata."""
+
+        def stat() -> tuple[int, str, str]:
+            try:
+                with suppress_library_logging("qiniu", "urllib3"):
+                    data, info = self.bucket_manager.stat(
+                        self.bucket_name, self._key(path)
+                    )
+                if info.status_code == 612:
+                    raise StorageNotFoundError()
+                if (
+                    info.status_code != 200
+                    or type(data["fsize"]) is not int
+                    or not isinstance(data["mimeType"], str)
+                    or not isinstance(data["hash"], str)
+                    or not data["hash"]
+                ):
+                    raise ValueError
+                return data["fsize"], data["mimeType"], data["hash"]
+            except StorageNotFoundError:
+                raise
+            except Exception:
+                raise StorageError(
+                    message=_("config.storage.qiniu_upload_failed")
+                ) from None
+
+        return await anyio.to_thread.run_sync(stat)
 
     async def put(
         self,
@@ -581,11 +684,24 @@ class KodoStorageDriver(StorageDriver):
         expires: int = 3600,
         visibility: StorageVisibility | None = None,
     ) -> str:
+        return await self.get_sized_image_url(path, params, expires, visibility)
+
+    async def get_sized_image_url(
+        self,
+        path: str,
+        params: ImageProcessParams,
+        expires: int = 3600,
+        visibility: StorageVisibility | None = None,
+        *,
+        object_size: int | None = None,
+    ) -> str:
         if params.is_empty():
             return await self.get_url(path, expires=expires, visibility=visibility)
 
-        info = await self.get_info(path)
-        if info and info.size > self.MAX_PROCESS_SIZE:
+        if type(object_size) is not int or object_size <= 0:
+            info = await self.get_info(path)
+            object_size = info.size if info else None
+        if object_size and object_size > self.MAX_PROCESS_SIZE:
             return await self.get_url(path, expires=expires, visibility=visibility)
 
         return await self._download_url(

@@ -40,10 +40,12 @@ from app.schemas.tenant.attachment import (
     ChunkUploadProgressResponse,
     TenantStorageQuotaResponse,
 )
+from app.schemas.tenant.direct_upload import DirectInit, DirectRef
 from app.services.common import StorageQuotaService
 from app.services.common.attachment_upload_transaction import (
     attachment_upload_transaction,
 )
+from app.services.common.ordinary_direct_upload import OrdinaryDirectUpload
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
 from app.services.tenant.attachment_service import AttachmentService
 
@@ -129,6 +131,7 @@ class TenantAttachmentController(TenantController):
             )
             resp = AttachmentSafePreflightResponse(
                 exists=result["exists"],
+                direct_upload=result.get("direct_upload", False),
                 attachment=(
                     AttachmentSafeResponse.model_validate(
                         result["attachment"], from_attributes=True
@@ -142,6 +145,81 @@ class TenantAttachmentController(TenantController):
             return success(data=resp, message=_("common.success"))
 
         # ========== 上传接口 / Upload Endpoints ==========
+
+        @router.post("/direct-upload/init", summary="七牛直传 · init")
+        @action_create("action.attachment.upload")
+        async def init_direct_upload(
+            request: Request,
+            db: DbSession,
+            current_admin: ActiveTenantAdmin,
+            body: DirectInit,
+        ):
+            async with attachment_upload_transaction(db):
+                workflow = OrdinaryDirectUpload(
+                    db,
+                    tenant_id=current_admin.tenant_id,
+                    source=AttachmentSource.TENANT_ADMIN,
+                    uploader_id=current_admin.id,
+                )
+                ticket = await workflow.init(body)
+                if "reused" not in ticket:
+                    return success(data=ticket, message=_("common.success"))
+                result = ticket["reused"]
+                return success(
+                    data=AttachmentSafeUploadResponse(
+                        attachment=AttachmentSafeResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ),
+                        url=result["url"],
+                        used_bytes=result["used_bytes"],
+                    ),
+                    message=_("file.upload_success"),
+                )
+
+        @router.post("/direct-upload/complete", summary="七牛直传 · complete")
+        @action_create("action.attachment.upload")
+        async def complete_direct_upload(
+            request: Request,
+            db: DbSession,
+            current_admin: ActiveTenantAdmin,
+            body: DirectRef,
+        ):
+            async with attachment_upload_transaction(db):
+                workflow = OrdinaryDirectUpload(
+                    db,
+                    tenant_id=current_admin.tenant_id,
+                    source=AttachmentSource.TENANT_ADMIN,
+                    uploader_id=current_admin.id,
+                )
+                result = await workflow.settle(body.upload_id, abort=False)
+                return success(
+                    data=AttachmentSafeUploadResponse(
+                        attachment=AttachmentSafeResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ),
+                        url=result["url"],
+                        used_bytes=result["used_bytes"],
+                    ),
+                    message=_("file.upload_success"),
+                )
+
+        @router.post("/direct-upload/abort", summary="七牛直传 · abort")
+        @action_create("action.attachment.upload")
+        async def abort_direct_upload(
+            request: Request,
+            db: DbSession,
+            current_admin: ActiveTenantAdmin,
+            body: DirectRef,
+        ):
+            async with attachment_upload_transaction(db):
+                workflow = OrdinaryDirectUpload(
+                    db,
+                    tenant_id=current_admin.tenant_id,
+                    source=AttachmentSource.TENANT_ADMIN,
+                    uploader_id=current_admin.id,
+                )
+                result = await workflow.settle(body.upload_id, abort=True)
+                return success(data=result, message=_("common.success"))
 
         @router.post("/upload", summary="上传附件")
         @action_create("action.attachment.upload")

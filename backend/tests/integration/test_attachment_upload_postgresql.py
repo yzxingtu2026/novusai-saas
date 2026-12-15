@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from hashlib import sha256
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
@@ -21,12 +23,16 @@ from app.api.user import attachments as api
 from app.configs.service import ConfigService
 from app.core import database
 from app.core.deps import get_current_active_tenant_user
+from app.enums import ErrorCode
+from app.exceptions import BusinessException
 from app.models.auth.permission import Permission
 from app.models.tenant.attachment import Attachment
+from app.models.tenant.direct_upload import DirectUpload
 from app.models.tenant.tenant import Tenant
 from app.models.tenant.tenant_domain import TenantDomain
 from app.models.tenant.tenant_plan import TenantPlan, tenant_plan_permissions
 from app.services.tenant.attachment_service import AttachmentService
+from app.storage import storage_manager
 from app.storage.base import StorageConfig
 
 DSN = os.getenv("SAAS_ATTACHMENT_UPLOAD_POSTGRES_DSN")
@@ -60,6 +66,7 @@ async def upload_postgres(monkeypatch, tmp_path):
         Tenant.__table__,
         TenantDomain.__table__,
         Attachment.__table__,
+        DirectUpload.__table__,
     ]
     normal_sessions = async_sessionmaker(engine, expire_on_commit=False)
     state = SimpleNamespace(lose_commit_receipt=False)
@@ -119,6 +126,11 @@ async def upload_postgres(monkeypatch, tmp_path):
             return SimpleNamespace(id=31, tenant_id=tenant_id)
 
         app = FastAPI()
+
+        @app.exception_handler(BusinessException)
+        async def business_error(_request, exc):
+            return JSONResponse({"code": exc.code}, status_code=exc.status_code)
+
         app.include_router(api.router)
         app.dependency_overrides[get_current_active_tenant_user] = actor
         transport = ASGITransport(app=app, raise_app_exceptions=False)
@@ -278,3 +290,103 @@ async def test_bad_object_is_replaced_once_and_new_copy_is_reused(
     retry = await upload(client, "again.png", body)
     assert retry.json()["data"]["attachment"]["id"] == replacement.id
     assert [row.id for row in await attachments(sessions)] == [first.id, replacement.id]
+
+
+async def test_direct_receipts_and_concurrent_quota(upload_postgres, monkeypatch):
+    """Two leases compete for the remaining storage, then settle one object twice."""
+    client, sessions, storage, _state = upload_postgres
+    tag = "FiB4lVuvDL6NJWgFPP5bM4wO9J_V"
+    config = StorageConfig(
+        "qiniu-kodo", "fixture", "https://fixture.invalid", {"is_private": False}
+    )
+    size = 70 * 1024 * 1024
+
+    class Provider:
+        @classmethod
+        def get_supported_visibilities(cls, _config):
+            return ("public",)
+
+        def get_base_url(self):
+            return config.base_url
+
+        async def create_direct_upload_form(self, path, **kwargs):
+            assert kwargs["size"] == size
+            await asyncio.sleep(0.15)
+            return {
+                "upload_url": "https://up-z2.qiniup.com",
+                "fields": {"key": path, "token": "fixture"},
+                "expires_in": 600,
+            }
+
+        async def inspect_direct_upload(self, _path):
+            return size, "image/png", tag
+
+    async def context(_self):
+        return "platform", config, True
+
+    monkeypatch.setattr(AttachmentService, "_resolve_storage_context", context)
+    monkeypatch.setattr(storage_manager, "get_driver_class", lambda _: Provider)
+    monkeypatch.setattr(storage_manager, "get_driver", lambda _: Provider())
+    async with sessions.begin() as db:
+        plan = await db.scalar(select(TenantPlan))
+        plan.quota = {"storage_limit_gb": 1}
+    # Each request fits by itself. Only one can be reserved.
+    async with sessions.begin() as db:
+        tenant_id = await db.scalar(select(Tenant.id))
+        db.add(
+            Attachment(
+                tenant_id=tenant_id,
+                name="existing.png",
+                base_url=config.base_url,
+                original_name="existing.png",
+                size=1024**3 - size,
+                path="platform/test/placeholder.png",
+                driver="qiniu-kodo",
+                source="tenant_user",
+                visibility="public",
+                mime_type="image/png",
+                hash="b" * 64,
+            )
+        )
+    desc = {
+        "filename": "fixture.png",
+        "size": size,
+        "mime_type": "image/png",
+        "etag": tag,
+    }
+    base = "/attachments/direct-upload/"
+
+    async def init():
+        return await client.post(base + "init", json=desc)
+
+    result = await asyncio.gather(init(), init())
+    assert sum(res.status_code == 200 for res in result) == 1, [
+        r.text[:140] for r in result
+    ]
+    assert [r.json()["code"] for r in result if r.status_code != 200] == [
+        ErrorCode.CONFLICT
+    ]
+    [ticket] = [res.json()["data"] for res in result if res.status_code == 200]
+    async with sessions() as db:
+        assert (await db.scalars(select(DirectUpload.upload_id))).all() == [
+            ticket["upload_id"]
+        ]
+
+    async def complete():
+        return await client.post(
+            base + "complete", json={"upload_id": ticket["upload_id"]}
+        )
+
+    first, again = await asyncio.gather(complete(), complete())
+    assert first.status_code == again.status_code == 200, (first.text, again.text)
+    original, created = await attachments(sessions)
+    assert (
+        created.id
+        == first.json()["data"]["attachment"]["id"]
+        == again.json()["data"]["attachment"]["id"]
+    )
+    assert created.size + original.size == 1024**3
+    assert created.hash == "qetag:" + tag
+    assert not objects(storage)
+    reused = await init()
+    assert reused.json()["data"]["attachment"]["id"] == created.id

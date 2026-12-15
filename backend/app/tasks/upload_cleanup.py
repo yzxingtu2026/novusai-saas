@@ -120,3 +120,31 @@ def cleanup_chunk_uploads(
         duration_ms,
     )
     return {"cleaned": cleaned, "errors": errors, "duration_ms": duration_ms}
+
+
+async def _cleanup_direct_uploads() -> dict[str, int]:
+    from app.core.database import managed_async_session
+    from app.services.common.attachment_direct_upload import DirectUploadService
+
+    stats = {"settled": 0, "deferred": 0}
+    for _i in range(100):
+        async with managed_async_session() as db:
+            result = await DirectUploadService(db).reap_one()
+            if result is None:
+                break
+            await db.commit()
+            stats[result] += 1
+    if stats["deferred"]:
+        logger.warning("direct_upload_cleanup_deferred count={}", stats["deferred"])
+    return stats
+
+
+@register_task(
+    name="app.tasks.upload_cleanup.cleanup_direct_uploads",
+    queue="scheduled",
+    description="Reconcile expired Kodo direct uploads / 清理已过期的七牛直传授权",
+)
+def cleanup_direct_uploads(self: BaseTask) -> dict[str, int]:
+    import asyncio
+
+    return asyncio.run(_cleanup_direct_uploads())

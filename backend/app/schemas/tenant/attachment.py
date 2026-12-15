@@ -203,6 +203,7 @@ class AttachmentPreflightRequest(BaseSchema):
 class AttachmentPreflightResponse(BaseSchema):
     """附件预检响应（管理端完整版） / Attachment preflight response (admin full)"""
 
+    direct_upload: bool = False
     exists: bool = Field(..., description="文件是否已存在")
     attachment: AttachmentResponse | None = Field(None, description="已存在的附件信息")
     url: str | None = Field(None, description="已存在附件的访问 URL")
@@ -212,6 +213,7 @@ class AttachmentPreflightResponse(BaseSchema):
 class AttachmentSafePreflightResponse(BaseSchema):
     """附件预检响应（企业端安全版） / Attachment preflight response (tenant safe)"""
 
+    direct_upload: bool = False
     exists: bool = Field(..., description="文件是否已存在")
     attachment: AttachmentSafeResponse | None = Field(
         None, description="已存在的附件信息"
