@@ -143,7 +143,9 @@ function onLocalDrop(event: DragEvent) {
 
 function confirmLocalFiles() {
   if (localFiles.value.length === 0) return;
-  emit('localSelect', [...localFiles.value]);
+  const selection = [...localFiles.value];
+  localFiles.value = [];
+  emit('localSelect', selection);
   modalApi.close();
 }
 
@@ -163,6 +165,7 @@ defineExpose({
 <template>
   <Modal
     :title="$t('shared.filePicker.title')"
+    :z-index="2100"
     :footer="multiple || localOnly"
     header-class="shrink-0 !pr-20"
     content-class="min-h-0 overflow-y-auto"
@@ -197,6 +200,10 @@ defineExpose({
       <div
         class="upload-dropzone group flex min-h-[150px] cursor-pointer items-center gap-5 rounded-xl px-6 py-5"
         :class="{ 'border-primary bg-primary/5': localDragOver }"
+        role="button"
+        tabindex="0"
+        @keydown.enter.prevent="localInput?.click()"
+        @keydown.space.prevent="localInput?.click()"
         @click="localInput?.click()"
         @dragenter.prevent="localDragOver = true"
         @dragover.prevent
@@ -790,6 +797,7 @@ defineExpose({
       <Image
         :src="previewUrl"
         :preview="{
+          zIndex: 2120,
           visible: previewVisible,
           onVisibleChange: (v: boolean) => (previewVisible = v),
         }"

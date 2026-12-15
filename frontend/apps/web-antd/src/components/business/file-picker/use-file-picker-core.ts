@@ -29,6 +29,7 @@ import {
 } from '#/api/tenant/attachment';
 import { $t } from '#/locales';
 import { getErrorMessage, getErrorStatus } from '#/utils/error-helpers';
+import { formatFileSize } from '#/utils/file';
 import { getAttachmentUrl } from '#/utils/image';
 
 import {
@@ -311,26 +312,38 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     void loadFiles();
   }
 
-  function handleFileClick(file: AttachmentInfo) {
+  function canSelect(file: AttachmentInfo) {
     if (
       props.selectionVisibility &&
       file.visibility !== props.selectionVisibility
     )
-      return;
+      return false;
     if (
       props.tenantId !== undefined &&
       resolvedEndpoint.value === 'admin' &&
       file.tenantId !== props.tenantId
     )
-      return;
+      return false;
+    if (file.size > props.maxFileSize) {
+      message.warning(
+        $t('shared.filePicker.fileTooLarge', {
+          maxSize: formatFileSize(props.maxFileSize),
+        }),
+      );
+      return false;
+    }
     if (
-      file.size > props.maxFileSize ||
       (props.imageOnly && !file.mimeType?.startsWith('image/')) ||
       !acceptsFileType(file.name, file.mimeType ?? '', props.accept)
     ) {
       message.warning($t('shared.filePicker.localTypeRejected'));
-      return;
+      return false;
     }
+    return true;
+  }
+
+  function handleFileClick(file: AttachmentInfo) {
+    if (props.localOnly || !canSelect(file)) return;
     if (props.multiple) {
       if (selectedIds.value.has(file.id)) {
         selectedIds.value.delete(file.id);
@@ -706,6 +719,12 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   });
 
   function handleConfirm() {
+    if (
+      props.localOnly ||
+      selectedFiles.value.length === 0 ||
+      !selectedFiles.value.every((file) => canSelect(file))
+    )
+      return;
     onSelect(selectedFiles.value);
     modalApi.close();
   }

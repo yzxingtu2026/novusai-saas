@@ -1,6 +1,7 @@
-// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 
+// @vitest-environment happy-dom
+import { resolveAcceptMimeFilter } from '../file-picker-contracts';
 import { selectLocalFiles } from '../local-file-selection';
 
 const options = {
@@ -38,4 +39,9 @@ describe('local file selection', () => {
     ).toEqual([again]);
     expect(selectLocalFiles([], [again], options).files).toEqual([again]);
   });
+});
+
+it('keeps source files visible alongside images in mixed pickers', () => {
+  expect(resolveAcceptMimeFilter('image/*,.psd,.ai')).toBe('');
+  expect(resolveAcceptMimeFilter('image/*')).toBe('image');
 });

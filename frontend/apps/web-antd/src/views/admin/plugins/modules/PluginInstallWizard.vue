@@ -306,7 +306,11 @@ defineExpose({ open, openMarketplace });
   >
     <!-- ===== Step 1: Upload ===== -->
     <div v-if="step === 'upload'" class="py-2">
-      <Button :disabled="previewLoading" @click="packagePicker?.open()">
+      <Button
+        data-testid="pick-plugin-package"
+        :disabled="previewLoading"
+        @click="packagePicker?.open()"
+      >
         <IconifyIcon icon="lucide:cloud-upload" class="mr-2 size-4" />
         {{ $t('admin.plugin.upload') }}
       </Button>

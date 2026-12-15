@@ -21,6 +21,7 @@ import { FilePicker } from '#/components/business/file-picker';
 import { $t as t } from '#/locales';
 import { showRequestError } from '#/utils/error-helpers';
 import { toAttachmentImageUrl } from '#/utils/image';
+import { browserUploadEndpoint } from '#/utils/upload-endpoint';
 
 const props = withDefaults(
   defineProps<{
@@ -48,10 +49,7 @@ const picker = ref<InstanceType<typeof FilePicker> | null>(null);
 
 const resolvedEndpoint = computed(() => {
   if (props.endpoint) return props.endpoint;
-  const path = window.location.pathname;
-  if (path.startsWith('/admin')) return 'admin';
-  if (path.startsWith('/tenant')) return 'tenant';
-  return 'user';
+  return browserUploadEndpoint();
 });
 
 const previewUrl = computed(() =>
