@@ -167,15 +167,12 @@ class ImageProcessService:
         driver = storage_manager.get_driver(storage_config)
         visibility = effective_read_visibility(storage_config, attachment)
 
-        image_kwargs = (
-            {"source_size": attachment.size} if driver.name == "qiniu-kodo" else {}
-        )
-        return await driver.get_image_url(
-            attachment.path,
+        return await _attachment_image_url(
+            driver,
+            attachment,
             params,
             expires=expires,
             visibility=visibility,
-            **image_kwargs,
         )
 
     async def get_processed_image(
@@ -247,15 +244,12 @@ class ImageProcessService:
 
         # 云存储原生处理，返回重定向 URL
         if driver.supports_native_image_processing(visibility):
-            image_kwargs = (
-                {"source_size": attachment.size} if driver.name == "qiniu-kodo" else {}
-            )
-            url = await driver.get_image_url(
-                attachment.path,
+            url = await _attachment_image_url(
+                driver,
+                attachment,
                 params,
                 expires=expires,
                 visibility=visibility,
-                **image_kwargs,
             )
             return url
 
@@ -370,3 +364,17 @@ class ImageProcessService:
 
 
 __all__ = ["ImageProcessService"]
+
+
+async def _attachment_image_url(driver, attachment, params, **options) -> str:
+    """Avoid a Kodo stat for every known, immutable image on a listing."""
+    if attachment.driver == "qiniu-kodo" and callable(
+        getattr(type(driver), "get_sized_image_url", None)
+    ):
+        return await driver.get_sized_image_url(
+            attachment.path,
+            params,
+            object_size=getattr(attachment, "size", None),
+            **options,
+        )
+    return await driver.get_image_url(attachment.path, params, **options)

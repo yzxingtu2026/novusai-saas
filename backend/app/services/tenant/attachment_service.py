@@ -262,6 +262,9 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
         await self._check_quota(size)
         return {
             "exists": False,
+            **(
+                {"direct_upload": True} if storage_config.driver == "qiniu-kodo" else {}
+            ),
             "attachment": None,
             "url": None,
             "used_bytes": None,
@@ -492,7 +495,9 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
                 code=ErrorCode.FORBIDDEN,
             )
 
-    async def _check_quota(self, additional_bytes: int) -> None:
+    async def _check_quota(
+        self, additional_bytes: int, *, reserve_direct: bool = False
+    ) -> None:
         """
         检查文件大小与存储配额 / Check file size and storage quota.
 
@@ -531,6 +536,21 @@ class AttachmentService(TenantService[Attachment, AttachmentRepository]):
 
         # 存储总量全局检查 / Storage total quota check
         current_bytes = await self.repo.sum_size()
+        if reserve_direct:
+            from sqlalchemy import func, select
+
+            from app.models.tenant.direct_upload import DirectUpload
+
+            # The tenant row lock covers reservations and final admission. A
+            # pending upload consumes capacity, not the per-file allowance.
+            current_bytes += await self.db.scalar(
+                select(func.coalesce(func.sum(DirectUpload.size), 0)).where(
+                    DirectUpload.tenant_id == self.tenant_id,
+                    DirectUpload.attachment_id.is_(None),
+                    DirectUpload.aborted.is_(False),
+                    DirectUpload.expires_at > utc_now(),
+                )
+            )
         storage_check = await quota_service.check_storage_quota(
             additional_bytes=additional_bytes,
             current_bytes=current_bytes,

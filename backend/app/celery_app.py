@@ -222,5 +222,11 @@ celery_app.conf.task_ignore_result = False
 # can recover automatically after transient DB outages.
 # app.conf.beat_schedule 仅保留静态/内存型调度项。
 # 数据库任务定义由 ReloadingPersistentScheduler 动态加载，避免 Beat 在数据库短暂不可用时永久空跑。
-celery_app.conf.beat_schedule = {}
+celery_app.conf.beat_schedule = {
+    "cleanup-direct-upload-leases": {
+        "task": "app.tasks.upload_cleanup.cleanup_direct_uploads",
+        "schedule": 300,
+        "options": {"queue": "scheduled"},
+    },
+}
 celery_app.conf.beat_scheduler = "app.tasks.scheduler:ReloadingPersistentScheduler"

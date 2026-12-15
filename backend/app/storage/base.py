@@ -12,7 +12,6 @@ from urllib.parse import quote
 
 from app.core.logging import StorageLoggerMixin
 from app.enums.base import StrEnum
-from app.exceptions import StorageError
 
 if TYPE_CHECKING:
     from app.utils.image import ImageProcessParams
@@ -126,38 +125,6 @@ class StorageDriver(StorageLoggerMixin):
         Upload file / 上传文件
         """
         raise NotImplementedError()
-
-    async def create_direct_upload_form(
-        self,
-        path: str,
-        *,
-        size: int,
-        mime_type: str | None = None,
-        expires_in: int = 600,
-        metadata: dict | None = None,
-    ) -> dict:
-        """Return a browser upload form when the driver supports it."""
-        _ = (path, size, mime_type, expires_in, metadata)
-        raise StorageError(data={"reason": "direct_upload_unsupported"})
-
-    async def verify_object(
-        self, path: str, size: int, digest: str | None = None
-    ) -> bool:
-        """Verify an uploaded object without trusting browser supplied values."""
-        content = await self.get(path)
-        try:
-            import hashlib
-
-            total = 0
-            hasher = hashlib.sha256()
-            while chunk := content.read(1024 * 1024):
-                total += len(chunk)
-                if total > size:
-                    return False
-                hasher.update(chunk)
-            return total == size and (digest is None or hasher.hexdigest() == digest)
-        finally:
-            content.close()
 
     async def get(self, path: str) -> BinaryIO:
         """

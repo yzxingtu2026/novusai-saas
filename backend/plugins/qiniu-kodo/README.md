@@ -8,7 +8,7 @@ Object storage driver for [Qiniu Kodo](https://www.qiniu.com/products/kodo), wit
 - **Image Processing** — Native imageView2 image processing (resize, crop, watermark, format conversion)
 - **Signed URLs** — Time-limited presigned URLs for secure file access
 - **Custom Domain** — Support for custom CDN domain binding
-- **Browser uploads** — Attachment APIs issue a short lived, single object form. The browser sends multipart data only to an HTTPS Qiniu upload node; completion verifies the object size and SHA-256. Non-Qiniu drivers explicitly opt out and retain the existing upload path.
+- **Browser uploads** — Attachment APIs issue a short lived, single object form. The browser sends multipart data only to an HTTPS Qiniu upload node; completion verifies the object size, MIME type and native QETag. Non-Qiniu drivers explicitly opt out and retain the existing upload path.
 
 ## Configuration
 
@@ -22,7 +22,9 @@ Configure storage credentials in **Platform Settings → Storage**. Tenants with
 | `base_url` | HTTPS download domain bound to the bucket. Optional for a private bucket. |
 | `is_private` | Whether the bucket is private |
 
-Set optional `options.upload_url` to pin an HTTPS Qiniu upload node; the default is `https://upload.qiniup.com`. Tickets are bound to the current actor, tenant, purpose, and storage configuration and cannot be reused after expiry.
+Upload hosts are discovered by the SDK for the configured bucket. Tickets are bound to the current actor, tenant, purpose, and storage configuration and cannot be reused after expiry.
+
+If your site sets a Content Security Policy, include the actual HTTPS upload nodes for the bucket region and the file delivery origin in `connect-src`. Check CORS for each browser origin. After changing regions or domains, upload, read and remove a synthetic image from that origin.
 
 Match the Private Bucket switch to the bucket's access policy. Leave Base URL blank for a private bucket to use signed downloads from Qiniu's native HTTPS origin. If you specify a Base URL, enter the HTTPS download domain bound to the bucket. Public buckets require this download domain. The Qiniu S3 API address belongs in the S3-compatible driver's Endpoint URL field. Saved credentials are indicated in the form and can be left blank to keep them for the same storage configuration.
 

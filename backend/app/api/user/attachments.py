@@ -25,14 +25,12 @@ from app.schemas.tenant.attachment import (
     AttachmentSafePreflightResponse,
     AttachmentSafeResponse,
     AttachmentSafeUploadResponse,
-    DirectUploadActionRequest,
-    DirectUploadInitRequest,
-    DirectUploadInitResponse,
 )
-from app.services.common.attachment_direct_upload import DirectUploadService
+from app.schemas.tenant.direct_upload import DirectInit, DirectRef
 from app.services.common.attachment_upload_transaction import (
     attachment_upload_transaction,
 )
+from app.services.common.ordinary_direct_upload import OrdinaryDirectUpload
 from app.services.tenant.attachment_download_service import AttachmentDownloadService
 from app.services.tenant.attachment_service import AttachmentService
 
@@ -135,6 +133,7 @@ async def preflight_check(
         }
     resp = AttachmentSafePreflightResponse(
         exists=result["exists"],
+        direct_upload=result.get("direct_upload", False),
         attachment=(
             AttachmentSafeResponse.model_validate(
                 _with_preview_url(
@@ -155,66 +154,33 @@ async def preflight_check(
     return success(data=resp, message=_("common.success"))
 
 
-@router.post("/direct-upload/init", summary="初始化七牛浏览器直传")
+@router.post("/direct-upload/init", summary="七牛直传 · init")
 @auth_only
 async def init_direct_upload(
-    request: Request,
-    db: DbSession,
-    current_user: ActiveTenantUser,
-    body: DirectUploadInitRequest,
-):
-    service = DirectUploadService(
-        db,
-        tenant_id=current_user.tenant_id,
-        actor_id=current_user.id,
-        platform=False,
-        source=AttachmentSource.TENANT_USER,
-    )
-    result = await service.init(
-        filename=body.filename,
-        size=body.size,
-        mime_type=body.mime_type,
-        digest=body.hash[7:]
-        if body.hash and body.hash.startswith("sha256:")
-        else body.hash,
-        visibility=AttachmentVisibility(body.visibility),
-        business_type=body.business_type,
-        business_id=body.business_id,
-        complete_url="/api/user/attachments/direct-upload/complete",
-        abort_url="/api/user/attachments/direct-upload/abort",
-    )
-    return success(data=DirectUploadInitResponse(**result), message=_("common.success"))
-
-
-@router.post("/direct-upload/complete", summary="完成七牛浏览器直传")
-@auth_only
-async def complete_direct_upload(
-    request: Request,
-    db: DbSession,
-    current_user: ActiveTenantUser,
-    body: DirectUploadActionRequest,
+    request: Request, db: DbSession, current_user: ActiveTenantUser, body: DirectInit
 ):
     async with attachment_upload_transaction(db):
-        service = DirectUploadService(
+        workflow = OrdinaryDirectUpload(
             db,
             tenant_id=current_user.tenant_id,
-            actor_id=current_user.id,
-            platform=False,
             source=AttachmentSource.TENANT_USER,
+            uploader_id=current_user.id,
         )
-        result = await service.complete(body.upload_id)
-        attachment = AttachmentSafeResponse.model_validate(
-            _with_preview_url(
-                AttachmentSafeResponse.model_validate(
-                    result["attachment"], from_attributes=True
-                ).model_dump(),
-                current_user.tenant_id,
-                can_preview_private=True,
-            )
-        )
+        ticket = await workflow.init(body)
+        if "reused" not in ticket:
+            return success(data=ticket, message=_("common.success"))
+        result = ticket["reused"]
         return success(
             data=AttachmentSafeUploadResponse(
-                attachment=attachment,
+                attachment=AttachmentSafeResponse.model_validate(
+                    _with_preview_url(
+                        AttachmentSafeResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ).model_dump(),
+                        current_user.tenant_id,
+                        can_preview_private=True,
+                    )
+                ),
                 url=result["url"],
                 used_bytes=result["used_bytes"],
             ),
@@ -222,23 +188,51 @@ async def complete_direct_upload(
         )
 
 
-@router.post("/direct-upload/abort", summary="取消七牛浏览器直传")
+@router.post("/direct-upload/complete", summary="七牛直传 · complete")
+@auth_only
+async def complete_direct_upload(
+    request: Request, db: DbSession, current_user: ActiveTenantUser, body: DirectRef
+):
+    async with attachment_upload_transaction(db):
+        workflow = OrdinaryDirectUpload(
+            db,
+            tenant_id=current_user.tenant_id,
+            source=AttachmentSource.TENANT_USER,
+            uploader_id=current_user.id,
+        )
+        result = await workflow.settle(body.upload_id, abort=False)
+        return success(
+            data=AttachmentSafeUploadResponse(
+                attachment=AttachmentSafeResponse.model_validate(
+                    _with_preview_url(
+                        AttachmentSafeResponse.model_validate(
+                            result["attachment"], from_attributes=True
+                        ).model_dump(),
+                        current_user.tenant_id,
+                        can_preview_private=True,
+                    )
+                ),
+                url=result["url"],
+                used_bytes=result["used_bytes"],
+            ),
+            message=_("file.upload_success"),
+        )
+
+
+@router.post("/direct-upload/abort", summary="七牛直传 · abort")
 @auth_only
 async def abort_direct_upload(
-    request: Request,
-    db: DbSession,
-    current_user: ActiveTenantUser,
-    body: DirectUploadActionRequest,
+    request: Request, db: DbSession, current_user: ActiveTenantUser, body: DirectRef
 ):
-    service = DirectUploadService(
-        db,
-        tenant_id=current_user.tenant_id,
-        actor_id=current_user.id,
-        platform=False,
-        source=AttachmentSource.TENANT_USER,
-    )
-    await service.abort(body.upload_id)
-    return success(message=_("common.success"))
+    async with attachment_upload_transaction(db):
+        workflow = OrdinaryDirectUpload(
+            db,
+            tenant_id=current_user.tenant_id,
+            source=AttachmentSource.TENANT_USER,
+            uploader_id=current_user.id,
+        )
+        result = await workflow.settle(body.upload_id, abort=True)
+        return success(data=result, message=_("common.success"))
 
 
 @router.post("/upload", summary="用户端上传附件 / User upload attachment")

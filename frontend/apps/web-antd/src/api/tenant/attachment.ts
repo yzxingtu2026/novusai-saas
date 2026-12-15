@@ -21,14 +21,10 @@ import {
   FILE_PREFLIGHT_TIMEOUT_MS,
 } from '#/api/shared/attachment-preflight';
 import {
-  initDirectUploadApi,
-  isDirectUploadUnsupported,
-  uploadDirectObject,
-} from '#/api/shared/attachment-direct-upload';
-import {
   transformAttachmentInfo,
   transformStorageQuota,
 } from '#/api/shared/attachment-transform';
+import { uploadOrdinaryDirect } from '#/api/shared/ordinary-direct-upload';
 import {
   FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
   FILE_UPLOAD_TIMEOUT_MS,
@@ -400,28 +396,48 @@ export async function batchUploadAttachmentsApi(
   },
   options?: ApiRequestOptions,
 ): Promise<BatchUploadResponse> {
-  const { files, visibility = 'private', business_type, business_id } = params;
-  const formData = new FormData();
+  const { files, ...shared } = params;
+  if (files.length === 0 || files.length > 20)
+    throw new RangeError('Invalid batch size');
+  const items: BatchUploadItemResult[] = [];
+  let usedBytes = 0;
+  // Keep per-file outcomes and avoid contention on the tenant quota row.
   for (const file of files) {
-    formData.append('files', file);
+    options?.signal?.throwIfAborted();
+    try {
+      const result = await smartUploadFile(
+        { ...shared, file },
+        undefined,
+        options,
+      );
+      usedBytes = result.used_bytes;
+      items.push({
+        filename: file.name,
+        success: true,
+        attachment: result.attachment,
+        url: result.url,
+      });
+    } catch (error) {
+      options?.signal?.throwIfAborted();
+      items.push({
+        filename: file.name,
+        success: false,
+        error: error instanceof Error ? error.message : 'Upload failed',
+      });
+    }
   }
-  if (visibility) formData.append('visibility', visibility);
-  if (business_type) formData.append('business_type', business_type);
-  if (business_id) formData.append('business_id', String(business_id));
-  return requestClient.post<BatchUploadResponse>(
-    `${API_PREFIX}/batch-upload`,
-    formData,
-    {
-      ...options,
-      headers: { 'Content-Type': 'multipart/form-data' },
-      cancelDuplicateRequest: false,
-      timeout: options?.timeout ?? FILE_UPLOAD_FINALIZE_TIMEOUT_MS,
-    },
-  );
+  const successes = items.filter((item) => item.success).length;
+  return {
+    items,
+    success_count: successes,
+    failure_count: items.length - successes,
+    used_bytes: usedBytes,
+  };
 }
 
 /** Preflight response / 预检响应 */
 export interface PreflightResponse {
+  direct_upload?: boolean;
   exists: boolean;
   attachment: AttachmentInfoRaw | null;
   url: null | string;
@@ -517,35 +533,14 @@ export async function smartUploadFile(
         used_bytes: preflight.used_bytes ?? 0,
       };
     }
-  }
-
-  // Qiniu gets a browser form; other drivers explicitly opt out and retain the
-  // existing application upload path. A real direct upload failure is surfaced.
-  try {
-    const { business_type, business_id, visibility = 'private' } = params;
-    const ticket = await initDirectUploadApi(
-      '/tenant/attachments',
-      {
-        filename: file.name,
-        size: file.size,
-        mime_type: file.type,
-        hash: fileHash || undefined,
-        visibility,
-        business_type,
-        business_id,
-      },
-      options,
-    );
-    const directResult = await uploadDirectObject(ticket, file, {
-      signal: options?.signal,
-      onProgress: onProgress
-        ? (progress) => onProgress({ percent: 5 + Math.round(progress.percent * 0.95) })
-        : undefined,
-    });
-    onProgress?.({ percent: 100 });
-    return directResult as UploadAttachmentResponse;
-  } catch (error) {
-    if (!isDirectUploadUnsupported(error)) throw error;
+    if (preflight.direct_upload && file.size > 0) {
+      return uploadOrdinaryDirect<UploadAttachmentResponse>(
+        API_PREFIX,
+        params,
+        onProgress,
+        options,
+      );
+    }
   }
 
   // ===== Step 3: Actual upload / 第三步：实际上传 =====

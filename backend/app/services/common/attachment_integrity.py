@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import BinaryIO
 
 import anyio
@@ -63,7 +64,14 @@ async def verify_reusable_attachment(
     """
     if (size is not None and attachment.size != size) or attachment.size < 0:
         return False
-    if attachment.hash != file_hash or (file_hash is not None and len(file_hash) != 64):
+    is_qetag = (
+        attachment.driver == "qiniu-kodo"
+        and isinstance(file_hash, str)
+        and re.fullmatch(r"qetag:[A-Za-z0-9_-]{28}", file_hash) is not None
+    )
+    if attachment.hash != file_hash or (
+        file_hash is not None and len(file_hash) != 64 and not is_qetag
+    ):
         return False
 
     if storage_config is None:
@@ -91,6 +99,11 @@ async def verify_reusable_attachment(
 
     driver = storage_manager.get_driver(storage_config)
     try:
+        if is_qetag:
+            actual_size, _mime, etag = await driver.inspect_direct_upload(
+                attachment.path
+            )
+            return actual_size == attachment.size and file_hash == f"qetag:{etag}"
         if isinstance(driver, LocalStorageDriver):
             return await anyio.to_thread.run_sync(
                 _matches_local, driver, attachment.path, attachment.size, file_hash

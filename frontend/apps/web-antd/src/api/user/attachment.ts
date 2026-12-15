@@ -14,12 +14,8 @@ import {
   checkedPreflight,
   FILE_PREFLIGHT_TIMEOUT_MS,
 } from '#/api/shared/attachment-preflight';
-import {
-  initDirectUploadApi,
-  isDirectUploadUnsupported,
-  uploadDirectObject,
-} from '#/api/shared/attachment-direct-upload';
 import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
+import { uploadOrdinaryDirect } from '#/api/shared/ordinary-direct-upload';
 import { FILE_UPLOAD_TIMEOUT_MS } from '#/constants/upload';
 import { downloadBlob } from '#/utils/download';
 import { computeFileHash } from '#/utils/file-hash';
@@ -36,6 +32,7 @@ export interface UploadResult {
 
 /** Preflight response / 预检响应 */
 interface PreflightResult {
+  direct_upload?: boolean;
   attachment?: AttachmentInfoRaw;
   exists: boolean;
   url?: string;
@@ -209,30 +206,14 @@ export async function smartUploadFile(
         used_bytes: preflight.used_bytes ?? 0,
       };
     }
-  }
-
-  try {
-    const ticket = await initDirectUploadApi(
-      API_PREFIX,
-      {
-        filename: file.name,
-        size: file.size,
-        mime_type: file.type,
-        hash: fileHash || undefined,
-        visibility: params.visibility ?? 'private',
-      },
-      options,
-    );
-    const directResult = await uploadDirectObject(ticket, file, {
-      signal: options?.signal,
-      onProgress: onProgress
-        ? (progress) => onProgress({ percent: 5 + Math.round(progress.percent * 0.95) })
-        : undefined,
-    });
-    onProgress?.({ percent: 100 });
-    return directResult as UploadResult;
-  } catch (error) {
-    if (!isDirectUploadUnsupported(error)) throw error;
+    if (preflight.direct_upload && file.size > 0) {
+      return uploadOrdinaryDirect<UploadResult>(
+        API_PREFIX,
+        params,
+        onProgress,
+        options,
+      );
+    }
   }
 
   // Step 3: normal upload / 第三步：普通上传
