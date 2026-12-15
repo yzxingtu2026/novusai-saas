@@ -5,13 +5,17 @@ import type {
 
 export interface FilePickerProps {
   accept?: string;
+  businessType?: string;
   endpoint?: 'admin' | 'tenant';
   imageOnly?: boolean;
+  localOnly?: boolean;
   maxConcurrency?: number;
   maxCount?: number;
   maxFileSize?: number;
   maxRetries?: number;
   multiple?: boolean;
+  selectionVisibility?: StorageVisibility;
+  tenantId?: number;
   uploadVisibilityOptions?: boolean;
   visibility?: StorageVisibility;
 }

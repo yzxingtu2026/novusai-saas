@@ -8,6 +8,8 @@
   "releaseToUpload": "Release to upload",
   "dropFilesAnywhere": "Drop files anywhere in this window to upload",
   "orClickToSelect": "or click to select files",
+  "localSelectHint": "Drop files here or click to choose local files",
+  "localTypeRejected": "File type is not allowed",
   "maxSizeHint": "Maximum file size: {size}",
   "visibilityLabel": "Upload visibility",
   "visibilityPlaceholder": "Choose visibility",

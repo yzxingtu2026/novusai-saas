@@ -380,6 +380,30 @@ describe('filePicker shell slice', () => {
     coreState.current = createCoreState();
   });
 
+  it('keeps local selection isolated across cancel and reopen', async () => {
+    const wrapper = mountFilePicker({
+      props: { localOnly: true, multiple: true },
+    });
+    const input = wrapper.get('input[type="file"]');
+    const file = new File(['a'], 'secret.zip', { type: 'application/zip' });
+    Object.defineProperty(input.element, 'files', {
+      configurable: true,
+      value: [file],
+    });
+    await input.trigger('change');
+    expect(wrapper.text()).toContain('secret.zip');
+    const footer = wrapper.get('[data-testid="modal-footer"]');
+    await footer.findAll('button')[0]?.trigger('click');
+    expect(wrapper.emitted('localSelect')).toBeUndefined();
+    (wrapper.vm as unknown as { open: () => void }).open();
+    await nextTick();
+    expect(wrapper.text()).not.toContain('secret.zip');
+    await input.trigger('change');
+    await footer.findAll('button')[1]?.trigger('click');
+    expect(wrapper.emitted('localSelect')?.[0]).toEqual([[file]]);
+    expect(wrapper.emitted('select')).toBeUndefined();
+  });
+
   it('keeps the multi-select actions outside a long scrolling grid', async () => {
     const files = Array.from({ length: 19 }, (_, index) => ({
       id: index + 1,

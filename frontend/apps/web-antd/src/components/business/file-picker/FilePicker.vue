@@ -3,7 +3,7 @@ import type { FilePickerProps } from './types';
 
 import type { AttachmentInfo } from '#/types/attachment';
 
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
@@ -13,6 +13,7 @@ import {
   Col,
   Image,
   Input,
+  message,
   Pagination,
   Progress,
   Row,
@@ -23,28 +24,35 @@ import {
   Upload,
 } from 'ant-design-vue';
 
+import { $t } from '#/locales';
 import { formatDate } from '#/utils/common';
 import { formatFileSize, getFileIcon } from '#/utils/file';
 
+import { selectLocalFiles } from './local-file-selection';
 import { useFilePickerCore } from './use-file-picker-core';
 
 defineOptions({ name: 'FilePicker' });
 
 const props = withDefaults(defineProps<FilePickerProps>(), {
   accept: '*',
+  businessType: undefined,
   endpoint: undefined,
   imageOnly: false,
+  localOnly: false,
   maxConcurrency: 3,
   maxCount: 10,
   maxFileSize: 100 * 1024 * 1024,
   maxRetries: 2,
   multiple: false,
+  selectionVisibility: undefined,
+  tenantId: undefined,
   uploadVisibilityOptions: false,
   visibility: 'private',
 });
 
 const emit = defineEmits<{
   (e: 'select', files: AttachmentInfo[]): void;
+  (e: 'localSelect', files: File[]): void;
 }>();
 
 const {
@@ -104,16 +112,58 @@ const filesWithPreview = computed(() =>
   })),
 );
 
+const localInput = ref<HTMLInputElement | null>(null);
+const localFiles = ref<File[]>([]);
+const localDragOver = ref(false);
+
+function addLocalFiles(incoming: File[]) {
+  const result = selectLocalFiles(localFiles.value, incoming, {
+    accept: props.accept,
+    imageOnly: props.imageOnly,
+    maxCount: props.maxCount,
+    maxFileSize: props.maxFileSize,
+    multiple: props.multiple,
+    translate: $t,
+  });
+  localFiles.value = result.files;
+  for (const error of result.rejected) message.error(error);
+}
+
+function onLocalInputChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  addLocalFiles([...(input.files ?? [])]);
+  input.value = '';
+}
+
+function onLocalDrop(event: DragEvent) {
+  event.preventDefault();
+  localDragOver.value = false;
+  addLocalFiles([...(event.dataTransfer?.files ?? [])]);
+}
+
+function confirmLocalFiles() {
+  if (localFiles.value.length === 0) return;
+  emit('localSelect', [...localFiles.value]);
+  modalApi.close();
+}
+
+function openPicker() {
+  localFiles.value = [];
+  localDragOver.value = false;
+  if (localInput.value) localInput.value.value = '';
+  modalApi.open();
+}
+
 defineExpose({
   close: () => modalApi.close(),
-  open: () => modalApi.open(),
+  open: openPicker,
 });
 </script>
 
 <template>
   <Modal
     :title="$t('shared.filePicker.title')"
-    :footer="multiple"
+    :footer="multiple || localOnly"
     header-class="shrink-0 !pr-20"
     content-class="min-h-0 overflow-y-auto"
     footer-class="shrink-0 justify-between gap-2 px-4 py-3"
@@ -130,9 +180,11 @@ defineExpose({
           type="primary"
           size="small"
           class="shrink-0"
-          :disabled="selectedIds.size === 0"
+          :disabled="
+            localOnly ? localFiles.length === 0 : selectedIds.size === 0
+          "
           @mousedown.stop
-          @click.stop="handleConfirm"
+          @click.stop="localOnly ? confirmLocalFiles() : handleConfirm()"
         >
           <span class="max-[380px]:hidden">
             {{ $t('shared.filePicker.confirmSelection') }}
@@ -140,11 +192,76 @@ defineExpose({
           <span class="hidden max-[380px]:inline">
             {{ $t('shared.filePicker.confirmSelectionShort') }}
           </span>
-          <span v-if="selectedIds.size > 0"> ({{ selectedIds.size }})</span>
+          <span v-if="(localOnly ? localFiles.length : selectedIds.size) > 0">
+            ({{ localOnly ? localFiles.length : selectedIds.size }})
+          </span>
         </Button>
       </div>
     </template>
+    <div v-if="localOnly" class="flex min-h-[320px] flex-col gap-4">
+      <div
+        class="upload-dropzone group flex min-h-[150px] cursor-pointer items-center gap-5 rounded-xl px-6 py-5"
+        :class="{ 'border-primary bg-primary/5': localDragOver }"
+        @click="localInput?.click()"
+        @dragenter.prevent="localDragOver = true"
+        @dragover.prevent
+        @dragleave.prevent="localDragOver = false"
+        @drop="onLocalDrop"
+      >
+        <div
+          class="fp-drop-icon flex size-14 shrink-0 items-center justify-center rounded-2xl shadow-lg"
+        >
+          <IconifyIcon icon="lucide:cloud-upload" class="size-7 text-white" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <span class="text-[15px] font-semibold text-foreground">
+            {{ $t('shared.filePicker.localSelectHint') }}
+          </span>
+          <span
+            v-if="maxFileSize < Number.MAX_SAFE_INTEGER"
+            class="text-[13px] text-muted-foreground"
+          >
+            {{
+              $t('shared.filePicker.maxSizeHint', {
+                size: formatFileSize(maxFileSize),
+              })
+            }}
+          </span>
+        </div>
+        <input
+          ref="localInput"
+          type="file"
+          class="hidden"
+          :accept="accept"
+          :multiple="multiple"
+          @click.stop
+          @change="onLocalInputChange"
+        />
+      </div>
+      <div v-if="localFiles.length > 0" class="flex flex-col gap-1">
+        <div
+          v-for="(file, index) in localFiles"
+          :key="`${file.name}-${file.lastModified}-${index}`"
+          class="flex items-center gap-3 rounded-lg border border-border/60 px-3 py-2"
+        >
+          <IconifyIcon
+            :icon="getFileIcon(file.name, file.type)"
+            class="text-lg"
+          />
+          <span class="min-w-0 flex-1 truncate" :title="file.name">{{
+            file.name
+          }}</span>
+          <span class="text-xs text-muted-foreground">{{
+            formatFileSize(file.size)
+          }}</span>
+          <Button type="text" size="small" @click="localFiles.splice(index, 1)">
+            <IconifyIcon icon="lucide:x" />
+          </Button>
+        </div>
+      </div>
+    </div>
     <div
+      v-else
       class="relative flex min-h-[520px] flex-col"
       @dragenter.prevent="onModalDragEnter"
       @dragover.prevent="onModalDragOver"
@@ -687,9 +804,11 @@ defineExpose({
     <!-- Modal footer stays outside the scrollable content / 底栏位于滚动内容区之外 -->
     <template #footer>
       <span class="min-w-0 flex-1 text-xs text-muted-foreground">
-        <template v-if="selectedIds.size > 0">
+        <template v-if="(localOnly ? localFiles.length : selectedIds.size) > 0">
           {{
-            $t('shared.filePicker.selectedCount', { count: selectedIds.size })
+            $t('shared.filePicker.selectedCount', {
+              count: localOnly ? localFiles.length : selectedIds.size,
+            })
           }}
         </template>
       </span>
@@ -699,8 +818,10 @@ defineExpose({
         </Button>
         <Button
           type="primary"
-          :disabled="selectedIds.size === 0"
-          @click="handleConfirm"
+          :disabled="
+            localOnly ? localFiles.length === 0 : selectedIds.size === 0
+          "
+          @click="localOnly ? confirmLocalFiles() : handleConfirm()"
         >
           {{ $t('shared.filePicker.confirmSelection') }}
         </Button>
