@@ -37,7 +37,6 @@
   "extensionDenied": ".{ext} 类型的文件已被禁止上传",
   "selectedCount": "已选择 {count} 个文件",
   "confirmSelection": "确认选择",
-  "confirmSelectionShort": "确认选择",
   "maxCountExceeded": "最多只能选择 {count} 个文件",
   "categories": {
     "image": "图片",

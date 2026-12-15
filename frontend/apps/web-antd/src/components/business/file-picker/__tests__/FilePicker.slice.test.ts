@@ -470,6 +470,14 @@ describe('filePicker shell slice', () => {
     if (!bottomConfirm) throw new Error('Expected footer confirmation');
 
     expect(topConfirm.attributes('disabled')).toBeDefined();
+    expect(
+      topConfirm
+        .findAll('span')
+        .filter((span) =>
+          span.text().includes('shared.filePicker.confirmSelection'),
+        ),
+    ).toHaveLength(1);
+    expect(topConfirm.text()).not.toContain('confirmSelectionShort');
     expect(bottomConfirm.attributes('disabled')).toBeDefined();
     expect(header.text()).not.toContain('(2)');
     await topConfirm.trigger('click');

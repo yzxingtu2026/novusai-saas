@@ -186,12 +186,7 @@ defineExpose({
           @mousedown.stop
           @click.stop="localOnly ? confirmLocalFiles() : handleConfirm()"
         >
-          <span class="max-[380px]:hidden">
-            {{ $t('shared.filePicker.confirmSelection') }}
-          </span>
-          <span class="hidden max-[380px]:inline">
-            {{ $t('shared.filePicker.confirmSelectionShort') }}
-          </span>
+          <span>{{ $t('shared.filePicker.confirmSelection') }}</span>
           <span v-if="(localOnly ? localFiles.length : selectedIds.size) > 0">
             ({{ localOnly ? localFiles.length : selectedIds.size }})
           </span>

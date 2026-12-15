@@ -37,7 +37,6 @@
   "extensionDenied": "File type .{ext} is blocked",
   "selectedCount": "{count} file(s) selected",
   "confirmSelection": "Confirm selection",
-  "confirmSelectionShort": "Confirm",
   "maxCountExceeded": "You can select up to {count} files",
   "categories": {
     "image": "Image",
