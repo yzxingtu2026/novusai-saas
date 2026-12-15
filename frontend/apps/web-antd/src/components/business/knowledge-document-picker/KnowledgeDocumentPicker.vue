@@ -18,8 +18,9 @@ import { ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
-import { Button, Input, message, Modal, Upload } from 'ant-design-vue';
+import { Button, Input, message, Modal } from 'ant-design-vue';
 
+import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
 
 const props = defineProps<{
@@ -43,18 +44,21 @@ const urlModalVisible = ref(false);
 
 // ========== File Upload / 文件上传 ==========
 const uploading = ref(false);
+const documentPicker = ref<InstanceType<typeof FilePicker> | null>(null);
+const qaPicker = ref<InstanceType<typeof FilePicker> | null>(null);
 
-async function handleUpload(file: File) {
+async function handleUpload(files: File[]) {
   uploading.value = true;
   try {
-    await props.uploadFn(file);
-    emit('success');
-  } catch {
-    // handled by global interceptor / 错误由请求拦截器处理
+    await Promise.allSettled(
+      files.map(async (file) => {
+        await props.uploadFn(file);
+        emit('success');
+      }),
+    );
   } finally {
     uploading.value = false;
   }
-  return false;
 }
 
 // ========== Text Input / 文本输入 ==========
@@ -148,11 +152,11 @@ async function handleSubmitUrls() {
 // ========== Q&A Batch Import / 问答批量导入 ==========
 const qaBatchUploading = ref(false);
 
-async function handleQABatchUpload(file: File) {
-  if (!props.qaBatchFn) return false;
+async function handleQABatchUpload(files: File[]) {
+  if (!props.qaBatchFn || !files[0]) return;
   qaBatchUploading.value = true;
   try {
-    const result = (await props.qaBatchFn(file)) as {
+    const result = (await props.qaBatchFn(files[0])) as {
       imported?: number;
       skipped?: number;
     };
@@ -167,24 +171,25 @@ async function handleQABatchUpload(file: File) {
   } finally {
     qaBatchUploading.value = false;
   }
-  return false;
 }
 </script>
 
 <template>
   <div class="flex flex-wrap items-center gap-2">
     <!-- Upload file button / 上传文件按钮 -->
-    <Upload
-      :before-upload="handleUpload"
-      :show-upload-list="false"
-      :multiple="true"
+    <Button :loading="uploading" size="small" @click="documentPicker?.open()">
+      <IconifyIcon icon="lucide:upload" class="mr-1 size-3.5" />
+      {{ $t('shared.knowledgeDocPicker.upload.tab') }}
+    </Button>
+    <FilePicker
+      ref="documentPicker"
+      local-only
+      multiple
       :accept="accept || KB_ACCEPT"
-    >
-      <Button :loading="uploading" size="small">
-        <IconifyIcon icon="lucide:upload" class="mr-1 size-3.5" />
-        {{ $t('shared.knowledgeDocPicker.upload.tab') }}
-      </Button>
-    </Upload>
+      :max-count="Number.MAX_SAFE_INTEGER"
+      :max-file-size="Number.MAX_SAFE_INTEGER"
+      @local-select="handleUpload"
+    />
 
     <!-- Paste text button / 粘贴文本按钮 -->
     <Button v-if="textFn" size="small" @click="textModalVisible = true">
@@ -205,17 +210,23 @@ async function handleQABatchUpload(file: File) {
     </Button>
 
     <!-- Q&A batch import / Q&A 批量导入 -->
-    <Upload
+    <Button
       v-if="qaBatchFn"
-      :before-upload="handleQABatchUpload"
-      :show-upload-list="false"
-      accept=".csv,.xlsx"
+      size="small"
+      :loading="qaBatchUploading"
+      @click="qaPicker?.open()"
     >
-      <Button size="small" :loading="qaBatchUploading">
-        <IconifyIcon icon="lucide:file-spreadsheet" class="mr-1 size-3.5" />
-        {{ $t('shared.knowledgeDocPicker.qa.batchImport') }}
-      </Button>
-    </Upload>
+      <IconifyIcon icon="lucide:file-spreadsheet" class="mr-1 size-3.5" />
+      {{ $t('shared.knowledgeDocPicker.qa.batchImport') }}
+    </Button>
+    <FilePicker
+      v-if="qaBatchFn"
+      ref="qaPicker"
+      local-only
+      accept=".csv,.xlsx"
+      :max-file-size="Number.MAX_SAFE_INTEGER"
+      @local-select="handleQABatchUpload"
+    />
   </div>
 
   <!-- ========== Text paste modal / 文本粘贴弹窗 ========== -->

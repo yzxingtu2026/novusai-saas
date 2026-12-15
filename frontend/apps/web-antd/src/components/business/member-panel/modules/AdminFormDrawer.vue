@@ -10,16 +10,18 @@ import type { MemberPanelMember } from '../types';
  * 使用自定义提交逻辑处理当前组织节点下的成员 CRUD。
  */
 import type { adminApi, tenantApi } from '#/api';
+import type { AttachmentInfo } from '#/types/attachment';
 
 import { computed, ref } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
 
-import { Avatar, message, Spin, Upload } from 'ant-design-vue';
+import { Avatar, message } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import { adminApi as admin, tenantApi as tenant } from '#/api';
+import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
 import { useAccess } from '#/utils';
 import { toAttachmentImageUrl } from '#/utils/image';
@@ -49,7 +51,7 @@ const props = withDefaults(
 );
 const emits = defineEmits<{ success: [] }>();
 const avatarValue = ref('');
-const avatarUploading = ref(false);
+const avatarPicker = ref<InstanceType<typeof FilePicker> | null>(null);
 const { hasAccessByCodes } = useAccess();
 const currentRecordCanManageAi = ref(false);
 const sourceRecordCanManageAi = ref(false);
@@ -72,47 +74,11 @@ const avatarInitial = computed(() => {
 const currentNickname = ref('');
 const currentUsername = ref('');
 
-async function handleAvatarUpload(file: File) {
-  avatarUploading.value = true;
-  try {
-    const result =
-      props.apiPrefix === 'tenant'
-        ? await tenant.smartUploadFile({
-            file,
-            visibility: 'public',
-            business_type: 'avatar',
-          })
-        : await admin.smartUploadFile({
-            file,
-            visibility: 'public',
-            business_type: 'avatar',
-          });
-    const attachmentId = String(
-      (result as { attachment?: { id?: number } }).attachment?.id || '',
-    );
-    if (!attachmentId) throw new Error('Upload failed');
-    avatarValue.value = attachmentId;
-    message.success($t('shared.memberPanel.form.messages.avatarUpdated'));
-  } catch {
-    message.error($t('shared.memberPanel.form.messages.avatarFailed'));
-  } finally {
-    avatarUploading.value = false;
-  }
-}
-
-function beforeAvatarUpload(file: File) {
-  const isImage = file.type.startsWith('image/');
-  if (!isImage) {
-    message.error($t('shared.memberPanel.form.messages.avatarTypeError'));
-    return false;
-  }
-  const isLt2M = file.size / 1024 / 1024 < 2;
-  if (!isLt2M) {
-    message.error($t('shared.memberPanel.form.messages.avatarSizeError'));
-    return false;
-  }
-  handleAvatarUpload(file);
-  return false;
+function handleAvatarSelect(files: AttachmentInfo[]) {
+  const id = files[0]?.id;
+  if (!id) return;
+  avatarValue.value = String(id);
+  message.success($t('shared.memberPanel.form.messages.avatarUpdated'));
 }
 
 const isEdit = ref(false);
@@ -423,11 +389,7 @@ defineExpose({ openCreate, openEdit });
     <!-- Avatar upload section (edit mode) -->
     <div v-if="isEdit" class="mb-6 flex justify-center">
       <div class="group relative">
-        <Upload
-          :show-upload-list="false"
-          :before-upload="beforeAvatarUpload"
-          accept="image/*"
-        >
+        <div @click="avatarPicker?.open()">
           <div class="relative cursor-pointer">
             <Avatar
               v-if="avatarSrc"
@@ -446,15 +408,22 @@ defineExpose({ openCreate, openEdit });
             <div
               class="absolute inset-0 flex items-center justify-center rounded-full bg-black/40 opacity-0 transition-all group-hover:opacity-100"
             >
-              <Spin v-if="avatarUploading" size="small" />
-              <IconifyIcon
-                v-else
-                icon="lucide:camera"
-                class="size-5 text-white"
-              />
+              <IconifyIcon icon="lucide:camera" class="size-5 text-white" />
             </div>
           </div>
-        </Upload>
+        </div>
+        <FilePicker
+          ref="avatarPicker"
+          :endpoint="apiPrefix"
+          accept="image/*"
+          image-only
+          business-type="avatar"
+          visibility="public"
+          selection-visibility="public"
+          :tenant-id="apiPrefix === 'admin' ? 0 : undefined"
+          :max-file-size="2 * 1024 * 1024"
+          @select="handleAvatarSelect"
+        />
       </div>
     </div>
     <Form />

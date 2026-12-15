@@ -23,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   updateMemberApi: vi.fn(),
 }));
 
+vi.mock('#/components/business/file-picker', () => ({
+  FilePicker: { name: 'FilePicker', render: () => null },
+}));
+
 vi.mock('#/locales', () => ({
   $t: (key: string) => mocks.translations[key] ?? key,
 }));

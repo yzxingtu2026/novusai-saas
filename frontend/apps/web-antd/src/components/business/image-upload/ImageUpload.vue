@@ -8,18 +8,20 @@
  * Auto-detects admin/tenant endpoint from URL, calls corresponding upload API.
  * 自动根据 URL 检测 admin/tenant 端，调用对应的上传 API。
  */
+import type { AttachmentInfo } from '#/types/attachment';
+
 import { computed, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
 import { Button, Spin, Upload } from 'ant-design-vue';
 
-import { smartUploadFile as adminUploadApi } from '#/api/admin/attachment';
-import { smartUploadFile as tenantUploadApi } from '#/api/tenant/attachment';
 import { smartUploadFile as userUploadApi } from '#/api/user/attachment';
+import { FilePicker } from '#/components/business/file-picker';
 import { $t as t } from '#/locales';
 import { showRequestError } from '#/utils/error-helpers';
 import { toAttachmentImageUrl } from '#/utils/image';
+import { browserUploadEndpoint } from '#/utils/upload-endpoint';
 
 const props = withDefaults(
   defineProps<{
@@ -43,13 +45,11 @@ const props = withDefaults(
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>();
 
 const uploading = ref(false);
+const picker = ref<InstanceType<typeof FilePicker> | null>(null);
 
 const resolvedEndpoint = computed(() => {
   if (props.endpoint) return props.endpoint;
-  const path = window.location.pathname;
-  if (path.startsWith('/admin')) return 'admin';
-  if (path.startsWith('/tenant')) return 'tenant';
-  return 'user';
+  return browserUploadEndpoint();
 });
 
 const previewUrl = computed(() =>
@@ -67,30 +67,12 @@ async function handleCustomRequest(options: {
   uploading.value = true;
   try {
     const uploadFile = file as File;
-    let attachmentId: number | undefined;
-
-    if (resolvedEndpoint.value === 'admin') {
-      const result = await adminUploadApi(
-        { file: uploadFile, tenant_id: 0, visibility: props.visibility },
-        (progress) => onProgress?.({ percent: progress.percent }),
-        requestOptions,
-      );
-      attachmentId = result.attachment?.id;
-    } else if (resolvedEndpoint.value === 'user') {
-      const result = await userUploadApi(
-        { file: uploadFile, visibility: props.visibility },
-        (progress) => onProgress?.({ percent: progress.percent }),
-        requestOptions,
-      );
-      attachmentId = result.attachment?.id;
-    } else {
-      const result = await tenantUploadApi(
-        { file: uploadFile, visibility: props.visibility },
-        (progress) => onProgress?.({ percent: progress.percent }),
-        requestOptions,
-      );
-      attachmentId = result.attachment?.id;
-    }
+    const result = await userUploadApi(
+      { file: uploadFile, visibility: props.visibility },
+      (progress) => onProgress?.({ percent: progress.percent }),
+      requestOptions,
+    );
+    const attachmentId = result.attachment?.id;
 
     if (attachmentId) {
       emit('update:modelValue', String(attachmentId));
@@ -106,6 +88,10 @@ async function handleCustomRequest(options: {
 
 function handleRemove() {
   emit('update:modelValue', '');
+}
+
+function handleSelect(files: AttachmentInfo[]) {
+  if (files[0]?.id) emit('update:modelValue', String(files[0].id));
 }
 </script>
 
@@ -138,6 +124,7 @@ function handleRemove() {
     <!-- Upload button / 上传按钮 -->
     <Spin :spinning="uploading" size="small">
       <Upload
+        v-if="resolvedEndpoint === 'user'"
         :custom-request="handleCustomRequest"
         :show-upload-list="false"
         :accept="accept"
@@ -151,6 +138,21 @@ function handleRemove() {
           }}
         </Button>
       </Upload>
+      <Button v-else @click="picker?.open()">
+        <template #icon><IconifyIcon icon="lucide:image-plus" /></template>
+        {{ previewUrl ? t('shared.common.change') : t('shared.common.upload') }}
+      </Button>
     </Spin>
+    <FilePicker
+      v-if="resolvedEndpoint !== 'user'"
+      ref="picker"
+      :endpoint="resolvedEndpoint"
+      :accept="accept"
+      image-only
+      :visibility="visibility"
+      :selection-visibility="visibility"
+      :tenant-id="resolvedEndpoint === 'admin' ? 0 : undefined"
+      @select="handleSelect"
+    />
   </div>
 </template>

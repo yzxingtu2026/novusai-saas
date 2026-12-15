@@ -9,7 +9,7 @@ import { computed, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
-import { Alert, Button, message, Modal, Tag, Upload } from 'ant-design-vue';
+import { Alert, Button, message, Modal, Tag } from 'ant-design-vue';
 
 import {
   getPluginTenantExposureColor,
@@ -22,6 +22,7 @@ import {
   marketplaceConfirmInstallApi,
   marketplacePreviewInstallApi,
 } from '#/api/admin/plugin-marketplace';
+import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
 import { resolvePluginMetadataIcon } from '#/utils/plugin-metadata-icon';
 import { getScopeColor, getScopeText } from '#/utils/scope-helpers';
@@ -50,6 +51,7 @@ const previewLoading = ref(false);
 
 const marketplaceTarget = ref<MarketplaceInstallTarget | null>(null);
 const selectedFile = ref<File | null>(null);
+const packagePicker = ref<InstanceType<typeof FilePicker> | null>(null);
 const previewInfo = ref<InstallPreview | null>(null);
 const expandedItems = ref<Set<string>>(new Set());
 
@@ -109,7 +111,9 @@ function toggleExpand(type: string) {
   }
 }
 
-async function handleBeforeUpload(file: File) {
+async function handleBeforeUpload(files: File[]) {
+  const file = files[0];
+  if (!file) return false;
   if (!(file instanceof File)) return false;
 
   if (file.size > MAX_FILE_SIZE) {
@@ -302,41 +306,21 @@ defineExpose({ open, openMarketplace });
   >
     <!-- ===== Step 1: Upload ===== -->
     <div v-if="step === 'upload'" class="py-2">
-      <Upload.Dragger
-        accept=".zip"
-        :multiple="false"
-        :show-upload-list="false"
+      <Button
+        data-testid="pick-plugin-package"
         :disabled="previewLoading"
-        :before-upload="handleBeforeUpload"
+        @click="packagePicker?.open()"
       >
-        <div class="flex flex-col items-center gap-4 py-10">
-          <div
-            class="flex size-16 items-center justify-center rounded-2xl shadow-lg"
-            :style="{
-              background:
-                'linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--primary) / 75%) 100%)',
-            }"
-          >
-            <IconifyIcon
-              :icon="previewLoading ? 'lucide:loader-2' : 'lucide:cloud-upload'"
-              class="size-8 text-white"
-              :class="{ 'animate-spin': previewLoading }"
-            />
-          </div>
-          <div class="flex flex-col items-center gap-1.5">
-            <span class="text-sm font-semibold text-foreground">
-              {{
-                previewLoading
-                  ? $t('admin.plugin.preview.title')
-                  : $t('admin.plugin.upload')
-              }}
-            </span>
-            <span class="text-xs text-muted-foreground">
-              {{ $t('admin.plugin.uploadHint') }}
-            </span>
-          </div>
-        </div>
-      </Upload.Dragger>
+        <IconifyIcon icon="lucide:cloud-upload" class="mr-2 size-4" />
+        {{ $t('admin.plugin.upload') }}
+      </Button>
+      <FilePicker
+        ref="packagePicker"
+        local-only
+        accept=".zip"
+        :max-file-size="MAX_FILE_SIZE"
+        @local-select="handleBeforeUpload"
+      />
     </div>
 
     <!-- ===== Step 2: Preview + Confirm ===== -->

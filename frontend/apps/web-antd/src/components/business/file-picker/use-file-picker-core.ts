@@ -20,6 +20,7 @@ import {
   getUploadRulesApi as adminGetUploadRulesApi,
   smartUploadFile as adminSmartUploadFile,
 } from '#/api/admin/attachment';
+import { transformAttachmentInfo } from '#/api/shared/attachment-transform';
 import {
   batchUploadAttachmentsApi as tenantBatchUploadApi,
   getAttachmentListApi as tenantGetAttachmentListApi,
@@ -28,6 +29,7 @@ import {
 } from '#/api/tenant/attachment';
 import { $t } from '#/locales';
 import { getErrorMessage, getErrorStatus } from '#/utils/error-helpers';
+import { formatFileSize } from '#/utils/file';
 import { getAttachmentUrl } from '#/utils/image';
 
 import {
@@ -38,11 +40,28 @@ import {
   resolveFilePickerEndpoint,
   validateFilePickerFile,
 } from './file-picker-contracts';
+import { acceptsFileType } from './local-file-selection';
 
 interface UseFilePickerCoreOptions {
   onSelect: (files: AttachmentInfo[]) => void;
-  props: Pick<FilePickerProps, 'endpoint'> &
-    Required<Omit<FilePickerProps, 'endpoint'>>;
+  props: Pick<
+    FilePickerProps,
+    | 'businessType'
+    | 'endpoint'
+    | 'localOnly'
+    | 'selectionVisibility'
+    | 'tenantId'
+  > &
+    Required<
+      Omit<
+        FilePickerProps,
+        | 'businessType'
+        | 'endpoint'
+        | 'localOnly'
+        | 'selectionVisibility'
+        | 'tenantId'
+      >
+    >;
 }
 
 interface UploadRequestPayload {
@@ -64,10 +83,13 @@ function isUploadRequestPayload(value: unknown): value is UploadRequestPayload {
 
 export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   const { onSelect, props } = options;
-  const route = useRoute();
+  const route = props.localOnly ? null : useRoute();
 
   const resolvedEndpoint = computed(() => {
-    return resolveFilePickerEndpoint(props.endpoint, route.path);
+    return resolveFilePickerEndpoint(
+      props.endpoint,
+      route?.path ?? window.location.pathname,
+    );
   });
 
   const uploadRules = ref<null | UploadRules>(null);
@@ -79,6 +101,12 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   );
   const selectedUploadVisibility = ref<StorageVisibility>();
   const effectiveUploadVisibility = computed(() => {
+    if (
+      props.selectionVisibility &&
+      uploadRules.value &&
+      !supportedUploadVisibilities.value.includes(props.selectionVisibility)
+    )
+      return undefined;
     if (supportedUploadVisibilities.value.length === 1)
       return supportedUploadVisibilities.value[0];
     if (!props.uploadVisibilityOptions) return props.visibility;
@@ -89,7 +117,10 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   });
   const effectiveMaxFileSize = computed(() => {
     if (uploadRules.value) {
-      return uploadRules.value.maxFileSizeMb * 1024 * 1024;
+      return Math.min(
+        props.maxFileSize,
+        uploadRules.value.maxFileSizeMb * 1024 * 1024,
+      );
     }
     return props.maxFileSize;
   });
@@ -107,6 +138,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   );
 
   async function loadUploadRules() {
+    if (props.localOnly) return;
     if (!props.uploadVisibilityOptions && uploadRules.value) return;
     const request = ++uploadRulesRequest;
     uploadRulesLoading.value = true;
@@ -143,6 +175,10 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       selectedUploadVisibility.value = undefined;
       if (props.uploadVisibilityOptions) uploadRules.value = null;
       if (isOpen) {
+        selectedIds.value = new Set();
+        selectedRecords.value = [];
+      }
+      if (isOpen && !props.localOnly) {
         void loadFiles();
         void loadUploadRules();
       }
@@ -152,6 +188,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   const loading = ref(false);
   const uploading = ref(false);
   const files = ref<AttachmentInfo[]>([]);
+  const selectedRecords = ref<AttachmentInfo[]>([]);
   const selectedIds = ref<Set<number>>(new Set());
   const searchKeyword = ref('');
   const categoryFilter = ref<string>('');
@@ -191,9 +228,17 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     { label: $t('shared.filePicker.categories.other'), value: 'other' },
   ]);
 
-  const selectedFiles = computed(() =>
-    files.value.filter((file) => selectedIds.value.has(file.id)),
-  );
+  const selectedFiles = computed(() => {
+    const available = new Map(
+      [...files.value, ...selectedRecords.value].map((file) => [file.id, file]),
+    );
+    const selected: AttachmentInfo[] = [];
+    for (const id of selectedIds.value) {
+      const file = available.get(id);
+      if (file) selected.push(file);
+    }
+    return selected;
+  });
 
   function isImage(file: AttachmentInfo): boolean {
     return file.category === 'image' || !!file.mimeType?.startsWith('image/');
@@ -221,6 +266,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   }
 
   async function loadFiles() {
+    if (props.localOnly) return;
     loading.value = true;
     try {
       const params: AttachmentListQueryParams = buildFilePickerListQuery({
@@ -231,6 +277,12 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
         pageSize: pageSize.value,
         searchKeyword: searchKeyword.value,
       });
+      if (props.tenantId !== undefined && resolvedEndpoint.value === 'admin') {
+        params['filter[tenant_id][eq]'] = props.tenantId;
+      }
+      if (props.selectionVisibility) {
+        params['filter[visibility][eq]'] = props.selectionVisibility;
+      }
       const listApi =
         resolvedEndpoint.value === 'admin'
           ? adminGetAttachmentListApi
@@ -260,12 +312,47 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     void loadFiles();
   }
 
+  function canSelect(file: AttachmentInfo) {
+    if (
+      props.selectionVisibility &&
+      file.visibility !== props.selectionVisibility
+    )
+      return false;
+    if (
+      props.tenantId !== undefined &&
+      resolvedEndpoint.value === 'admin' &&
+      file.tenantId !== props.tenantId
+    )
+      return false;
+    if (file.size > props.maxFileSize) {
+      message.warning(
+        $t('shared.filePicker.fileTooLarge', {
+          maxSize: formatFileSize(props.maxFileSize),
+        }),
+      );
+      return false;
+    }
+    if (
+      (props.imageOnly && !file.mimeType?.startsWith('image/')) ||
+      !acceptsFileType(file.name, file.mimeType ?? '', props.accept)
+    ) {
+      message.warning($t('shared.filePicker.localTypeRejected'));
+      return false;
+    }
+    return true;
+  }
+
   function handleFileClick(file: AttachmentInfo) {
+    if (props.localOnly || !canSelect(file)) return;
     if (props.multiple) {
       if (selectedIds.value.has(file.id)) {
         selectedIds.value.delete(file.id);
+        selectedRecords.value = selectedRecords.value.filter(
+          (item) => item.id !== file.id,
+        );
       } else if (selectedIds.value.size < props.maxCount) {
         selectedIds.value.add(file.id);
+        selectedRecords.value = [...selectedRecords.value, file];
       } else {
         message.warning(
           $t('shared.filePicker.maxCountExceeded', { count: props.maxCount }),
@@ -279,6 +366,9 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   }
 
   function validateFile(file: File): null | string {
+    if (!acceptsFileType(file.name, file.type, props.accept)) {
+      return $t('shared.filePicker.localTypeRejected');
+    }
     return validateFilePickerFile({
       effectiveMaxFileSize: effectiveMaxFileSize.value,
       file,
@@ -318,14 +408,24 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
             ) =>
               adminSmartUploadFile(
                 {
+                  business_type: props.businessType,
                   file: payload.file,
-                  tenant_id: 0,
+                  tenant_id: props.tenantId ?? 0,
                   visibility: payload.visibility,
                 },
                 onProgress,
                 requestOptions,
               )
-          : tenantSmartUploadFile;
+          : (
+              payload: { file: File; visibility: StorageVisibility },
+              onProgress: (progress: UploadProgress) => void,
+              requestOptions: UploadSignalOptions,
+            ) =>
+              tenantSmartUploadFile(
+                { ...payload, business_type: props.businessType },
+                onProgress,
+                requestOptions,
+              );
       const result = await uploadFn(
         { file: task.file, visibility: task.visibility },
         (progress) => {
@@ -339,6 +439,10 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       if (!props.multiple) selectedIds.value.clear();
       if (selectedIds.value.size < props.maxCount) {
         selectedIds.value.add(result.attachment.id);
+        selectedRecords.value = [
+          ...selectedRecords.value,
+          transformAttachmentInfo(result.attachment),
+        ];
         selectedIds.value = new Set(selectedIds.value);
       }
     } catch (error: unknown) {
@@ -406,11 +510,19 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     try {
       const batchApi =
         resolvedEndpoint.value === 'admin'
-          ? (payload: { files: File[]; visibility?: 'private' | 'public' }) =>
-              adminBatchUploadApi({ ...payload, tenant_id: 0 })
+          ? (payload: {
+              business_type?: string;
+              files: File[];
+              visibility?: 'private' | 'public';
+            }) =>
+              adminBatchUploadApi({
+                ...payload,
+                tenant_id: props.tenantId ?? 0,
+              })
           : tenantBatchUploadApi;
 
       const result = await batchApi({
+        business_type: props.businessType,
         files: batchFiles,
         visibility,
       });
@@ -425,6 +537,10 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
             if (!props.multiple) selectedIds.value.clear();
             if (selectedIds.value.size < props.maxCount) {
               selectedIds.value.add(item.attachment.id);
+              selectedRecords.value = [
+                ...selectedRecords.value,
+                transformAttachmentInfo(item.attachment),
+              ];
               selectedIds.value = new Set(selectedIds.value);
             }
           }
@@ -452,6 +568,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     fileList: File[],
     snapshotVisibility?: StorageVisibility,
   ) {
+    if (props.localOnly) return;
     const visibility = snapshotVisibility ?? effectiveUploadVisibility.value;
     if (!visibility) return;
     if (
@@ -505,6 +622,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   }
 
   function handleCustomUpload(options: unknown) {
+    if (props.localOnly) return;
     if (!isUploadRequestPayload(options)) {
       return;
     }
@@ -583,6 +701,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     event.stopPropagation();
     dragCounter = 0;
     isDragOver.value = false;
+    if (props.localOnly) return;
     const droppedFiles = event.dataTransfer?.files;
     if (droppedFiles?.length) {
       addFilesToQueue([...droppedFiles]);
@@ -600,6 +719,12 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   });
 
   function handleConfirm() {
+    if (
+      props.localOnly ||
+      selectedFiles.value.length === 0 ||
+      !selectedFiles.value.every((file) => canSelect(file))
+    )
+      return;
     onSelect(selectedFiles.value);
     modalApi.close();
   }
@@ -608,6 +733,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     () => modalApi.getData(),
     () => {
       selectedIds.value.clear();
+      selectedRecords.value = [];
       searchKeyword.value = '';
       categoryFilter.value = '';
       currentPage.value = 1;

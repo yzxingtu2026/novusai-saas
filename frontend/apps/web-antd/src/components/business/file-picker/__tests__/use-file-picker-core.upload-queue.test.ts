@@ -2,6 +2,8 @@ import type { UnwrapRef } from 'vue';
 
 import type { FilePickerProps, UploadTask } from '../types';
 
+import type { AttachmentInfo } from '#/types/attachment';
+
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent } from 'vue';
@@ -78,7 +80,16 @@ vi.mock('@vben/common-ui', async () => {
 type FilePickerVm = UnwrapRef<ReturnType<typeof useFilePickerCore>>;
 
 const BASE_PROPS: Pick<FilePickerProps, 'endpoint'> &
-  Required<Omit<FilePickerProps, 'endpoint'>> = {
+  Required<
+    Omit<
+      FilePickerProps,
+      | 'businessType'
+      | 'endpoint'
+      | 'localOnly'
+      | 'selectionVisibility'
+      | 'tenantId'
+    >
+  > = {
   accept: '',
   endpoint: 'admin',
   imageOnly: false,
@@ -178,6 +189,66 @@ afterEach(() => {
 });
 
 describe('use-file-picker-core upload queue', () => {
+  it('keeps avatar uploads scoped to their business type, tenant and visibility', async () => {
+    const file = createFile('avatar.png', 128, 'image/png');
+    const { vm, onSelect } = mountHarness({
+      accept: 'image/*',
+      businessType: 'avatar',
+      imageOnly: true,
+      multiple: false,
+      selectionVisibility: 'public',
+      tenantId: 0,
+      visibility: 'public',
+    });
+    await vm.loadFiles();
+    expect(mockAdminApi.getAttachmentListApi).toHaveBeenCalledWith(
+      expect.objectContaining({
+        'filter[tenant_id][eq]': 0,
+        'filter[visibility][eq]': 'public',
+      }),
+    );
+    vm.handleFileClick({
+      id: 4,
+      tenantId: 0,
+      name: 'private.png',
+      size: 1,
+      mimeType: 'image/png',
+      visibility: 'private',
+    } as AttachmentInfo);
+    vm.handleFileClick({
+      id: 5,
+      tenantId: 2,
+      name: 'other.png',
+      size: 1,
+      mimeType: 'image/png',
+      visibility: 'public',
+    } as AttachmentInfo);
+    expect(onSelect).not.toHaveBeenCalled();
+    vm.handleCustomUpload({ file });
+    expect(mockAdminApi.smartUploadFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        file,
+        business_type: 'avatar',
+        tenant_id: 0,
+        visibility: 'public',
+      }),
+      expect.any(Function),
+      expect.any(Object),
+    );
+  });
+  it('does not call attachment APIs in local-only mode', async () => {
+    const { vm } = mountHarness({ localOnly: true });
+    modalLifecycle.onOpenChange?.(true);
+    await vm.loadFiles();
+    await vm.loadUploadRules();
+    vm.handleCustomUpload({ file: createFile('private.zip', 128) });
+    vm.onModalDrop(createDropEvent([createFile('private.zip', 128)]));
+    await flushPromises();
+    expect(mockAdminApi.getAttachmentListApi).not.toHaveBeenCalled();
+    expect(mockAdminApi.getUploadRulesApi).not.toHaveBeenCalled();
+    expect(mockAdminApi.smartUploadFile).not.toHaveBeenCalled();
+    expect(mockAdminApi.batchUploadAttachmentsApi).not.toHaveBeenCalled();
+  });
   it('blocks uploads until rules load and selects a public-only bucket automatically', async () => {
     mockTenantApi.getUploadRulesApi.mockResolvedValue({
       supported_visibilities: ['public'],

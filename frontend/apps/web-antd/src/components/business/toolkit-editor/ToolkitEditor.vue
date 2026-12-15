@@ -29,9 +29,9 @@ import {
   Spin,
   Tag,
   Tooltip,
-  Upload,
 } from 'ant-design-vue';
 
+import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
 
 defineOptions({ name: 'ToolkitEditor' });
@@ -57,6 +57,7 @@ const emit = defineEmits<{
   parseComplete: [schema: null | Record<string, unknown>];
   'update:value': [val: string];
 }>();
+const sourcePicker = ref<InstanceType<typeof FilePicker> | null>(null);
 
 // ── i18n helper / 国际化封装 ──
 function t(key: string): string {
@@ -248,10 +249,12 @@ function applyTemplate(tpl: string) {
 }
 
 // ── File upload / 文件上传 ──
-function handleBeforeUpload(file: File): false {
+function handleBeforeUpload(files: File[]) {
+  const file = files[0];
+  if (!file) return;
   if (!file.name.endsWith('.py')) {
     message.error(t('onlyPyFiles'));
-    return false;
+    return;
   }
   file
     .text()
@@ -263,7 +266,6 @@ function handleBeforeUpload(file: File): false {
     .catch(() => {
       message.error(t('networkError'));
     });
-  return false;
 }
 
 // ── Active panel for collapse / 折叠面板激活项 ──
@@ -300,19 +302,23 @@ const activeKeys = ref<string[]>(['tools']);
             </Menu>
           </template>
         </Dropdown>
-        <Upload
-          :before-upload="handleBeforeUpload"
-          accept=".py"
-          :show-upload-list="false"
+        <Button
+          size="small"
           :disabled="props.disabled"
+          @click="sourcePicker?.open()"
         >
-          <Button size="small" :disabled="props.disabled">
-            <template #icon>
-              <IconifyIcon icon="lucide:upload" class="size-3.5" />
-            </template>
-            {{ t('uploadFile') }}
-          </Button>
-        </Upload>
+          <template #icon>
+            <IconifyIcon icon="lucide:upload" class="size-3.5" />
+          </template>
+          {{ t('uploadFile') }}
+        </Button>
+        <FilePicker
+          ref="sourcePicker"
+          local-only
+          accept=".py"
+          :max-file-size="Number.MAX_SAFE_INTEGER"
+          @local-select="handleBeforeUpload"
+        />
       </div>
       <!-- Monaco -->
       <div class="flex-1 overflow-hidden rounded border border-border">

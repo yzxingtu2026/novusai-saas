@@ -62,6 +62,13 @@ export function resolveFilePickerEndpoint(
 export function resolveAcceptMimeFilter(accept: FilePickerProps['accept']) {
   if (!accept || accept === '*') return '';
   const parts = accept.split(',').map((item) => item.trim());
+  if (
+    parts.length !== 1 &&
+    !parts.every((part) =>
+      /^(?:image\/\*|\.(?:avif|bmp|gif|jpe?g|png|svg|webp))$/i.test(part),
+    )
+  )
+    return '';
   const mimeWild = parts.find((item) => item.endsWith('/*'));
   return mimeWild ? mimeWild.replace('/*', '') : '';
 }

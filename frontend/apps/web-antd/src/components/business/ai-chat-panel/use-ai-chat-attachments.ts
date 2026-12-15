@@ -163,15 +163,16 @@ export function useAIChatAttachments(deps: UseAIChatAttachmentsDeps) {
     }
   }
 
-  async function handleFileSelect(e: Event) {
-    const input = e.target as HTMLInputElement;
-    if (!input.files?.length) return;
-    for (const file of input.files) {
+  async function handleFileSelect(input: Event | File[]) {
+    const files = Array.isArray(input)
+      ? input
+      : [...((input.target as HTMLInputElement).files ?? [])];
+    for (const file of files) {
       if (!validateUpload(file)) continue;
       const att = await uploadFile(file);
       if (att) pendingAttachments.value.push(att);
     }
-    input.value = '';
+    if (!Array.isArray(input)) (input.target as HTMLInputElement).value = '';
   }
 
   async function handlePaste(e: ClipboardEvent) {

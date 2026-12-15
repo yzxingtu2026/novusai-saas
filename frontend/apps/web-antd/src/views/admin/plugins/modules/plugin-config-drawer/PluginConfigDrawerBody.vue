@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ref } from 'vue';
+
 import { IconifyIcon } from '@vben/icons';
 
 import {
@@ -17,7 +19,6 @@ import {
   Switch,
   Table,
   Tag,
-  Upload,
 } from 'ant-design-vue';
 
 import {
@@ -25,6 +26,7 @@ import {
   getPluginTenantExposureLabelKey,
 } from '#/api/admin/plugin';
 import { ConfigImagePicker } from '#/components/business/config-image-picker';
+import { FilePicker } from '#/components/business/file-picker';
 import { MarkdownRender } from '#/components/business/markdown-render';
 import { $t } from '#/locales';
 import { formatDate } from '#/utils/common';
@@ -96,6 +98,7 @@ const {
   goToAgentAssignments,
   getPluginMetadataIcon,
 } = usePluginConfigDrawerContext();
+const upgradePicker = ref<InstanceType<typeof FilePicker> | null>(null);
 </script>
 
 <template>
@@ -781,16 +784,21 @@ const {
         <h4 class="text-sm font-medium">
           {{ $t('admin.plugin.tab.versions') }}
         </h4>
-        <Upload
-          :show-upload-list="false"
-          :custom-request="handleUpgradeUploadRequest"
-          accept=".zip"
+        <Button
+          size="small"
+          :loading="upgrading"
+          @click="upgradePicker?.open()"
         >
-          <Button size="small" :loading="upgrading">
-            <IconifyIcon icon="lucide:arrow-up-circle" class="mr-1 size-3.5" />
-            {{ $t('admin.plugin.action.upgrade') }}
-          </Button>
-        </Upload>
+          <IconifyIcon icon="lucide:arrow-up-circle" class="mr-1 size-3.5" />
+          {{ $t('admin.plugin.action.upgrade') }}
+        </Button>
+        <FilePicker
+          ref="upgradePicker"
+          local-only
+          accept=".zip"
+          :max-file-size="Number.MAX_SAFE_INTEGER"
+          @local-select="handleUpgradeUploadRequest"
+        />
       </div>
       <Table
         :data-source="versions"

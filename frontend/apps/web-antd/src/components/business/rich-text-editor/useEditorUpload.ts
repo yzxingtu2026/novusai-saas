@@ -6,6 +6,8 @@ import type { Editor } from '@tiptap/core';
 
 import type { AttachmentInfo } from './types';
 
+import type { AttachmentInfo as SelectedAttachmentInfo } from '#/types/attachment';
+
 import { $t } from '@vben/locales';
 
 import { message } from 'ant-design-vue';
@@ -13,7 +15,8 @@ import { message } from 'ant-design-vue';
 import { smartUploadFile as adminSmartUploadFile } from '#/api/admin/attachment';
 import { smartUploadFile as tenantSmartUploadFile } from '#/api/tenant/attachment';
 import { smartUploadFile as userSmartUploadFile } from '#/api/user/attachment';
-import { toAttachmentImageUrl } from '#/utils/image';
+import { toAbsoluteApiUrl, toAttachmentImageUrl } from '#/utils/image';
+import { browserUploadEndpoint } from '#/utils/upload-endpoint';
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10 MB
 const MAX_ATTACHMENT_SIZE = 50 * 1024 * 1024; // 50 MB
@@ -30,17 +33,7 @@ interface UploadResponseLike {
   url?: string;
 }
 
-type UploadEndpoint = 'admin' | 'tenant' | 'user';
-
-function getUploadEndpoint(): UploadEndpoint {
-  if (window.location.pathname.startsWith('/admin')) {
-    return 'admin';
-  }
-  if (window.location.pathname.startsWith('/tenant')) {
-    return 'tenant';
-  }
-  return 'user';
-}
+export const getUploadEndpoint = browserUploadEndpoint;
 
 async function smartUpload(file: File): Promise<UploadResponseLike> {
   const endpoint = getUploadEndpoint();
@@ -249,6 +242,53 @@ export function triggerAttachmentUpload(editor: Editor) {
     });
   });
   input.click();
+}
+
+export function insertSelectedImage(
+  editor: Editor,
+  files: SelectedAttachmentInfo[],
+) {
+  const file = files[0];
+  if (!file || file.visibility !== 'public') return;
+  editor
+    .chain()
+    .focus()
+    .setImage({ src: toAttachmentImageUrl(file.id, { preset: 'large' }) })
+    .run();
+}
+
+export function insertSelectedAttachment(
+  editor: Editor,
+  files: SelectedAttachmentInfo[],
+) {
+  const file = files[0];
+  if (!file || file.visibility !== 'public') return;
+  editor
+    .chain()
+    .focus()
+    .insertContent({
+      type: 'paragraph',
+      content: [
+        {
+          type: 'text',
+          marks: [
+            {
+              type: 'link',
+              attrs: {
+                href: toAbsoluteApiUrl(
+                  `/api/public/attachments/${file.id}/access`,
+                ),
+              },
+            },
+          ],
+          text: $t('common.attachmentInlineText', {
+            name: file.name,
+            size: formatFileSize(file.size),
+          }),
+        },
+      ],
+    })
+    .run();
 }
 
 function formatFileSize(bytes: number): string {

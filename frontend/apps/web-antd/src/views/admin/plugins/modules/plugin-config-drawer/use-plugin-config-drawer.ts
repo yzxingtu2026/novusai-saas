@@ -53,12 +53,6 @@ interface UsePluginConfigDrawerOptions {
   onSaved: () => Promise<void> | void;
 }
 
-interface UploadRequestOptions {
-  file: Blob | File | string;
-  onError?: (error: Error) => void;
-  onSuccess?: (body: unknown) => void;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -91,10 +85,6 @@ function normalizeArrayResponse<T>(value: unknown): T[] {
     return value;
   }
   return [];
-}
-
-function toError(value: unknown): Error {
-  return value instanceof Error ? value : new Error(String(value));
 }
 
 export function usePluginConfigDrawer(options: UsePluginConfigDrawerOptions) {
@@ -453,18 +443,8 @@ export function usePluginConfigDrawer(options: UsePluginConfigDrawerOptions) {
     }
   }
 
-  async function handleUpgradeUploadRequest(options: UploadRequestOptions) {
-    const { file, onError, onSuccess } = options;
-    if (!(file instanceof File)) {
-      onError?.(new Error('Invalid upload file'));
-      return;
-    }
-    try {
-      await onUpgrade({ file });
-      onSuccess?.({});
-    } catch (error) {
-      onError?.(toError(error));
-    }
+  async function handleUpgradeUploadRequest(files: File[]) {
+    if (files[0]) await onUpgrade({ file: files[0] });
   }
 
   function onRollback(version: string) {

@@ -454,9 +454,8 @@ export function useCodegenBuilderWorkflows(
     importYamlVisible.value = true;
   }
 
-  function onImportYamlFile(event: Event) {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
+  function onImportYamlFile(files: File[]) {
+    const file = files[0];
     if (!file) return;
     const reader = new FileReader();
     reader.addEventListener('load', () => {
@@ -466,7 +465,6 @@ export function useCodegenBuilderWorkflows(
       message.error($t('admin.system.codegen.builder.importFileReadError'));
     });
     reader.readAsText(file, 'utf8');
-    input.value = '';
   }
 
   async function onConfirmImportYaml() {

@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { ItemType } from 'ant-design-vue/es/menu';
 
+import type { KernelPendingActionState } from '#/components/business/ai-chat-kernel/TurnFlowState';
 import type {
   AgentItem,
   AgentKnowledgeBaseBindingsByAgentId,
@@ -9,11 +10,10 @@ import type {
   ChatMessage,
 } from '#/types/ai-chat';
 
-import type { KernelPendingActionState } from '#/components/business/ai-chat-kernel/TurnFlowState';
-
 import { computed, ref, watch } from 'vue';
 
 import ActionConsentGate from '#/components/business/ai-chat-kernel/ActionConsentGate.vue';
+
 import AIChatComposer from './AIChatComposer.vue';
 import AIChatConversationFooter from './AIChatConversationFooter.vue';
 import AIChatHistoryPane from './AIChatHistoryPane.vue';
@@ -196,7 +196,7 @@ const emit = defineEmits<{
   (e: 'update:inputMessage', value: string): void;
   (e: 'dragover', event: DragEvent): void;
   (e: 'drop', event: DragEvent): void;
-  (e: 'fileSelect', event: Event): void;
+  (e: 'fileSelect', files: File[]): void;
   (e: 'keydown', event: KeyboardEvent): void;
   (e: 'paste', event: ClipboardEvent): void;
   (e: 'removeAttachment', index: number): void;
@@ -207,7 +207,10 @@ const emit = defineEmits<{
 const panelBodyRoot = ref<HTMLDivElement | null>(null);
 
 /** Find the first unresolved pending action across messages */
-const activePendingAction = computed<{ action: KernelPendingActionState; index: number } | null>(() => {
+const activePendingAction = computed<null | {
+  action: KernelPendingActionState;
+  index: number;
+}>(() => {
   for (let i = props.chatMessages.length - 1; i >= 0; i--) {
     const msg = props.chatMessages[i];
     if (!msg) continue;

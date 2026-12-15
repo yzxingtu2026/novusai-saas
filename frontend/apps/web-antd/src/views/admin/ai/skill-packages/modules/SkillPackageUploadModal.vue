@@ -1,23 +1,23 @@
 <script lang="ts" setup>
-import type { UploadRequestOption } from 'ant-design-vue/es/vc-upload/interface';
+import { ref } from 'vue';
 
-import { IconifyIcon } from '@vben/icons';
+import { Button, Modal } from 'ant-design-vue';
 
-import { Modal, Upload } from 'ant-design-vue';
-
+import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
 
 interface Props {
-  onUpload: (options: UploadRequestOption) => Promise<void>;
+  onUpload: (file: File) => Promise<void>;
   open: boolean;
   uploading: boolean;
 }
 
 const props = defineProps<Props>();
-
 const emit = defineEmits<{
   'update:open': [value: boolean];
 }>();
+
+const picker = ref<InstanceType<typeof FilePicker> | null>(null);
 
 function updateOpen(value: boolean) {
   emit('update:open', value);
@@ -34,43 +34,16 @@ function updateOpen(value: boolean) {
     @update:open="updateOpen"
   >
     <div class="py-2">
-      <Upload.Dragger
-        :custom-request="props.onUpload"
+      <Button :loading="props.uploading" @click="picker?.open()">
+        {{ $t('admin.ai.skillPackage.uploadDragText') }}
+      </Button>
+      <FilePicker
+        ref="picker"
+        local-only
         accept=".zip"
-        :multiple="false"
-        :show-upload-list="false"
-        :disabled="props.uploading"
-      >
-        <div class="flex flex-col items-center gap-4 py-8">
-          <div
-            class="flex size-14 items-center justify-center rounded-2xl"
-            :style="{
-              background:
-                'linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--primary) / 75%) 100%)',
-            }"
-          >
-            <IconifyIcon
-              :icon="
-                props.uploading ? 'lucide:loader-2' : 'lucide:cloud-upload'
-              "
-              class="size-8 text-white"
-              :class="{ 'animate-spin': props.uploading }"
-            />
-          </div>
-          <div class="flex flex-col items-center gap-1">
-            <span class="text-sm font-semibold text-foreground">
-              {{
-                props.uploading
-                  ? $t('admin.ai.skillPackage.messages.uploading')
-                  : $t('admin.ai.skillPackage.uploadDragText')
-              }}
-            </span>
-            <span class="text-xs text-muted-foreground">
-              {{ $t('admin.ai.skillPackage.uploadDesc') }}
-            </span>
-          </div>
-        </div>
-      </Upload.Dragger>
+        :max-file-size="Number.MAX_SAFE_INTEGER"
+        @local-select="(files) => files[0] && props.onUpload(files[0])"
+      />
     </div>
   </Modal>
 </template>

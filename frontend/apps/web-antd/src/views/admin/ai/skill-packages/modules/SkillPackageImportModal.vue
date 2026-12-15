@@ -1,8 +1,9 @@
 <script lang="ts" setup>
-import { IconifyIcon } from '@vben/icons';
+import { ref } from 'vue';
 
-import { Modal, Select, Upload } from 'ant-design-vue';
+import { Button, Modal, Select } from 'ant-design-vue';
 
+import { FilePicker } from '#/components/business/file-picker';
 import { $t } from '#/locales';
 
 interface Props {
@@ -13,11 +14,12 @@ interface Props {
 }
 
 const props = defineProps<Props>();
-
 const emit = defineEmits<{
   'update:conflictMode': [value: 'rename' | 'skip'];
   'update:open': [value: boolean];
 }>();
+
+const picker = ref<InstanceType<typeof FilePicker> | null>(null);
 
 function updateOpen(value: boolean) {
   emit('update:open', value);
@@ -63,41 +65,16 @@ function updateConflictMode(value: 'rename' | 'skip') {
           />
         </div>
       </div>
-      <Upload.Dragger
-        :before-upload="props.onImportFile"
+      <Button :loading="props.importing" @click="picker?.open()">
+        {{ $t('admin.ai.skillPackage.importDragText') }}
+      </Button>
+      <FilePicker
+        ref="picker"
+        local-only
         accept=".json"
-        :multiple="false"
-        :show-upload-list="false"
-        :disabled="props.importing"
-      >
-        <div class="flex flex-col items-center gap-4 py-8">
-          <div
-            class="flex size-14 items-center justify-center rounded-2xl"
-            :style="{
-              background:
-                'linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--primary) / 75%) 100%)',
-            }"
-          >
-            <IconifyIcon
-              :icon="props.importing ? 'lucide:loader-2' : 'lucide:file-input'"
-              class="size-8 text-white"
-              :class="{ 'animate-spin': props.importing }"
-            />
-          </div>
-          <div class="flex flex-col items-center gap-1">
-            <span class="text-sm font-semibold text-foreground">
-              {{
-                props.importing
-                  ? $t('admin.ai.skillPackage.messages.uploading')
-                  : $t('admin.ai.skillPackage.importDragText')
-              }}
-            </span>
-            <span class="text-xs text-muted-foreground">
-              {{ $t('admin.ai.skillPackage.importDesc') }}
-            </span>
-          </div>
-        </div>
-      </Upload.Dragger>
+        :max-file-size="Number.MAX_SAFE_INTEGER"
+        @local-select="(files) => files[0] && props.onImportFile(files[0])"
+      />
     </div>
   </Modal>
 </template>

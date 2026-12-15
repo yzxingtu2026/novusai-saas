@@ -87,7 +87,7 @@ interface UsePanelShellBodyBindingsOptions {
   effectiveSuggestedQuestions: Ref<string[]>;
   effectiveWelcomeMessage: Ref<string>;
   exportMenuItems: ComputedRef<ItemType[]>;
-  fileSelect: (event: Event) => void;
+  fileSelect: (files: File[]) => void;
   groupedConversations: ComputedRef<HistoryConversationGroup[]>;
   handleDragOver: (event: DragEvent) => void;
   handleDrop: (event: DragEvent) => void;

@@ -60,7 +60,7 @@ export interface UseAIChatSlidePanelShellBindingsOptions {
   handleClose: () => void;
   handleDragOver: (event: DragEvent) => void;
   handleDrop: (event: DragEvent) => void;
-  handleFileSelect: (event: Event) => void;
+  handleFileSelect: (files: File[]) => void;
   handleInputKeyDown: (event: KeyboardEvent) => boolean;
   handleMessagesScroll: () => void;
   handleMinimize: () => void;

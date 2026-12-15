@@ -106,6 +106,24 @@ vi.mock('@vben/icons', () => ({
   }),
 }));
 
+vi.mock('#/components/business/file-picker', () => ({
+  FilePicker: defineComponent({
+    props: { localOnly: Boolean, accept: String },
+    emits: ['localSelect'],
+    setup(props, { emit, expose }) {
+      expose({
+        open: () => {
+          if (props.localOnly && props.accept === '.zip')
+            emit('localSelect', [
+              new File(['zip'], 'demo-plugin.zip', { type: 'application/zip' }),
+            ]);
+        },
+      });
+      return () => null;
+    },
+  }),
+}));
+
 vi.mock('ant-design-vue', () => {
   const ModalStub = defineComponent({
     name: 'AModal',
@@ -171,45 +189,11 @@ vi.mock('ant-design-vue', () => {
     },
   });
 
-  const UploadDraggerStub = defineComponent({
-    name: 'AUploadDragger',
-    props: {
-      beforeUpload: {
-        type: Function,
-        required: false,
-      },
-      disabled: {
-        type: Boolean,
-        default: false,
-      },
-    },
-    setup(props, { slots }) {
-      return () =>
-        h(
-          'button',
-          {
-            disabled: props.disabled,
-            'data-testid': 'upload-dragger',
-            onClick: () =>
-              props.beforeUpload?.(
-                new File([new Uint8Array([1])], 'demo-plugin.zip', {
-                  type: 'application/zip',
-                }),
-              ),
-          },
-          slots.default?.(),
-        );
-    },
-  });
-
   return {
     Alert: AlertStub,
     Button: ButtonStub,
     Modal: ModalStub,
     Tag: TagStub,
-    Upload: {
-      Dragger: UploadDraggerStub,
-    },
     message: {
       error: mockRefs.messageError,
       success: mockRefs.messageSuccess,
@@ -333,7 +317,7 @@ describe('pluginInstallWizard', () => {
     vm.open();
     await flushPromises();
 
-    const uploadButton = wrapper.find('[data-testid="upload-dragger"]');
+    const uploadButton = wrapper.find('[data-testid="pick-plugin-package"]');
     await uploadButton.trigger('click');
     await flushPromises();
 
