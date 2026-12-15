@@ -113,7 +113,8 @@ defineExpose({
 <template>
   <Modal
     :title="$t('shared.filePicker.title')"
-    :footer="false"
+    :footer="multiple"
+    footer-class="justify-between gap-2 px-4 py-3"
     :fullscreen-button="true"
     class="w-[1100px] max-w-[95vw]"
   >
@@ -647,32 +648,6 @@ defineExpose({
         </div>
       </div>
 
-      <!-- ========= Bottom bar / 底栏 ========= -->
-      <div
-        v-if="multiple"
-        class="flex items-center justify-between border-t border-border/60 pt-4"
-      >
-        <span class="text-xs text-muted-foreground">
-          <template v-if="selectedIds.size > 0">
-            {{
-              $t('shared.filePicker.selectedCount', { count: selectedIds.size })
-            }}
-          </template>
-        </span>
-        <div class="flex gap-2">
-          <Button @click="modalApi.close()">
-            {{ $t('shared.common.cancel') }}
-          </Button>
-          <Button
-            type="primary"
-            :disabled="selectedIds.size === 0"
-            @click="handleConfirm"
-          >
-            {{ $t('shared.common.select') }}
-          </Button>
-        </div>
-      </div>
-
       <!-- Image preview / 图片预览 -->
       <Image
         :src="previewUrl"
@@ -683,6 +658,28 @@ defineExpose({
         class="hidden"
       />
     </div>
+    <!-- Modal footer stays outside the scrollable content / 底栏位于滚动内容区之外 -->
+    <template #footer>
+      <span class="min-w-0 flex-1 text-xs text-muted-foreground">
+        <template v-if="selectedIds.size > 0">
+          {{
+            $t('shared.filePicker.selectedCount', { count: selectedIds.size })
+          }}
+        </template>
+      </span>
+      <div class="flex shrink-0 gap-2">
+        <Button @click="modalApi.close()">
+          {{ $t('shared.common.cancel') }}
+        </Button>
+        <Button
+          type="primary"
+          :disabled="selectedIds.size === 0"
+          @click="handleConfirm"
+        >
+          {{ $t('shared.common.select') }}
+        </Button>
+      </div>
+    </template>
   </Modal>
 </template>
 

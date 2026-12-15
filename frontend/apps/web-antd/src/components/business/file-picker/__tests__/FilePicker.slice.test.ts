@@ -23,13 +23,30 @@ type UploadTask = {
 const ModalStub = defineComponent({
   name: 'ModalStub',
   props: {
+    footer: Boolean,
+    footerClass: {
+      default: '',
+      type: String,
+    },
     title: {
       default: '',
       type: String,
     },
   },
-  setup(_, { slots }) {
-    return () => h('div', { 'data-testid': 'modal' }, slots.default?.());
+  setup(props, { slots }) {
+    return () =>
+      h('div', { 'data-testid': 'modal' }, [
+        h('div', { 'data-testid': 'modal-content' }, slots.default?.()),
+        ...(props.footer
+          ? [
+              h(
+                'div',
+                { 'data-testid': 'modal-footer', class: props.footerClass },
+                slots.footer?.(),
+              ),
+            ]
+          : []),
+      ]);
   },
 });
 
@@ -344,6 +361,67 @@ vi.mock('ant-design-vue', () => {
 describe('filePicker shell slice', () => {
   beforeEach(() => {
     coreState.current = createCoreState();
+  });
+
+  it('keeps the multi-select actions outside a long scrolling grid', async () => {
+    const files = Array.from({ length: 18 }, (_, index) => ({
+      id: index + 1,
+      name: `file-${index + 1}.txt`,
+      size: 128,
+      visibility: 'private' as const,
+      status: 'active',
+      createdAt: '2026-01-01',
+    }));
+    coreState.current = createCoreState({
+      files: ref(files),
+      selectedIds: ref(new Set([1])),
+      total: ref(40),
+    });
+
+    const wrapper = mountFilePicker({ props: { multiple: true } });
+    const content = wrapper.get('[data-testid="modal-content"]');
+    const footer = wrapper.get('[data-testid="modal-footer"]');
+
+    expect(content.element.nextElementSibling).toBe(footer.element);
+    expect(content.findAll('[data-xs]')).toHaveLength(18);
+    expect(content.find('[title="file-18.txt"]').exists()).toBe(true);
+    expect(content.find('[data-testid="pagination"]').exists()).toBe(true);
+    expect(content.text()).not.toContain('shared.common.cancel');
+    expect(footer.classes()).toContain('justify-between');
+    expect(footer.text()).toContain('shared.filePicker.selectedCount');
+
+    content.element.scrollTop = 500;
+    await nextTick();
+
+    expect(content.element.scrollTop).toBe(500);
+    expect(content.element.nextElementSibling).toBe(footer.element);
+    expect(footer.text()).toContain('shared.common.cancel');
+    expect(footer.text()).toContain('shared.common.select');
+
+    coreState.current.viewMode.value = 'list';
+    await nextTick();
+    expect(content.findAll('[data-xs]')).toHaveLength(0);
+    expect(content.find('[title="file-18.txt"]').exists()).toBe(true);
+    expect(footer.element).toBe(content.element.nextElementSibling);
+
+    const [cancel, confirm] = footer.findAll('button');
+    if (!cancel || !confirm) throw new Error('Expected footer actions');
+    await cancel.trigger('click');
+    await confirm.trigger('click');
+    expect(coreState.current.modalApi.close).toHaveBeenCalledOnce();
+    expect(coreState.current.handleConfirm).toHaveBeenCalledOnce();
+  });
+
+  it('keeps actions available in an empty multi-select list and hides them in single-select mode', () => {
+    const multiple = mountFilePicker({ props: { multiple: true } });
+    const footer = multiple.get('[data-testid="modal-footer"]');
+    expect(multiple.get('[data-testid="modal-content"]').text()).toContain(
+      'shared.filePicker.empty',
+    );
+    expect(footer.findAll('button')[1]?.attributes('disabled')).toBeDefined();
+
+    const single = mountFilePicker();
+    expect(single.find('[data-testid="modal-footer"]').exists()).toBe(false);
   });
 
   it('toggles drag overlay visibility from isDragOver', async () => {
