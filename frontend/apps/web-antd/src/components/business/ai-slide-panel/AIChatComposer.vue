@@ -104,7 +104,9 @@ const emit = defineEmits<{
 
 const fileInputEl = ref<HTMLInputElement | null>(null);
 const localPicker = ref<InstanceType<typeof FilePicker> | null>(null);
-const isUserRoute = window.location.pathname.startsWith('/user');
+const isUserRoute =
+  /^\/user(?:\/|$)/.test(window.location.pathname) ||
+  /^#\/user(?:\/|$)/.test(window.location.hash);
 const inputModel = computed({
   get: () => props.modelValue,
   set: (value: string) => emit('update:modelValue', value),

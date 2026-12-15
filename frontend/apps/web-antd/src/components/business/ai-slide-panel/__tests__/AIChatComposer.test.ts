@@ -5,11 +5,23 @@
  * Mock strategy: Ant Design Vue shell components are stubbed, while AIChatComposer event guards run real.
  */
 import { mount } from '@vue/test-utils';
-import { defineComponent } from 'vue';
+import { defineComponent, h } from 'vue';
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AIChatComposer from '../AIChatComposer.vue';
+
+const pickerOpen = vi.hoisted(() => vi.fn());
+
+vi.mock('#/components/business/file-picker', () => ({
+  FilePicker: defineComponent({
+    name: 'FilePickerStub',
+    setup(_, { expose }) {
+      expose({ open: pickerOpen });
+      return () => h('div', { 'data-testid': 'file-picker' });
+    },
+  }),
+}));
 
 vi.mock('#/locales', () => ({
   $t: (key: string) => key,
@@ -50,6 +62,51 @@ vi.mock('ant-design-vue', () => {
 });
 
 describe('aiChatComposer', () => {
+  afterEach(() => {
+    window.history.replaceState({}, '', '/');
+    pickerOpen.mockClear();
+  });
+
+  it.each(['/#/user/chat', '/user/chat', '/#/user', '/user'])(
+    'uses the native file input on user route %s',
+    async (url) => {
+      window.history.replaceState({}, '', url);
+      const wrapper = mount(AIChatComposer);
+      const input = wrapper.get<HTMLInputElement>('input[type="file"]');
+      const click = vi.spyOn(input.element, 'click');
+
+      await wrapper
+        .get('button[aria-label="common.globalAiChat.addAttachment"]')
+        .trigger('click');
+
+      expect(click).toHaveBeenCalledOnce();
+      expect(wrapper.find('[data-testid="file-picker"]').exists()).toBe(false);
+
+      const file = new File(['hello'], 'chat.txt', { type: 'text/plain' });
+      Object.defineProperty(input.element, 'files', {
+        configurable: true,
+        value: [file],
+      });
+      await input.trigger('change');
+      expect(wrapper.emitted('fileSelect')?.[0]).toEqual([[file]]);
+    },
+  );
+
+  it.each(['/#/admin/ai', '/admin/ai', '/#/tenant/ai'])(
+    'opens FilePicker on management route %s',
+    async (url) => {
+      window.history.replaceState({}, '', url);
+      const wrapper = mount(AIChatComposer);
+
+      expect(wrapper.find('input[type="file"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="file-picker"]').exists()).toBe(true);
+      await wrapper
+        .get('button[aria-label="common.globalAiChat.addAttachment"]')
+        .trigger('click');
+      expect(pickerOpen).toHaveBeenCalledOnce();
+    },
+  );
+
   it('does not render interaction-mode controls', async () => {
     const wrapper = mount(AIChatComposer, {
       props: {

@@ -40,6 +40,10 @@ const ModalStub = defineComponent({
       default: '',
       type: String,
     },
+    zIndex: {
+      default: undefined,
+      type: Number,
+    },
   },
   setup(props, { slots }) {
     return () =>
@@ -337,6 +341,10 @@ vi.mock('ant-design-vue', () => {
         default: '',
         type: String,
       },
+      preview: {
+        default: undefined,
+        type: Object,
+      },
     },
     setup(props) {
       return () => h('img', { alt: props.alt, src: props.src });
@@ -378,6 +386,22 @@ vi.mock('ant-design-vue', () => {
 describe('filePicker shell slice', () => {
   beforeEach(() => {
     coreState.current = createCoreState();
+  });
+
+  it('keeps the modal below image preview controls in regular and local modes', () => {
+    for (const localOnly of [false, true]) {
+      const wrapper = mountFilePicker({ props: { localOnly } });
+      expect(wrapper.getComponent(ModalStub).props('zIndex')).toBe(2001);
+
+      if (!localOnly) {
+        const preview = wrapper
+          .getComponent({ name: 'ImageStub' })
+          .props('preview') as Record<string, unknown>;
+        expect(preview).not.toHaveProperty('zIndex');
+        expect(preview).toHaveProperty('visible', false);
+        expect(preview).toHaveProperty('onVisibleChange');
+      }
+    }
   });
 
   it('keeps local selection isolated across cancel and reopen', async () => {
