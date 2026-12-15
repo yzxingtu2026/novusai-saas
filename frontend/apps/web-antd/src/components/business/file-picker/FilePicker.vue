@@ -165,7 +165,7 @@ defineExpose({
 <template>
   <Modal
     :title="$t('shared.filePicker.title')"
-    :z-index="2100"
+    :z-index="2001"
     :footer="multiple || localOnly"
     header-class="shrink-0 !pr-20"
     content-class="min-h-0 overflow-y-auto"
@@ -797,7 +797,6 @@ defineExpose({
       <Image
         :src="previewUrl"
         :preview="{
-          zIndex: 2120,
           visible: previewVisible,
           onVisibleChange: (v: boolean) => (previewVisible = v),
         }"
