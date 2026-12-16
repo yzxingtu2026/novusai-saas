@@ -93,12 +93,25 @@ export async function describeDirectFile(
   file: Blob & { name?: string },
   signal?: AbortSignal,
 ) {
+  let mime = /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/.test(file.type)
+    ? file.type
+    : 'application/octet-stream';
+  // Windows may have no PSD association. Kodo identifies the Photoshop
+  // signature even when the multipart form uses application/octet-stream.
+  if (/\.psd$/i.test(file.name ?? '')) {
+    signal?.throwIfAborted();
+    const header = new Uint8Array(await file.slice(0, 6).arrayBuffer());
+    if (
+      header.length === 6 &&
+      [56, 66, 80, 83, 0, 1].every((byte, index) => header[index] === byte)
+    ) {
+      mime = 'image/vnd.adobe.photoshop';
+    }
+  }
   return {
     etag: await kodoETag(file, signal),
     filename: file.name || 'file',
-    mime_type: /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/.test(file.type)
-      ? file.type
-      : 'application/octet-stream',
+    mime_type: mime,
     size: file.size,
   };
 }
