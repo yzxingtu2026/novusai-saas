@@ -7,7 +7,7 @@ import { defineComponent, h } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import OrgNodeDialog from '../OrgNodeDialog.vue';
-import { filterPermissionTree } from '../permission-boundary';
+import { getUnavailablePermissionIds } from '../permission-boundary';
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -52,7 +52,7 @@ vi.mock(
     ...(await importOriginal<object>()),
     PermissionSelector: defineComponent({
       name: 'PermissionSelectorStub',
-      props: ['permissions', 'modelValue'],
+      props: ['permissions', 'modelValue', 'disabledPermissionIds'],
       render() {
         return h('div', { 'data-testid': 'permission-selector' });
       },
@@ -156,13 +156,66 @@ beforeEach(() => {
 });
 
 describe('org node dialog parent permission boundary', () => {
-  it('keeps an allowed operation visible when its menu ancestor is absent', () => {
+  it.each(['admin', 'tenant'] as const)(
+    'keeps a whole %s group visible when the parent only has one child',
+    async (apiPrefix) => {
+      mocks.permissionTree.mockResolvedValueOnce([
+        {
+          id: 10,
+          code: 'group',
+          name: 'Group',
+          type: 'menu',
+          parentId: null,
+          sortOrder: 0,
+          children: [20, 30, 40].map((id) => ({
+            id,
+            code: `page:${id}`,
+            name: `Page ${id}`,
+            type: 'menu',
+            parentId: 10,
+            sortOrder: id,
+          })),
+        },
+      ]);
+      mocks.detail.mockResolvedValue({ id: 1, permissionIds: [20] });
+      const wrapper = openDialog({ apiPrefix });
+      await wrapper.setProps({ open: true });
+      await flushPromises();
+      const selector = wrapper.getComponent({ name: 'PermissionSelectorStub' });
+      const group = (
+        selector.props('permissions') as Array<{
+          children?: Array<{ id: number }>;
+          id: number;
+        }>
+      )[0];
+      expect(group?.id).toBe(10);
+      expect(group?.children?.map((node) => node.id)).toEqual([20, 30, 40]);
+      expect(selector.props('disabledPermissionIds')).toEqual([10, 30, 40]);
+      selector.vm.$emit('update:modelValue', [10, 20, 30, 40]);
+      await flushPromises();
+      expect(selector.props('modelValue')).toEqual([20]);
+      await wrapper.get('[data-testid="save"]').trigger('click');
+      await flushPromises();
+      expect(mocks.create).toHaveBeenCalledWith(
+        expect.objectContaining({ permission_ids: [20] }),
+      );
+    },
+  );
+
+  it('keeps an absent menu ancestor visible but unavailable', () => {
     const [menu, operation] = catalog;
     if (!menu || !operation) throw new TypeError('Missing permission fixtures');
     const tree = [{ ...menu, children: [{ ...operation, parentId: 10 }] }];
+    expect(getUnavailablePermissionIds(tree, new Set([20]), new Set())).toEqual(
+      [10],
+    );
     expect(
-      filterPermissionTree(tree, new Set([20])).map((node) => node.id),
-    ).toEqual([20]);
+      getUnavailablePermissionIds(
+        [{ ...menu, assignable: false }],
+        new Set([10]),
+        new Set(),
+      ),
+    ).toEqual([10]);
   });
   it.each(['admin', 'tenant'] as const)(
     'starts new %s children unchecked and sends the chosen direct IDs',
@@ -177,7 +230,8 @@ describe('org node dialog parent permission boundary', () => {
         (selector.props('permissions') as typeof catalog).map(
           (node) => node.id,
         ),
-      ).toEqual([10, 20]);
+      ).toEqual([10, 20, 99]);
+      expect(selector.props('disabledPermissionIds')).toEqual([99]);
       expect(selector.props('modelValue')).toEqual([]);
       selector.vm.$emit('update:modelValue', [20]);
       await wrapper.find('[data-testid="save"]').trigger('click');

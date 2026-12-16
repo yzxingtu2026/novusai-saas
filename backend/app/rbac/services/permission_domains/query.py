@@ -81,7 +81,7 @@ class PermissionQueryDomain:
 
         permissions = await self._load_permissions_by_ids(effective_ids)
         permissions = await self.fill_parent_permissions(permissions)
-        return self._service._build_permission_tree(permissions)
+        return self._service._build_permission_tree(permissions, assignable_ids=effective_ids)
 
     async def get_tenant_tree(
         self,
@@ -95,7 +95,7 @@ class PermissionQueryDomain:
 
         permissions = await self._load_permissions_by_ids(effective_ids)
         permissions = await self.fill_parent_permissions(permissions)
-        return self._service._build_permission_tree(permissions)
+        return self._service._build_permission_tree(permissions, assignable_ids=effective_ids)
 
     async def get_admin_list(
         self,

@@ -5,6 +5,7 @@ import type { PermissionNode } from '../types';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 
+import { Input, Tree } from 'ant-design-vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import PermissionSelector from '../PermissionSelector.vue';
@@ -74,6 +75,41 @@ function row(wrapper: ReturnType<typeof render>, label: string) {
 }
 
 describe('plan permission selector', () => {
+  it('excludes unavailable catalog nodes from selection and counts while retaining their hierarchy', async () => {
+    const wrapper = render([]);
+    await wrapper.setProps({ disabledPermissionIds: [1, 3] });
+    expect(
+      row(wrapper, 'WeCom login').get('.ant-tree-checkbox').classes(),
+    ).toContain('ant-tree-checkbox-disabled');
+    expect(row(wrapper, 'Configure').exists()).toBe(true);
+    expect(wrapper.text()).toContain('0/1');
+    (wrapper.vm as unknown as { selectAll: () => void }).selectAll();
+    await flushPromises();
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([2]);
+    expect(wrapper.text()).toContain('1/1');
+
+    wrapper.getComponent(Input).vm.$emit('update:value', 'operation:2');
+    await flushPromises();
+    expect(wrapper.getComponent(Input).props('value')).toBe('operation:2');
+    expect(
+      (
+        wrapper.getComponent(Tree).props('treeData') as Array<{
+          children: unknown[];
+        }>
+      )[0]?.children,
+    ).toHaveLength(1);
+    expect(row(wrapper, 'WeCom login').exists()).toBe(true);
+    expect(row(wrapper, 'Configure').exists()).toBe(true);
+    expect(
+      wrapper.findAll('.permission-node__title').map((node) => node.text()),
+    ).toEqual(['WeCom login', 'Configure']);
+    wrapper.getComponent(Input).vm.$emit('update:value', 'Nested');
+    await flushPromises();
+    expect(
+      wrapper.findAll('.permission-node__title').map((node) => node.text()),
+    ).toEqual(['WeCom login', 'Nested menu']);
+  });
+
   it('shows inherited operations checked and read-only and marks a partially selected branch', () => {
     const wrapper = render([1]);
     const operation = row(wrapper, 'Configure').get('.ant-tree-checkbox');

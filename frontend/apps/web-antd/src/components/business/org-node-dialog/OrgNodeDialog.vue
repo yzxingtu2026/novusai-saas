@@ -49,7 +49,8 @@ import {
 import { $t } from '#/locales';
 
 import {
-  filterPermissionTree,
+  getGrantablePermissionIds,
+  getUnavailablePermissionIds,
   requirePermissionIds,
 } from './permission-boundary';
 import {
@@ -128,16 +129,21 @@ const leaderScopeOptions = computed(() => getLeaderScopeOptions());
 const showCustomDeptSelector = computed(
   () => formData.value.dataScope === 'custom',
 );
-const permissionTree = computed(() =>
-  currentParentId.value === null
-    ? permissionCatalog.value
-    : filterPermissionTree(
-        permissionCatalog.value,
-        new Set([...currentGrants.value.keys(), ...parentPermissionIds.value]),
-      ),
+const grantablePermissionIds = computed(() =>
+  getGrantablePermissionIds(
+    permissionCatalog.value,
+    currentParentId.value === null ? null : parentPermissionIds.value,
+  ),
+);
+const unavailablePermissionIds = computed(() =>
+  getUnavailablePermissionIds(
+    permissionCatalog.value,
+    currentParentId.value === null ? null : parentPermissionIds.value,
+    new Set(currentGrants.value.keys()),
+  ),
 );
 const visiblePermissionIds = computed(
-  () => new Set(getAllPermissionIds(permissionTree.value)),
+  () => new Set(getAllPermissionIds(permissionCatalog.value)),
 );
 const hasPreviousParentGrants = computed(
   () =>
@@ -158,7 +164,11 @@ const treeSelection = computed({
     ),
   set(ids: number[]) {
     formData.value.permissionIds = [
-      ...ids,
+      ...ids.filter(
+        (id) =>
+          visiblePermissionIds.value.has(id) &&
+          (grantablePermissionIds.value.has(id) || currentGrants.value.has(id)),
+      ),
       ...formData.value.permissionIds.filter(
         (id) =>
           currentGrants.value.has(id) && !visiblePermissionIds.value.has(id),
@@ -340,9 +350,16 @@ async function handleSubmit() {
           if (generation !== formGeneration) return;
           const allowedIds = requirePermissionIds(parent, parentId);
           parentPermissionIds.value = allowedIds;
-          if (added.some((id) => !allowedIds.has(id))) {
+          if (
+            added.some(
+              (id) =>
+                !allowedIds.has(id) || !grantablePermissionIds.value.has(id),
+            )
+          ) {
             formData.value.permissionIds = selected.filter(
-              (id) => currentGrants.value.has(id) || allowedIds.has(id),
+              (id) =>
+                currentGrants.value.has(id) ||
+                (allowedIds.has(id) && grantablePermissionIds.value.has(id)),
             );
             parentPermissionsChanged.value = true;
             return;
@@ -479,7 +496,7 @@ watch(
       if (mode === 'create') {
         formData.value.permissionIds = (
           props.initialData?.permissionIds ?? []
-        ).filter((id) => visiblePermissionIds.value.has(id));
+        ).filter((id) => grantablePermissionIds.value.has(id));
       }
     } catch {
       if (generation === formGeneration) {
@@ -672,8 +689,11 @@ watch(
           </div>
           <PermissionSelector
             v-model="treeSelection"
-            :permissions="permissionTree"
-            :check-strictly="currentParentId !== null"
+            :permissions="permissionCatalog"
+            :disabled-permission-ids="unavailablePermissionIds"
+            :check-strictly="
+              currentParentId !== null || unavailablePermissionIds.length > 0
+            "
             :loading="loading || submitting"
             :show-inherited-badge="false"
           />

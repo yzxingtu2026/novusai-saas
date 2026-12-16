@@ -21,6 +21,7 @@ import {
   Button,
   Checkbox,
   Empty,
+  Input,
   Spin,
   Tag,
   Tooltip,
@@ -43,6 +44,8 @@ const props = withDefaults(
     checkStrictly?: boolean;
     /** Default expanded level / 默认展开层级 */
     defaultExpandedLevel?: number;
+    /** Visible entries that cannot be added. Existing grants should be omitted. */
+    disabledPermissionIds?: number[];
     /** Inherited permission source mapping Map<permissionId, roleName> / 继承权限的来源映射 */
     inheritedFromMap?: Map<number, string>;
     /** Inherited permission ID list (shown as grey locked) / 继承的权限 ID 列表 */
@@ -69,6 +72,7 @@ const props = withDefaults(
     loading: false,
     showInheritedBadge: true,
     defaultExpandedLevel: 0,
+    disabledPermissionIds: () => [],
     showSelectAll: true,
   },
 );
@@ -82,6 +86,7 @@ const emit = defineEmits<{
 // Internal state / 内部状态
 const expandedKeys = ref<Key[]>([]);
 const checkedKeys = ref<number[]>([]);
+const searchText = ref('');
 const treeAnimationTimers = ref<ReturnType<typeof setTimeout>[]>([]);
 const BRANCH_SWITCH_TRANSITION_MS = 150;
 
@@ -135,14 +140,32 @@ const menuGrantedIds = computed(() => {
 const displayInheritedIds = computed(
   () => new Set([...inheritedIdSet.value, ...menuGrantedIds.value]),
 );
+const disabledIdSet = computed(() => new Set(props.disabledPermissionIds));
+const shownPermissions = computed(() => {
+  const query = searchText.value.trim().toLocaleLowerCase();
+  if (!query) return props.permissions;
+  function filter(nodes: PermissionNode[]): PermissionNode[] {
+    return nodes.flatMap((node) => {
+      if (
+        node.name.toLocaleLowerCase().includes(query) ||
+        node.code.toLocaleLowerCase().includes(query)
+      )
+        return [node];
+      const children = filter(node.children ?? []);
+      return children.length > 0 ? [{ ...node, children }] : [];
+    });
+  }
+  return filter(props.permissions);
+});
 
 // Computed: tree data / 树形数据
 const treeData = computed(() =>
   transformToAntTreeData(
-    props.permissions,
+    shownPermissions.value,
     displayInheritedIds.value,
     props.inheritedFromMap,
     menuGrantedIds.value,
+    disabledIdSet.value,
   ),
 );
 
@@ -151,13 +174,20 @@ const allPermissionIds = computed(() => getAllPermissionIds(props.permissions));
 
 // Computed: selectable permission IDs (excluding inherited) / 可选权限 ID
 const selectableIds = computed(() =>
-  allPermissionIds.value.filter((id) => !inheritedIdSet.value.has(id)),
+  allPermissionIds.value.filter(
+    (id) => !inheritedIdSet.value.has(id) && !disabledIdSet.value.has(id),
+  ),
 );
 
-const totalCount = computed(() => allPermissionIds.value.length);
+const totalCount = computed(
+  () =>
+    allPermissionIds.value.filter((id) => !disabledIdSet.value.has(id)).length,
+);
 const displayedCheckedKeys = computed(() =>
   allPermissionIds.value.filter(
-    (id) => explicitIds.value.has(id) || displayInheritedIds.value.has(id),
+    (id) =>
+      !disabledIdSet.value.has(id) &&
+      (explicitIds.value.has(id) || displayInheritedIds.value.has(id)),
   ),
 );
 const selectedPermissionKeySet = computed(
@@ -206,6 +236,7 @@ watch(
 watch(
   () => [props.defaultExpandedLevel, props.permissions],
   () => {
+    searchText.value = '';
     expandedKeys.value =
       props.permissions.length > 0 && props.defaultExpandedLevel > 0
         ? getExpandedKeys(props.permissions, props.defaultExpandedLevel)
@@ -328,11 +359,19 @@ function handleCheck(
   // Filter numeric keys and exclude inherited permissions / 过滤出数字类型的 key，并排除继承权限
   const numericKeys = keys
     .filter((key): key is number => typeof key === 'number')
-    .filter((id) => !displayInheritedIds.value.has(id));
+    .filter(
+      (id) =>
+        !displayInheritedIds.value.has(id) && !disabledIdSet.value.has(id),
+    );
 
-  checkedKeys.value = numericKeys;
-  emit('update:modelValue', numericKeys);
-  emit('change', numericKeys);
+  // Ant Tree reports only displayed keys while searching. Preserve other grants.
+  const shownIds = new Set(getAllPermissionIds(shownPermissions.value));
+  numericKeys.push(...checkedKeys.value.filter((id) => !shownIds.has(id)));
+
+  const nextKeys = [...new Set(numericKeys)];
+  checkedKeys.value = nextKeys;
+  emit('update:modelValue', nextKeys);
+  emit('change', nextKeys);
 }
 
 /**
@@ -484,6 +523,14 @@ defineExpose({
         </div>
       </div>
 
+      <Input
+        v-if="permissions.length > 0"
+        v-model:value="searchText"
+        :placeholder="$t('component.permissionSelector.searchPlaceholder')"
+        allow-clear
+        class="mb-2"
+      />
+
       <Empty
         v-if="!loading && permissions.length === 0"
         :description="$t('shared.common.noData')"
@@ -491,8 +538,13 @@ defineExpose({
 
       <Tree
         v-else
+        :key="searchText.trim()"
         class="permission-tree"
-        :expanded-keys="expandedKeys"
+        :expanded-keys="
+          searchText.trim()
+            ? getAllPermissionIds(shownPermissions)
+            : expandedKeys
+        "
         :checked-keys="displayedCheckedKeys"
         :tree-data="treeData as AntTreeProps['treeData']"
         checkable
@@ -584,6 +636,18 @@ defineExpose({
                 }}
               </Tag>
             </Tooltip>
+            <Tag
+              v-if="nodeData.isUnavailable"
+              class="permission-node__badge !m-0 text-xs"
+            >
+              {{
+                $t(
+                  nodeData.raw.assignable === false
+                    ? 'component.permissionSelector.operatorNotGranted'
+                    : 'component.permissionSelector.parentNotGranted',
+                )
+              }}
+            </Tag>
             <Tag
               v-if="isPartialBranch(nodeData.key)"
               class="permission-node__badge !m-0 text-xs"

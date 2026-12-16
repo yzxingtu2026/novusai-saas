@@ -101,31 +101,44 @@ class PermissionPresentationDomain:
         cls,
         permissions: list[Permission],
         parent_id: int | None = None,
+        assignable_ids: set[int] | None = None,
     ) -> list[PermissionTreeResponse]:
-        tree = []
-        for perm in permissions:
-            if perm.parent_id == parent_id:
-                children = cls._build_permission_tree(permissions, perm.id)
-                tree.append(
-                    PermissionTreeResponse(
-                        id=perm.id,
-                        code=perm.code,
-                        name=cls._translate_name(perm.name),
-                        description=perm.description,
-                        type=perm.type,
-                        scope=perm.scope,
-                        resource=perm.resource,
-                        action=perm.action,
-                        parent_id=perm.parent_id,
-                        sort_order=perm.sort_order,
-                        icon=perm.icon,
-                        path=perm.path,
-                        component=perm.component,
-                        hidden=perm.hidden,
-                        children=children,
-                    )
-                )
-        return sorted(tree, key=lambda x: x.sort_order)
+        ordered = sorted(permissions, key=lambda item: (item.sort_order, item.id))
+        known_ids = {permission.id for permission in ordered}
+        groups: dict[int | None, list[Permission]] = defaultdict(list)
+        for permission in ordered:
+            groups[permission.parent_id if permission.parent_id in known_ids else None].append(permission)
+
+        visited: set[int] = set()
+
+        def project(perm: Permission) -> PermissionTreeResponse:
+            visited.add(perm.id)
+            return PermissionTreeResponse(
+                id=perm.id,
+                code=perm.code,
+                name=cls._translate_name(perm.name),
+                description=perm.description,
+                type=perm.type,
+                scope=perm.scope,
+                resource=perm.resource,
+                action=perm.action,
+                parent_id=perm.parent_id,
+                sort_order=perm.sort_order,
+                icon=perm.icon,
+                path=perm.path,
+                component=perm.component,
+                hidden=perm.hidden,
+                assignable=assignable_ids is None or perm.id in assignable_ids,
+                children=[
+                    project(child)
+                    for child in groups[perm.id]
+                    if child.id not in visited
+                ],
+            )
+
+        tree = [project(item) for item in groups[parent_id] if item.id not in visited]
+        tree.extend(project(item) for item in ordered if item.id not in visited)
+        return sorted(tree, key=lambda item: (item.sort_order, item.id))
 
     @classmethod
     def serialize_permission(cls, permission: Permission) -> PermissionResponse:

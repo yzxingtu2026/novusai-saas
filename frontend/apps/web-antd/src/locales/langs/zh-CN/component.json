@@ -4,6 +4,9 @@
     "inheritedFrom": "继承自角色「{role}」",
     "grantedByMenu": "由已选菜单授予",
     "partialBranch": "部分勾选",
+    "parentNotGranted": "上级未授权，不可新增",
+    "operatorNotGranted": "仅显示目录，不可新增",
+    "searchPlaceholder": "搜索权限名称或编码",
     "ownPermission": "自有权限",
     "inheritedPermission": "继承权限",
     "selectedSummary": "已选 {selected}/{total} 项"
