@@ -24,6 +24,7 @@ export interface TenantPermissionNodeRaw {
   /** Icon (Iconify format, e.g. lucide:gauge) / 图标 */
   icon?: null | string;
   children?: TenantPermissionNodeRaw[];
+  assignable?: boolean;
 }
 
 /** Permission node (tree structure, frontend format) / 权限节点（前端格式） */
@@ -37,6 +38,7 @@ export interface TenantPermissionNode {
   /** Icon (Iconify format, e.g. lucide:gauge) / 图标 */
   icon?: null | string;
   children?: TenantPermissionNode[];
+  assignable?: boolean;
 }
 
 /** Permission item (flat list, backend raw format) / 权限项（后端原始格式） */
@@ -74,6 +76,7 @@ function transformPermissionNode(
     sortOrder: raw.sort_order,
     icon: raw.icon,
     children: raw.children?.map((item) => transformPermissionNode(item)),
+    assignable: raw.assignable,
   };
 }
 

@@ -32,6 +32,7 @@ class PermissionResponse(BaseSchema):
 class PermissionTreeResponse(PermissionResponse):
     """权限树响应（含子权限） / Permission tree response (with children)."""
 
+    assignable: bool = Field(True, description="操作者是否拥有此权限；展示祖先不可新增授权")
     children: list["PermissionTreeResponse"] = Field(
         default_factory=list, description="子权限"
     )

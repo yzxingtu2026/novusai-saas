@@ -1,14 +1,39 @@
 import type { PermissionNode } from '#/api/admin/permission';
 
-/** Keep allowed descendants visible even when their menu ancestor is absent. */
-export function filterPermissionTree(
+import { getAllPermissionIds } from '#/components/business/permission-selector';
+
+/** Only direct, effective grants may be added. Existing grants stay editable. */
+export function getUnavailablePermissionIds(
   nodes: PermissionNode[],
-  allowedIds: ReadonlySet<number>,
-): PermissionNode[] {
-  return nodes.flatMap((node) => {
-    const children = filterPermissionTree(node.children ?? [], allowedIds);
-    return allowedIds.has(node.id) ? [{ ...node, children }] : children;
-  });
+  parentIds: null | ReadonlySet<number>,
+  existingIds: ReadonlySet<number>,
+): number[] {
+  const unavailable: number[] = [];
+  function walk(items: PermissionNode[]) {
+    for (const item of items) {
+      if (
+        !existingIds.has(item.id) &&
+        (item.assignable === false || (parentIds && !parentIds.has(item.id)))
+      ) {
+        unavailable.push(item.id);
+      }
+      walk(item.children ?? []);
+    }
+  }
+  walk(nodes);
+  return unavailable;
+}
+
+export function getGrantablePermissionIds(
+  nodes: PermissionNode[],
+  parentIds: null | ReadonlySet<number>,
+): Set<number> {
+  const unavailable = new Set(
+    getUnavailablePermissionIds(nodes, parentIds, new Set()),
+  );
+  return new Set(
+    getAllPermissionIds(nodes).filter((id) => !unavailable.has(id)),
+  );
 }
 
 export function requirePermissionIds(

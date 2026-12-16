@@ -4,6 +4,9 @@
     "inheritedFrom": "Inherited from role \"{role}\"",
     "grantedByMenu": "Granted by selected menu",
     "partialBranch": "Partially selected",
+    "parentNotGranted": "Not granted by parent; cannot add",
+    "operatorNotGranted": "Catalog only; cannot add",
+    "searchPlaceholder": "Search permission name or code",
     "ownPermission": "Own Permission",
     "inheritedPermission": "Inherited Permission",
     "selectedSummary": "{selected}/{total} selected"

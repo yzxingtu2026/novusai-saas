@@ -273,10 +273,12 @@ class PermissionService:
         cls,
         permissions: list[Permission],
         parent_id: int | None = None,
+        assignable_ids: set[int] | None = None,
     ) -> list[PermissionTreeResponse]:
         return PermissionPresentationDomain._build_permission_tree(
             permissions,
             parent_id=parent_id,
+            assignable_ids=assignable_ids,
         )
 
     @classmethod
