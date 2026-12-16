@@ -87,15 +87,8 @@ it('rejects third-party destinations and cancelled uploads', async () => {
 
 it.each([
   ['empty browser MIME', psdFile('art.psd')],
-  [
-    'uppercase extension',
-    new File(['synthetic'], 'art.PsD', { type: 'application/octet-stream' }),
-  ],
+  ['uppercase extension', psdFile('art.PsD', 'application/octet-stream')],
   ['legacy MIME', psdFile('art.psd', 'image/x-photoshop')],
-  [
-    'renamed file with PSD header',
-    psdFile('renamed.bin', 'application/octet-stream'),
-  ],
 ])('normalizes PSD from %s', async (_case, candidate) => {
   const descriptor = await describeDirectFile(candidate);
   expect(descriptor.mime_type).toBe('image/vnd.adobe.photoshop');
@@ -104,6 +97,12 @@ it.each([
 
 it('leaves non-PSD files on the existing MIME path', async () => {
   const typed = await describeDirectFile(file);
+  const renamed = await describeDirectFile(psdFile('renamed.bin'));
+  const misleading = await describeDirectFile(
+    new File(['synthetic'], 'bad.psd'),
+  );
+  expect(renamed.mime_type).toBe('application/octet-stream');
+  expect(misleading.mime_type).toBe('application/octet-stream');
   const empty = await describeDirectFile(new File(['x'], 'plain.bin'));
   const invalid = await describeDirectFile(
     new File(['x'], 'plain.bin', { type: 'bad' }),
@@ -148,7 +147,7 @@ describe.each([admin, tenant, user])('browser attachment %#', (upload) => {
       expect(call[1]).toEqual({ upload_id: ticket.upload_id });
   });
   it('uses the normalized PSD MIME for both authorization and the form file', async () => {
-    const candidate = psdFile('renamed.bin', 'image/x-photoshop');
+    const candidate = psdFile('source.PSD', 'image/x-photoshop');
     client.post
       .mockResolvedValueOnce({ exists: false, direct_upload: true })
       .mockResolvedValueOnce(ticket)
@@ -156,7 +155,7 @@ describe.each([admin, tenant, user])('browser attachment %#', (upload) => {
     await upload({ file: candidate });
     expect(client.post.mock.calls[1]?.[1]).toMatchObject({
       mime_type: 'image/vnd.adobe.photoshop',
-      filename: 'renamed.bin',
+      filename: 'source.PSD',
       size: candidate.size,
     });
     expect((sent[0]?.get('file') as File).type).toBe(

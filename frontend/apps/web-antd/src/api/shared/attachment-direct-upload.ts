@@ -93,27 +93,25 @@ export async function describeDirectFile(
   file: Blob & { name?: string },
   signal?: AbortSignal,
 ) {
-  const filename = file.name || 'file';
-  signal?.throwIfAborted();
-  const header = new Uint8Array(await file.slice(0, 6).arrayBuffer());
-  signal?.throwIfAborted();
-  const isPsd =
-    /\.psd$/i.test(filename) ||
-    (header.length === 6 &&
-      header[0] === 0x38 &&
-      header[1] === 0x42 &&
-      header[2] === 0x50 &&
-      header[3] === 0x53 &&
-      header[4] === 0 &&
-      header[5] === 1);
-  let mimeType = 'application/octet-stream';
-  if (isPsd) mimeType = 'image/vnd.adobe.photoshop';
-  else if (/^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/.test(file.type))
-    mimeType = file.type;
+  let mime = /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/.test(file.type)
+    ? file.type
+    : 'application/octet-stream';
+  // Windows may have no PSD association. Kodo identifies the Photoshop
+  // signature even when the multipart form uses application/octet-stream.
+  if (/\.psd$/i.test(file.name ?? '')) {
+    signal?.throwIfAborted();
+    const header = new Uint8Array(await file.slice(0, 6).arrayBuffer());
+    if (
+      header.length === 6 &&
+      [56, 66, 80, 83, 0, 1].every((byte, index) => header[index] === byte)
+    ) {
+      mime = 'image/vnd.adobe.photoshop';
+    }
+  }
   return {
     etag: await kodoETag(file, signal),
-    filename,
-    mime_type: mimeType,
+    filename: file.name || 'file',
+    mime_type: mime,
     size: file.size,
   };
 }
