@@ -2,7 +2,7 @@
 
 共用编辑器位于 `frontend/apps/web-antd/src/components/business/rich-text-editor`。输入造成文档事务后，组件立即发出 `update:modelValue` 和 `change`；父组件可在同一轮输入事件后读取最新 JSON、HTML 和文本，提交时无需等待定时器。中文输入法提交的末字、撤销和重做沿用 TipTap 文档事务。
 
-只有订阅 `update:modelValue` 或 `change` 时才生成 JSON；只有订阅 `change` 时才生成 HTML。文本计数在文档事务中更新，`change` 复用该文本。父组件原样回传本地发出的 JSON 引用时，跳过编辑器读取和全文比较。其他外部内容仍比较实际文档并应用；源码模式下同步刷新源码文本。
+只有订阅 `update:modelValue` 或 `change` 时才生成 JSON；只有订阅 `change` 时才生成 HTML。文本计数在文档事务中更新，`change` 复用该文本。父组件通过 `v-model` 或仅监听 `change` 原样回传本地发出的 JSON 引用时，跳过编辑器读取和全文比较。其他外部内容仍比较实际文档并应用；源码模式下同步刷新源码文本。
 
 工具栏从事务中缓存格式和历史状态。选区或文档事务会刷新状态；状态不变时不触发工具栏的响应式更新。组件卸载时移除事务监听。
 

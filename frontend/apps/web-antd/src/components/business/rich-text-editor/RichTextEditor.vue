@@ -129,8 +129,8 @@ const {
     if (!modelSubscribed && !changeSubscribed) return;
 
     const json = ed.getJSON();
+    lastEmittedJson = json;
     if (modelSubscribed) {
-      lastEmittedJson = json;
       emit('update:modelValue', json);
     }
     if (changeSubscribed) {

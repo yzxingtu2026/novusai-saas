@@ -320,6 +320,25 @@ describe('richTextEditor', () => {
     wrapper.unmount();
   });
 
+  it('skips the synchronous change-only echo without skipping an external replacement', async () => {
+    const wrapper = mount(RichTextEditor, { attrs: { onChange: vi.fn() } });
+    const update = (
+      mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
+        { onUpdate: (ed: unknown, text: string) => void },
+      ]
+    )[0].onUpdate;
+    editor.value.getJSON = getJSONMock;
+    const doc = { content: [{ text: '末字', type: 'text' }], type: 'doc' };
+    update({ getJSON: () => doc, getHTML: () => '<p>末字</p>' }, '末字');
+    getJSONMock.mockClear();
+    await wrapper.setProps({ modelValue: doc });
+    expect(getJSONMock).not.toHaveBeenCalled();
+    const next = { content: [{ text: '新稿', type: 'text' }], type: 'doc' };
+    await wrapper.setProps({ modelValue: next });
+    expect(setContentMock).toHaveBeenCalledWith(next);
+    wrapper.unmount();
+  });
+
   it('keeps source mode and editable state in sync with external changes', async () => {
     const wrapper = mount(RichTextEditor, {
       props: { mode: 'full', modelValue: { type: 'doc' } },
