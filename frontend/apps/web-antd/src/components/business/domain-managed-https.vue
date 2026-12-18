@@ -22,6 +22,14 @@ const presentation = computed(() => getEdgeHttpsPresentation(props.edge));
 const legacyPresentation = computed(() =>
   getManagedHttpsPresentation(props.info),
 );
+const showDeploymentRenewal = computed(
+  () =>
+    props.edge?.renewal !== 'scheduled' &&
+    props.info?.configured === true &&
+    props.info.covered === true &&
+    ['active', 'expired', 'expiring'].includes(props.info.status) &&
+    typeof props.info.autoRenew === 'boolean',
+);
 </script>
 
 <template>
@@ -43,6 +51,15 @@ const legacyPresentation = computed(() =>
         }}
       </span>
     </div>
+    <p v-if="showDeploymentRenewal" class="text-xs text-muted-foreground">
+      {{
+        $t(
+          info?.autoRenew
+            ? 'shared.domain.managedHttps.autoRenew'
+            : 'shared.domain.managedHttps.manualRenew',
+        )
+      }}
+    </p>
     <dl
       v-if="
         edge &&

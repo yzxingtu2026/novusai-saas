@@ -226,6 +226,9 @@ for (const surface of surfaces) {
       ]);
       expect(wrapper.text()).toContain('shared.domain.managedHttps.expired');
       expect(wrapper.text()).toContain(managedHttps.expiresAt);
+      expect(wrapper.text()).toContain(
+        'shared.domain.managedHttps.manualRenew',
+      );
       expect(wrapper.text()).not.toContain('2030-01-01');
       expect(wrapper.text()).not.toContain(
         surface.name === 'admin'
@@ -334,6 +337,9 @@ for (const surface of surfaces) {
       expect(wrapper.text()).toContain('shared.domain.managedHttps.expired');
       expect(wrapper.text()).toContain(
         'shared.domain.edgeHttps.renewalUnknown',
+      );
+      expect(wrapper.text()).toContain(
+        'shared.domain.managedHttps.manualRenew',
       );
       expect(wrapper.findAll('button').map((button) => button.text())).toEqual(
         [],

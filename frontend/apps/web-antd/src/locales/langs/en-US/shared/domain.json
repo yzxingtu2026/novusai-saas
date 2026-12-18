@@ -26,8 +26,8 @@
     "expiresAt": "Expires",
     "checkedAt": "Last checked",
     "fingerprint": "SHA-256 fingerprint",
-    "renewalScheduled": "Automatic renewal scheduled",
-    "renewalUnknown": "Automatic renewal unconfirmed",
+    "renewalScheduled": "Public inspection confirmed an automatic renewal schedule",
+    "renewalUnknown": "Public automatic renewal schedule unverified",
     "managedNote": "The platform manages this site's HTTPS certificate.",
     "legacyPem": "Deployment certificate file"
   },
@@ -74,7 +74,7 @@
     "setup": "SSL setup",
     "description": "This status comes from the installed deployment certificate, including its domain coverage and expiry. The platform manages this certificate.",
     "expiresAt": "Expires at",
-    "autoRenew": "Deployment automatic renewal is enabled.",
-    "manualRenew": "Automatic renewal is disabled. A platform operator must renew and install the deployment certificate before expiry."
+    "autoRenew": "Deployment certificate auto-renewal setting: enabled; the public execution schedule remains unverified.",
+    "manualRenew": "Deployment certificate auto-renewal setting: disabled; the public execution schedule remains unverified."
   }
 }
