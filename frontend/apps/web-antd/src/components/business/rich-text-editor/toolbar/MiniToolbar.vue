@@ -15,6 +15,7 @@ import {
   triggerImageUpload,
 } from '../useEditorUpload';
 import ToolbarButton from './ToolbarButton.vue';
+import { useToolbarState } from './useToolbarState';
 
 const props = defineProps<{
   editor: Editor | undefined;
@@ -26,8 +27,7 @@ const attachmentPicker = ref<InstanceType<typeof FilePicker> | null>(null);
 const endpoint = getUploadEndpoint();
 const nonUserEndpoint = endpoint === 'user' ? null : endpoint;
 
-const isActive = (name: string, attrs?: Record<string, unknown>) =>
-  props.editor?.isActive(name, attrs) ?? false;
+const { isActive } = useToolbarState(() => props.editor, { compact: true });
 
 function onImageUpload() {
   if (!props.editor) return;

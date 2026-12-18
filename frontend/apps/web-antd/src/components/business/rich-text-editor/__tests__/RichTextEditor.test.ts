@@ -129,6 +129,8 @@ interface EditorCoords {
 
 interface EditorMock {
   commands: { focus: ReturnType<typeof vi.fn> };
+  getHTML?: ReturnType<typeof vi.fn>;
+  getJSON?: ReturnType<typeof vi.fn>;
   setEditable: ReturnType<typeof vi.fn>;
   view?: {
     coordsAtPos: (position: number) => EditorCoords;
@@ -250,6 +252,121 @@ describe('richTextEditor', () => {
 
   afterEach(() => {
     document.body.innerHTML = '';
+  });
+
+  it('publishes the last typed character synchronously and skips serialization without listeners', async () => {
+    const plain = mount(RichTextEditor);
+    const plainUpdate = (
+      mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
+        { onUpdate: (ed: unknown, text: string) => void },
+      ]
+    )[0].onUpdate;
+    const ed = {
+      getJSON: vi.fn(() => ({ type: 'doc' })),
+      getHTML: vi.fn(() => '<p>你好</p>'),
+      getText: vi.fn(() => '你好'),
+    };
+    plainUpdate(ed, '你好');
+    expect(ed.getJSON).not.toHaveBeenCalled();
+    expect(ed.getHTML).not.toHaveBeenCalled();
+    plain.unmount();
+
+    const onModel = vi.fn();
+    const onChange = vi.fn();
+    const wrapper = mount(RichTextEditor, {
+      attrs: { 'onUpdate:modelValue': onModel, onChange },
+    });
+    const update = (
+      mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
+        { onUpdate: (ed: unknown, text: string) => void },
+      ]
+    )[0].onUpdate;
+    update(ed, '你好');
+    expect(onModel).toHaveBeenCalledWith({ type: 'doc' });
+    expect(onChange).toHaveBeenCalledWith(
+      { type: 'doc' },
+      '<p>你好</p>',
+      '你好',
+    );
+    expect(ed.getJSON).toHaveBeenCalledTimes(1);
+    expect(ed.getHTML).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('ignores a local model echo and applies a genuinely new parent value', async () => {
+    const onModel = vi.fn();
+    const wrapper = mount(RichTextEditor, {
+      props: { modelValue: { type: 'doc' } },
+      attrs: { 'onUpdate:modelValue': onModel },
+    });
+    const update = (
+      mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
+        { onUpdate: (ed: unknown, text: string) => void },
+      ]
+    )[0].onUpdate;
+    const typed = { content: [{ text: '末字', type: 'text' }], type: 'doc' };
+    update({ getJSON: () => typed }, '末字');
+    editor.value.getJSON = getJSONMock;
+    await wrapper.setProps({ modelValue: typed });
+    expect(setContentMock).not.toHaveBeenCalled();
+
+    const external = {
+      content: [{ text: '外部内容', type: 'text' }],
+      type: 'doc',
+    };
+    await wrapper.setProps({ modelValue: external });
+    expect(setContentMock).toHaveBeenCalledOnce();
+    expect(setContentMock).toHaveBeenCalledWith(external);
+    wrapper.unmount();
+  });
+
+  it('skips the synchronous change-only echo without skipping an external replacement', async () => {
+    const wrapper = mount(RichTextEditor, { attrs: { onChange: vi.fn() } });
+    const update = (
+      mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
+        { onUpdate: (ed: unknown, text: string) => void },
+      ]
+    )[0].onUpdate;
+    editor.value.getJSON = getJSONMock;
+    const doc = { content: [{ text: '末字', type: 'text' }], type: 'doc' };
+    update({ getJSON: () => doc, getHTML: () => '<p>末字</p>' }, '末字');
+    getJSONMock.mockClear();
+    await wrapper.setProps({ modelValue: doc });
+    expect(getJSONMock).not.toHaveBeenCalled();
+    const next = { content: [{ text: '新稿', type: 'text' }], type: 'doc' };
+    await wrapper.setProps({ modelValue: next });
+    expect(setContentMock).toHaveBeenCalledWith(next);
+    wrapper.unmount();
+  });
+
+  it('keeps source mode and editable state in sync with external changes', async () => {
+    const wrapper = mount(RichTextEditor, {
+      props: { mode: 'full', modelValue: { type: 'doc' } },
+    });
+    editor.value.getJSON = getJSONMock;
+    editor.value.getHTML = getHTMLMock;
+    const toolbar = wrapper.findComponent({ name: 'EditorToolbarStub' });
+    toolbar.vm.$emit('toggle-source');
+    await nextTick();
+    expect(wrapper.find('textarea.rte-source-code').exists()).toBe(true);
+
+    const external = { content: [{ text: '外部', type: 'text' }], type: 'doc' };
+    await wrapper.setProps({ modelValue: external, editable: false });
+    expect(setContentMock).toHaveBeenCalledWith(external);
+    expect(editor.value.setEditable).toHaveBeenCalledWith(false);
+    expect(
+      (wrapper.get('textarea.rte-source-code').element as HTMLTextAreaElement)
+        .value,
+    ).toBe('<p>Hello</p>');
+
+    await wrapper.get('textarea.rte-source-code').setValue('<p>源码修改</p>');
+    toolbar.vm.$emit('toggle-source');
+    await nextTick();
+    expect(setContentMock).toHaveBeenCalledWith('<p>源码修改</p>', {
+      emitUpdate: false,
+    });
+    expect(wrapper.find('textarea.rte-source-code').exists()).toBe(false);
+    wrapper.unmount();
   });
 
   it('mounts as a standalone editor UI without AI writing by default', async () => {

@@ -13,7 +13,14 @@ import type {
   TextSelectionAiSnapshot,
 } from '#/components/business/text-selection-ai-assist';
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import {
+  computed,
+  getCurrentInstance,
+  onBeforeUnmount,
+  ref,
+  toRaw,
+  watch,
+} from 'vue';
 
 import { $t } from '@vben/locales';
 
@@ -40,6 +47,12 @@ const emit = defineEmits<{
   change: [json: JSONContent, html: string, text: string];
   'update:modelValue': [value: JSONContent | null];
 }>();
+const instance = getCurrentInstance();
+let lastEmittedJson: JSONContent | null = null;
+
+function hasListener(name: string): boolean {
+  return Boolean(instance?.vnode.props?.[name]);
+}
 
 const isFull = computed(() => props.mode === 'full');
 
@@ -110,19 +123,30 @@ const {
     }
     return false;
   },
-  onUpdate: (json, text) => {
-    emit('update:modelValue', json);
-    emit('change', json, getHTML(), text);
+  onUpdate: (ed, text) => {
+    const modelSubscribed = hasListener('onUpdate:modelValue');
+    const changeSubscribed = hasListener('onChange');
+    if (!modelSubscribed && !changeSubscribed) return;
+
+    const json = ed.getJSON();
+    lastEmittedJson = json;
+    if (modelSubscribed) {
+      emit('update:modelValue', json);
+    }
+    if (changeSubscribed) {
+      emit('change', json, ed.getHTML(), text);
+    }
   },
 });
 
 watch(
   () => props.modelValue,
   (val) => {
-    if (!editor.value) return;
+    if (!editor.value || !val || toRaw(val) === lastEmittedJson) return;
     const currentJson = JSON.stringify(editor.value.getJSON());
     const newJson = JSON.stringify(val);
-    if (currentJson !== newJson && val) {
+    if (currentJson !== newJson) {
+      lastEmittedJson = null;
       setContent(val);
       if (sourceMode.value) {
         sourceCode.value = getHTML();

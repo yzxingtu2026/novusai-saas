@@ -3,7 +3,7 @@
  * / 平台级富文本编辑器 composable
  */
 
-import type { AnyExtension, JSONContent } from '@tiptap/core';
+import type { AnyExtension, Editor, JSONContent } from '@tiptap/core';
 
 import type {
   RichTextEditorApplyContentOptions,
@@ -35,7 +35,7 @@ export interface UseRichTextEditorOptions {
     slice: unknown,
     moved: boolean,
   ) => boolean;
-  onUpdate?: (json: JSONContent, text: string, wordCount: number) => void;
+  onUpdate?: (editor: Editor, text: string) => void;
 }
 
 function countWords(text: string): number {
@@ -400,11 +400,10 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
   const characterCount = ref(0);
   const revision = ref(0);
   const editorInstanceId = createEditorInstanceId();
-
-  let _updateTimer: null | ReturnType<typeof setTimeout> = null;
-  const UPDATE_DEBOUNCE_MS = 300;
+  let currentText = '';
 
   function syncMetrics(text: string) {
+    currentText = text;
     wordCount.value = countWords(text);
     characterCount.value = text.replaceAll(/\s/g, '').length;
   }
@@ -416,14 +415,7 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
   function emitEditorUpdate() {
     const ed = editor.value;
     if (!ed) return;
-
-    const json = ed.getJSON();
-    const text = ed.getText();
-    syncMetrics(text);
-
-    if (options.onUpdate) {
-      options.onUpdate(json, text, wordCount.value);
-    }
+    options.onUpdate?.(ed, currentText);
   }
 
   const baseExtensions = [
@@ -457,15 +449,11 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
       syncMetrics(ed.getText());
     },
     onUpdate: () => {
-      if (_updateTimer) clearTimeout(_updateTimer);
-      _updateTimer = setTimeout(() => {
-        emitEditorUpdate();
-      }, UPDATE_DEBOUNCE_MS);
+      emitEditorUpdate();
     },
   });
 
   onBeforeUnmount(() => {
-    if (_updateTimer) clearTimeout(_updateTimer);
     editor.value?.destroy();
   });
 
@@ -476,11 +464,6 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
     if (!editor.value || content === null || content === undefined) return;
 
     const emitUpdate = setContentOptions.emitUpdate !== false;
-    if (_updateTimer) {
-      clearTimeout(_updateTimer);
-      _updateTimer = null;
-    }
-
     editor.value.commands.setContent(
       content,
       emitUpdate ? undefined : { emitUpdate: false },
@@ -580,11 +563,6 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
     const ed = editor.value;
     const safeContent = buildSafeEditorContent(content);
     if (!ed || safeContent.length === 0) return;
-
-    if (_updateTimer) {
-      clearTimeout(_updateTimer);
-      _updateTimer = null;
-    }
 
     const docSize = ed.state.doc.content.size;
     const selection = applyOptions.selection;

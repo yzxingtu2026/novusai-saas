@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { Editor } from '@tiptap/core';
 
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 
 import { $t } from '@vben/locales';
 
@@ -15,6 +15,7 @@ import {
   triggerImageUpload,
 } from '../useEditorUpload';
 import ToolbarButton from './ToolbarButton.vue';
+import { useToolbarState } from './useToolbarState';
 
 const props = defineProps<{
   editor: Editor | undefined;
@@ -31,13 +32,9 @@ const attachmentPicker = ref<InstanceType<typeof FilePicker> | null>(null);
 const endpoint = getUploadEndpoint();
 const nonUserEndpoint = endpoint === 'user' ? null : endpoint;
 
-const isActive = (
-  name: Record<string, unknown> | string,
-  attrs?: Record<string, unknown>,
-) => props.editor?.isActive(name as string, attrs) ?? false;
-
-const canUndo = computed(() => props.editor?.can().undo() ?? false);
-const canRedo = computed(() => props.editor?.can().redo() ?? false);
+const { isActive, canUndo, canRedo } = useToolbarState(() => props.editor, {
+  history: true,
+});
 
 function onImageUpload() {
   if (!props.editor) return;
