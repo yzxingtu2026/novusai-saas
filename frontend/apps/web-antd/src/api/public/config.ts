@@ -546,7 +546,10 @@ async function requestPlatformConfig(): Promise<PlatformPublicConfig> {
   const responseData = extractResponseData<PlatformPublicConfigRaw>(response);
 
   if (responseData.code !== 0) {
-    throw new Error(responseData.message || 'Failed to get platform config');
+    throw new PublicConfigApiError(
+      responseData.message || 'Failed to get platform config',
+      responseData.code,
+    );
   }
 
   return transformPlatformConfig(responseData.data);

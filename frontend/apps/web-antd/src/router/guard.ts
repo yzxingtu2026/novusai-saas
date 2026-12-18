@@ -162,13 +162,22 @@ function setupAccessGuard(router: Router) {
     await publicConfigStore.detectDomainType().catch(() => {});
 
     if (
+      to.name === 'Maintenance' &&
+      publicConfigStore.isDomainTemporarilyUnavailable
+    ) {
+      return true;
+    }
+
+    if (
       isDomainEntryUnavailable(
         publicConfigStore.isDomainDetected,
         publicConfigStore.isDomainTenantDomain,
       )
     ) {
       return {
-        name: 'DomainUnavailable',
+        name: publicConfigStore.isDomainTemporarilyUnavailable
+          ? 'Maintenance'
+          : 'DomainUnavailable',
         query: { redirect: to.fullPath },
         replace: true,
       };
@@ -258,10 +267,21 @@ function setupAccessGuard(router: Router) {
     }
 
     await localeScopeReady;
+    const isMaintenancePage = to.path === '/maintenance';
+
+    if (
+      publicConfigStore.isDomainTemporarilyUnavailable &&
+      !isMaintenancePage
+    ) {
+      return {
+        name: 'Maintenance',
+        query: { redirect: to.fullPath },
+        replace: true,
+      };
+    }
 
     // 维护模式检查：配置加载后检查是否处于维护状态
     // 管理端（/admin/*）始终放行，确保管理员可以登录后台关闭维护模式
-    const isMaintenancePage = to.path === '/maintenance';
     const maintenanceEnabled =
       publicConfigStore.platformConfig?.maintenance?.enabled ||
       publicConfigStore.tenantConfig?.maintenance?.enabled;
@@ -281,6 +301,14 @@ function setupAccessGuard(router: Router) {
     }
     // 维护模式已关闭但用户仍在维护页面，重定向回首页 / maintenance off → leave maintenance page
     if (!maintenanceEnabled && isMaintenancePage) {
+      const redirect =
+        typeof to.query.redirect === 'string' &&
+        /^\/(?![/\\])/.test(to.query.redirect)
+          ? to.query.redirect
+          : null;
+      if (redirect) {
+        return { path: redirect, replace: true };
+      }
       const fromEndpoint = (to.query.from as string) || '';
       const homePath =
         fromEndpoint && HOME_PATHS[fromEndpoint as ApiEndpoint]
@@ -495,7 +523,9 @@ function setupAccessGuard(router: Router) {
  */
 function setupTabbarGuard(router: Router) {
   router.beforeEach(async (to) => {
-    if (to.name === 'DomainUnavailable') return true;
+    if (to.name === 'DomainUnavailable' || to.name === 'Maintenance') {
+      return true;
+    }
     const tabbarStore = useTabbarStore();
     const publicConfigStore = usePublicConfigStore();
 

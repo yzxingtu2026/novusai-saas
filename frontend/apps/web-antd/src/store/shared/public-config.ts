@@ -25,6 +25,7 @@ import { mergeBrandConfig } from '#/utils/public-branding';
 import {
   isPlatformHostname,
   isUnknownTenantDomainError,
+  isTransientPublicConfigError,
   normalizeDomainHostname,
   shouldRequestTenantPublicConfig,
 } from '#/utils/public-config-domain';
@@ -152,6 +153,8 @@ interface PublicConfigState {
   isDomainTenantDomain: boolean | null;
   /** Whether domain type detection is complete (marked after 200/404, not on network error to allow retry) / 域名检测是否完成 */
   isDomainDetected: boolean;
+  /** Whether the last domain/config request failed temporarily / 最近一次域名配置请求是否为临时故障 */
+  isDomainTemporarilyUnavailable: boolean;
 }
 
 interface LoadTenantConfigOptions {
@@ -209,6 +212,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
     userCaptchaRequired: false,
     isDomainTenantDomain: null,
     isDomainDetected: false,
+    isDomainTemporarilyUnavailable: false,
   }),
 
   getters: {
@@ -371,11 +375,14 @@ export const usePublicConfigStore = defineStore('publicConfig', {
         }
         this.platformConfig = config;
         this.platformConfigLoaded = true;
+        this.isDomainTemporarilyUnavailable = false;
 
         return config;
       } catch (error) {
         this.error =
           error instanceof Error ? error.message : 'Failed to load config';
+        this.isDomainTemporarilyUnavailable =
+          isTransientPublicConfigError(error);
         return null;
       } finally {
         this.platformLoading = false;
@@ -500,6 +507,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
       if (isPlatformHostname(hostname)) {
         this.isDomainTenantDomain = false;
         this.isDomainDetected = true;
+        this.isDomainTemporarilyUnavailable = false;
         return;
       }
 
@@ -510,6 +518,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
       if (isPlatformHostname(hostname, platformConfig.platformDomains)) {
         this.isDomainTenantDomain = false;
         this.isDomainDetected = true;
+        this.isDomainTemporarilyUnavailable = false;
         applyBrandConfig(platformConfig.brand);
         return;
       }
@@ -528,10 +537,14 @@ export const usePublicConfigStore = defineStore('publicConfig', {
           applyBrandConfig(this.tenantConfig.brand);
         }
         this.isDomainDetected = true;
+        this.isDomainTemporarilyUnavailable = false;
         this.error = null;
       } catch (error: unknown) {
         this.isDomainTenantDomain = null;
-        this.isDomainDetected = isUnknownTenantDomainError(error);
+        const temporarilyUnavailable = isTransientPublicConfigError(error);
+        this.isDomainTemporarilyUnavailable = temporarilyUnavailable;
+        this.isDomainDetected =
+          !temporarilyUnavailable && isUnknownTenantDomainError(error);
         this.error =
           error instanceof Error ? error.message : 'Failed to detect domain';
       }
@@ -541,6 +554,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
       if (_detectDomainPromise) return _detectDomainPromise;
       this.isDomainDetected = false;
       this.isDomainTenantDomain = null;
+      this.isDomainTemporarilyUnavailable = false;
       this.platformConfig = null;
       this.platformConfigLoaded = false;
       await this.detectDomainType();
@@ -591,6 +605,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
       this.userCaptchaRequired = false;
       this.isDomainTenantDomain = null;
       this.isDomainDetected = false;
+      this.isDomainTemporarilyUnavailable = false;
       localStorage.removeItem(BRAND_CONFIG_CACHE_KEY);
       resetAppliedBrandConfig();
     },

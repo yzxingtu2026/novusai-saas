@@ -92,7 +92,7 @@
     "markAllAsRead": "全部标记为已读",
     "clearNotifications": "清空",
     "checkUpdatesTitle": "新版本可用",
-    "checkUpdatesDescription": "点击刷新以获取最新版本",
+    "checkUpdatesDescription": "请先保存正在编辑的内容，再点击“刷新”获取最新版本。页面不会自动刷新。",
     "search": {
       "title": "搜索",
       "searchNavigate": "搜索导航菜单...",

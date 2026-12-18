@@ -92,7 +92,7 @@
     "markAllAsRead": "Make All as Read",
     "clearNotifications": "Clear",
     "checkUpdatesTitle": "New Version Available",
-    "checkUpdatesDescription": "Click to refresh and get the latest version",
+    "checkUpdatesDescription": "Save anything you are editing first, then click “Refresh” to get the latest version. The page will not refresh automatically.",
     "search": {
       "title": "Search",
       "searchNavigate": "Search navigation...",

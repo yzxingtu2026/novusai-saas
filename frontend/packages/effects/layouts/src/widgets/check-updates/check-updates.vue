@@ -37,12 +37,6 @@ const [UpdateNoticeModal, modalApi] = useVbenModal({
 
 async function getVersionTag() {
   try {
-    if (
-      location.hostname === 'localhost' ||
-      location.hostname === '127.0.0.1'
-    ) {
-      return null;
-    }
     const response = await fetch(props.checkUpdateUrl, {
       cache: 'no-cache',
       method: 'HEAD',

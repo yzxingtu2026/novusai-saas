@@ -25,7 +25,7 @@ export function isCustomDomain(value: string): boolean {
 
 export function isUnknownTenantDomainError(error: unknown): boolean {
   const candidate = error as null | {
-    code?: number;
+    code?: number | string;
     response?: { data?: { code?: number }; status?: number };
   };
   return (
@@ -33,6 +33,48 @@ export function isUnknownTenantDomainError(error: unknown): boolean {
     candidate?.response?.data?.code === 4040 ||
     candidate?.response?.status === 404
   );
+}
+
+/** Return whether a public configuration failure is likely temporary. */
+export function isTransientPublicConfigError(error: unknown): boolean {
+  const candidate = error as null | {
+    code?: number;
+    response?: { data?: { code?: number }; status?: number };
+    message?: string;
+  };
+  const status = candidate?.response?.status;
+  if (typeof status === 'number') {
+    return status === 408 || status === 429 || status >= 500;
+  }
+
+  const responseCode = candidate?.response?.data?.code;
+  if (typeof responseCode === 'number') {
+    return responseCode !== 4040 && responseCode >= 500;
+  }
+
+  if (typeof candidate?.code === 'number') {
+    return candidate.code !== 4040 && candidate.code >= 500;
+  }
+
+  if (
+    typeof candidate?.code === 'string' &&
+    /ERR_NETWORK|ERR_BAD_RESPONSE|ECONN|ETIMEDOUT|ENOTFOUND/i.test(
+      candidate.code,
+    )
+  ) {
+    return true;
+  }
+
+  if (typeof candidate?.message === 'string') {
+    if (/captcha plugin|configured .* unavailable/i.test(candidate.message)) {
+      return false;
+    }
+    return /temporary|network|timeout|outage|unavailable|failed to fetch/i.test(
+      candidate.message,
+    );
+  }
+
+  return false;
 }
 
 export function isDomainEntryUnavailable(

@@ -18,7 +18,14 @@ defineOptions({ name: 'MaintenancePage' });
 
 const publicConfigStore = usePublicConfigStore();
 
+const isTemporaryOutage = computed(
+  () => publicConfigStore.isDomainTemporarilyUnavailable,
+);
+
 const maintenanceMessage = computed(() => {
+  if (isTemporaryOutage.value) {
+    return $t('common.maintenance.temporaryMessage');
+  }
   return (
     publicConfigStore.tenantConfig?.maintenance?.message ||
     publicConfigStore.platformConfig?.maintenance?.message ||
@@ -39,6 +46,10 @@ const refreshInterval = ref<ReturnType<typeof setInterval>>();
 
 async function refreshMaintenanceStatus() {
   await publicConfigStore.detectDomainType().catch(() => {});
+
+  if (!publicConfigStore.isDomainDetected) {
+    return;
+  }
 
   if (publicConfigStore.isDomainTenantDomain) {
     publicConfigStore.resetTenantConfig();
