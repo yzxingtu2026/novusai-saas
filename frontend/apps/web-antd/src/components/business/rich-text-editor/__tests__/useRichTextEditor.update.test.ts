@@ -2,6 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent } from 'vue';
 
+import { Extension } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
 import { describe, expect, it } from 'vitest';
 
 import { useRichTextEditor } from '../useRichTextEditor';
@@ -40,5 +42,66 @@ describe('useRichTextEditor updates', () => {
 
     wrapper.unmount();
     expect(editor.isDestroyed).toBe(true);
+  });
+
+  it('syncs text and revision when a ProseMirror plugin appends a document transaction', async () => {
+    const updates: string[] = [];
+    let api: ReturnType<typeof useRichTextEditor> | undefined;
+    const appendBang = Extension.create({
+      name: 'appendBang',
+      addProseMirrorPlugins() {
+        return [
+          new Plugin({
+            appendTransaction: (_transactions, _oldState, newState) => {
+              if (newState.doc.textContent.endsWith('!')) return null;
+              return newState.tr.insertText('!');
+            },
+          }),
+        ];
+      },
+    });
+    const Harness = defineComponent({
+      setup() {
+        api = useRichTextEditor({
+          extensions: [appendBang],
+          onUpdate: (_json, text) => updates.push(text),
+        });
+        return () => null;
+      },
+    });
+    const wrapper = mount(Harness);
+    await flushPromises();
+    if (!api?.editor.value) throw new Error('Editor was not created');
+
+    const revisionBefore = api.getRevision();
+    api.editor.value.commands.insertContent('a');
+
+    expect(api.getText()).toBe('a!');
+    expect(updates.at(-1)).toBe('a!');
+    expect(api.getRevision()).toBeGreaterThan(revisionBefore);
+    wrapper.unmount();
+  });
+
+  it('keeps the exported composable onUpdate JSON, text, and word count signature', async () => {
+    const updates: unknown[][] = [];
+    let api: ReturnType<typeof useRichTextEditor> | undefined;
+    const Harness = defineComponent({
+      setup() {
+        api = useRichTextEditor({
+          onUpdate: (...args) => updates.push(args),
+        });
+        return () => null;
+      },
+    });
+    const wrapper = mount(Harness);
+    await flushPromises();
+    if (!api?.editor.value) throw new Error('Editor was not created');
+
+    api.editor.value.commands.insertContent('hello');
+
+    expect(updates.at(-1)?.[0]).toEqual(api.getJSON());
+    expect(updates.at(-1)?.[1]).toBe('hello');
+    expect(updates.at(-1)?.[2]).toBe(1);
+    wrapper.unmount();
   });
 });

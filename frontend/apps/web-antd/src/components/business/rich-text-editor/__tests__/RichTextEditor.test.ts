@@ -227,6 +227,7 @@ describe('richTextEditor', () => {
       characterCount: ref(5),
       revision,
       setContent: setContentMock,
+      switchDocument: setContentMock,
       getJSON: getJSONMock,
       getHTML: getHTMLMock,
       getText: getTextMock,
@@ -258,9 +259,9 @@ describe('richTextEditor', () => {
     const plain = mount(RichTextEditor);
     const plainUpdate = (
       mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
-        { onUpdate: (ed: unknown, text: string) => void },
+        { onEditorUpdate: (ed: unknown, text: string) => void },
       ]
-    )[0].onUpdate;
+    )[0].onEditorUpdate;
     const ed = {
       getJSON: vi.fn(() => ({ type: 'doc' })),
       getHTML: vi.fn(() => '<p>你好</p>'),
@@ -278,9 +279,9 @@ describe('richTextEditor', () => {
     });
     const update = (
       mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
-        { onUpdate: (ed: unknown, text: string) => void },
+        { onEditorUpdate: (ed: unknown, text: string) => void },
       ]
-    )[0].onUpdate;
+    )[0].onEditorUpdate;
     update(ed, '你好');
     expect(onModel).toHaveBeenCalledWith({ type: 'doc' });
     expect(onChange).toHaveBeenCalledWith(
@@ -293,6 +294,42 @@ describe('richTextEditor', () => {
     wrapper.unmount();
   });
 
+  it.each([
+    'onChangeOnce',
+    'onUpdate:modelValueOnce',
+    'onUpdate:model-value',
+    'onUpdate:model-valueOnce',
+  ])('recognizes the %s listener spelling', (listenerName) => {
+    const listener = vi.fn();
+    const wrapper = mount(RichTextEditor, {
+      attrs: { [listenerName]: listener },
+    });
+    const update = (
+      mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
+        { onEditorUpdate: (ed: unknown, text: string) => void },
+      ]
+    )[0].onEditorUpdate;
+    const ed = {
+      getJSON: vi.fn(() => ({ type: 'doc' })),
+      getHTML: vi.fn(() => '<p>Hello</p>'),
+    };
+
+    update(ed, 'Hello');
+
+    expect(ed.getJSON).toHaveBeenCalledOnce();
+    if (listenerName === 'onChangeOnce') {
+      expect(ed.getHTML).toHaveBeenCalledOnce();
+      expect(listener).toHaveBeenCalledWith(
+        { type: 'doc' },
+        '<p>Hello</p>',
+        'Hello',
+      );
+    } else {
+      expect(ed.getHTML).not.toHaveBeenCalled();
+    }
+    wrapper.unmount();
+  });
+
   it('ignores a local model echo and applies a genuinely new parent value', async () => {
     const onModel = vi.fn();
     const wrapper = mount(RichTextEditor, {
@@ -301,9 +338,9 @@ describe('richTextEditor', () => {
     });
     const update = (
       mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
-        { onUpdate: (ed: unknown, text: string) => void },
+        { onEditorUpdate: (ed: unknown, text: string) => void },
       ]
-    )[0].onUpdate;
+    )[0].onEditorUpdate;
     const typed = { content: [{ text: '末字', type: 'text' }], type: 'doc' };
     update({ getJSON: () => typed }, '末字');
     editor.value.getJSON = getJSONMock;
@@ -324,9 +361,9 @@ describe('richTextEditor', () => {
     const wrapper = mount(RichTextEditor, { attrs: { onChange: vi.fn() } });
     const update = (
       mocks.useRichTextEditor.mock.calls.at(-1) as unknown as [
-        { onUpdate: (ed: unknown, text: string) => void },
+        { onEditorUpdate: (ed: unknown, text: string) => void },
       ]
-    )[0].onUpdate;
+    )[0].onEditorUpdate;
     editor.value.getJSON = getJSONMock;
     const doc = { content: [{ text: '末字', type: 'text' }], type: 'doc' };
     update({ getJSON: () => doc, getHTML: () => '<p>末字</p>' }, '末字');
