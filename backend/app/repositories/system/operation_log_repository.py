@@ -39,6 +39,57 @@ class OperationLogRepository(BaseRepository[OperationLog]):
 
     model = OperationLog
 
+    @staticmethod
+    def admin_visibility_filters(
+        is_super: bool, subordinate_user_ids: list[int] | None = None
+    ) -> list[FilterRule]:
+        filters = [
+            FilterRule(field="user_type", value=UserTypeEnum.ADMIN.value),
+            FilterRule(field="tenant_id", op=FilterOp.isnull),
+        ]
+        if not is_super:
+            filters.append(
+                FilterRule(
+                    field="user_id", op=FilterOp.in_, value=subordinate_user_ids or []
+                )
+            )
+        return filters
+
+    @staticmethod
+    def tenant_visibility_filters(
+        tenant_id: int,
+        is_owner: bool,
+        subordinate_user_ids: list[int] | None = None,
+        include_tenant_users: bool = True,
+    ) -> list[FilterRule]:
+        user_types = [UserTypeEnum.TENANT_ADMIN.value]
+        if is_owner and include_tenant_users:
+            user_types.append(UserTypeEnum.TENANT_USER.value)
+        filters = [
+            FilterRule(field="tenant_id", value=tenant_id),
+            FilterRule(field="user_type", op=FilterOp.in_, value=user_types),
+        ]
+        if not is_owner:
+            filters.append(
+                FilterRule(
+                    field="user_id", op=FilterOp.in_, value=subordinate_user_ids or []
+                )
+            )
+        return filters
+
+    def visible_query(self, filters: list[FilterRule]) -> Select:
+        query = select(self.model).where(self.model.is_deleted.is_(False))
+        query = self._apply_filters(query, filters, self.get_allowed_fields(None))
+        return self._apply_data_permission_if_needed(query)
+
+    async def get_visible_by_id(
+        self, log_id: int, filters: list[FilterRule]
+    ) -> OperationLog | None:
+        result = await self.db.execute(
+            self.visible_query(filters).where(self.model.id == log_id)
+        )
+        return result.scalar_one_or_none()
+
     # 按 scope 限制可过滤字段
     _scope_fields = {
         # 平台管理员可过滤的字段 / Admin filterable fields
@@ -325,25 +376,12 @@ class OperationLogRepository(BaseRepository[OperationLog]):
             (日志列表, 总数)
         """
         # 强制只查看平台端日志 / Restrict to admin-side logs
-        user_type_filter = FilterRule(
-            field="user_type",
-            value=UserTypeEnum.ADMIN.value,
-        )
-        forced_filters = [user_type_filter]
-
-        # 非超管需要限制只能看下属的日志 / Non-super: subordinates only
-        if not is_super and subordinate_user_ids is not None:
-            user_id_filter = FilterRule(
-                field="user_id",
-                op=FilterOp.in_,
-                value=subordinate_user_ids,
-            )
-            forced_filters.append(user_id_filter)
-
         return await self.query_list(
             spec=spec,
             scope="admin",
-            forced_filters=forced_filters,
+            forced_filters=self.admin_visibility_filters(
+                is_super, subordinate_user_ids
+            ),
         )
 
     async def query_tenant_logs_with_hierarchy(
@@ -367,35 +405,12 @@ class OperationLogRepository(BaseRepository[OperationLog]):
         Returns:
             (日志列表, 总数)
         """
-        # 强制企业隔离 / Enforce tenant isolation
-        tenant_filter = FilterRule(field="tenant_id", value=tenant_id)
-
-        # 限制只查看企业端日志（tenant_admin / tenant_user）
-        allowed_user_types = [UserTypeEnum.TENANT_ADMIN.value]
-        if include_tenant_users:
-            allowed_user_types.append(UserTypeEnum.TENANT_USER.value)
-
-        user_type_filter = FilterRule(
-            field="user_type",
-            op=FilterOp.in_,
-            value=allowed_user_types,
-        )
-
-        forced_filters = [tenant_filter, user_type_filter]
-
-        # 非所有者需要限制只能看下属的日志 / Non-owner: subordinates only
-        if not is_owner and subordinate_user_ids is not None:
-            user_id_filter = FilterRule(
-                field="user_id",
-                op=FilterOp.in_,
-                value=subordinate_user_ids,
-            )
-            forced_filters.append(user_id_filter)
-
         return await self.query_list(
             spec=spec,
             scope="tenant",
-            forced_filters=forced_filters,
+            forced_filters=self.tenant_visibility_filters(
+                tenant_id, is_owner, subordinate_user_ids, include_tenant_users
+            ),
         )
 
 

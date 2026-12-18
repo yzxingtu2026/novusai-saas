@@ -512,8 +512,14 @@ class TestLogQuery:
         service._operator_facade = SimpleNamespace(
             get_admin_operators_select=AsyncMock(return_value=(expected_items, 1))
         )
+        filters = ["admin-scope"]
+        service._permission_facade = SimpleNamespace(
+            admin_visibility_filters=AsyncMock(return_value=filters)
+        )
+        admin = SimpleNamespace(id=7, is_super=False)
 
         items, total = await service.get_admin_operators_select(
+            admin=admin,
             search="alice",
             page=1,
             page_size=10,
@@ -522,6 +528,7 @@ class TestLogQuery:
         assert total == 1
         assert items == expected_items
         service._operator_facade.get_admin_operators_select.assert_awaited_once_with(
+            filters=filters,
             search="alice",
             page=1,
             page_size=10,
@@ -548,9 +555,14 @@ class TestLogQuery:
         service._operator_facade = SimpleNamespace(
             get_tenant_operators_select=AsyncMock(return_value=(expected_items, 1))
         )
+        filters = ["tenant-scope"]
+        service._permission_facade = SimpleNamespace(
+            tenant_visibility_filters=AsyncMock(return_value=filters)
+        )
+        tenant_admin = SimpleNamespace(id=7, tenant_id=88, is_owner=False)
 
         items, total = await service.get_tenant_operators_select(
-            tenant_id=88,
+            tenant_admin=tenant_admin,
             search="Jane",
             user_type="tenant_admin",
             page=2,
@@ -560,7 +572,7 @@ class TestLogQuery:
         assert total == 1
         assert items == expected_items
         service._operator_facade.get_tenant_operators_select.assert_awaited_once_with(
-            tenant_id=88,
+            filters=filters,
             search="Jane",
             user_type="tenant_admin",
             page=2,

@@ -37,7 +37,11 @@ const [DetailDrawerComp, detailDrawerApi] = useVbenDrawer({
 /**
  * View detail / 查看详情
  */
-function onViewDetail(row: OperationLogInfo) {
+let detailSelection = 0;
+async function onViewDetail(row: OperationLogInfo) {
+  const selection = ++detailSelection;
+  await detailDrawerApi.close();
+  if (selection !== detailSelection) return;
   detailDrawerApi.setData({ id: row.id }).open();
 }
 
@@ -127,12 +131,24 @@ const { Grid, gridApi } = useCrudPage<OperationLogInfo>({
 
         <!-- 模块列 -->
         <template #module_cell="{ row }">
-          <Tag color="blue">{{ row.moduleLabel || row.module || '-' }}</Tag>
+          <Tag
+            color="blue"
+            class="!whitespace-normal break-all"
+            :title="row.moduleLabel || row.module || '-'"
+          >
+            {{ row.moduleLabel || row.module || '-' }}
+          </Tag>
         </template>
 
         <!-- 操作类型列 -->
         <template #action_cell="{ row }">
-          <Tag color="purple">{{ row.actionLabel || row.action || '-' }}</Tag>
+          <Tag
+            color="purple"
+            class="!whitespace-normal break-all"
+            :title="row.actionLabel || row.action || '-'"
+          >
+            {{ row.actionLabel || row.action || '-' }}
+          </Tag>
         </template>
 
         <!-- 请求方法列 -->

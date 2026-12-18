@@ -8,6 +8,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.system.operation_log import OperationLog
+from app.repositories.system.operation_log_repository import OperationLogRepository
+from app.schemas.common.query import FilterRule
 
 from .identity import _OperationLogIdentityFacade
 
@@ -15,12 +17,21 @@ from .identity import _OperationLogIdentityFacade
 class _OperationLogOperatorFacade:
     """Operator query surface for admin/tenant operation log dropdowns."""
 
-    def __init__(self, db: AsyncSession, identity: _OperationLogIdentityFacade):
+    def __init__(
+        self,
+        db: AsyncSession,
+        identity: _OperationLogIdentityFacade,
+        repo: OperationLogRepository,
+    ):
         self.db = db
         self.identity = identity
+        self.repo = repo
 
-    async def get_admin_operators(self) -> list[dict[str, Any]]:
-        distinct_q = (
+    def _base_query(self, filters: list[FilterRule]):
+        visible_ids = self.repo.visible_query(filters).with_only_columns(
+            OperationLog.id
+        )
+        return (
             select(
                 OperationLog.user_id,
                 OperationLog.user_type,
@@ -28,15 +39,16 @@ class _OperationLogOperatorFacade:
                 func.max(OperationLog.nickname).label("nickname"),
             )
             .where(
-                OperationLog.is_deleted.is_(False),
+                OperationLog.id.in_(visible_ids),
                 OperationLog.user_id.isnot(None),
-                OperationLog.tenant_id.is_(None),
             )
-            .group_by(
-                OperationLog.user_id,
-                OperationLog.user_type,
-            )
+            .group_by(OperationLog.user_id, OperationLog.user_type)
         )
+
+    async def get_admin_operators(
+        self, filters: list[FilterRule]
+    ) -> list[dict[str, Any]]:
+        distinct_q = self._base_query(filters)
         result = await self.db.execute(distinct_q)
         rows = result.all()
         if not rows:
@@ -56,29 +68,14 @@ class _OperationLogOperatorFacade:
 
     async def get_admin_operators_select(
         self,
+        filters: list[FilterRule],
         search: str | None = None,
         page: int = 1,
         page_size: int = 10,
     ) -> tuple[list[dict[str, Any]], int]:
         from sqlalchemy import or_
 
-        base_q = (
-            select(
-                OperationLog.user_id,
-                OperationLog.user_type,
-                func.max(OperationLog.username).label("username"),
-                func.max(OperationLog.nickname).label("nickname"),
-            )
-            .where(
-                OperationLog.is_deleted.is_(False),
-                OperationLog.user_id.isnot(None),
-                OperationLog.tenant_id.is_(None),
-            )
-            .group_by(
-                OperationLog.user_id,
-                OperationLog.user_type,
-            )
-        )
+        base_q = self._base_query(filters)
 
         if search:
             base_q = base_q.having(
@@ -131,24 +128,10 @@ class _OperationLogOperatorFacade:
 
         return items, total
 
-    async def get_tenant_operators(self, tenant_id: int) -> list[dict[str, Any]]:
-        distinct_q = (
-            select(
-                OperationLog.user_id,
-                OperationLog.user_type,
-                func.max(OperationLog.username).label("username"),
-                func.max(OperationLog.nickname).label("nickname"),
-            )
-            .where(
-                OperationLog.is_deleted.is_(False),
-                OperationLog.user_id.isnot(None),
-                OperationLog.tenant_id == tenant_id,
-            )
-            .group_by(
-                OperationLog.user_id,
-                OperationLog.user_type,
-            )
-        )
+    async def get_tenant_operators(
+        self, filters: list[FilterRule]
+    ) -> list[dict[str, Any]]:
+        distinct_q = self._base_query(filters)
         result = await self.db.execute(distinct_q)
         rows = result.all()
         if not rows:
@@ -168,7 +151,7 @@ class _OperationLogOperatorFacade:
 
     async def get_tenant_operators_select(
         self,
-        tenant_id: int,
+        filters: list[FilterRule],
         search: str | None = None,
         user_type: str | None = None,
         page: int = 1,
@@ -178,23 +161,7 @@ class _OperationLogOperatorFacade:
 
         from app.core.i18n import _
 
-        base_q = (
-            select(
-                OperationLog.user_id,
-                OperationLog.user_type,
-                func.max(OperationLog.username).label("username"),
-                func.max(OperationLog.nickname).label("nickname"),
-            )
-            .where(
-                OperationLog.is_deleted.is_(False),
-                OperationLog.user_id.isnot(None),
-                OperationLog.tenant_id == tenant_id,
-            )
-            .group_by(
-                OperationLog.user_id,
-                OperationLog.user_type,
-            )
-        )
+        base_q = self._base_query(filters)
         if user_type:
             base_q = base_q.where(OperationLog.user_type == user_type)
         if search:

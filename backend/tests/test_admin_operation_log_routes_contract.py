@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from app.core.deps import get_current_active_admin, get_db
 from app.repositories.system.operation_log_repository import OperationLogRepository
-from tests.services.conftest import make_scalar_result
 
 
 def _load_operation_logs_module():
@@ -71,7 +70,7 @@ def test_get_log_route_keeps_operation_log_facade_chain(monkeypatch) -> None:
 
     log_record = SimpleNamespace(id=7, path="/admin/tenants", method="GET")
     mock_db = AsyncMock()
-    mock_db.execute.return_value = make_scalar_result(log_record)
+    get_visible_log = AsyncMock(return_value=log_record)
 
     def fake_init(self, db) -> None:
         self.db = db
@@ -86,6 +85,9 @@ def test_get_log_route_keeps_operation_log_facade_chain(monkeypatch) -> None:
     )
 
     monkeypatch.setattr(OperationLogService, "__init__", fake_init)
+    monkeypatch.setattr(
+        OperationLogService, "get_admin_log_by_permission", get_visible_log
+    )
     monkeypatch.setattr(OperationLogService, "serialize_log", serialize_log)
 
     app = _build_test_app(mock_db, operation_logs_module)
@@ -100,6 +102,7 @@ def test_get_log_route_keeps_operation_log_facade_chain(monkeypatch) -> None:
     assert payload["data"]["path"] == "/admin/tenants"
     assert payload["data"]["method"] == "GET"
     serialize_log.assert_awaited_once_with(log_record)
+    assert get_visible_log.await_args.args[1] == 7
 
 
 def test_list_logs_route_returns_paginated_envelope(monkeypatch) -> None:
@@ -205,6 +208,7 @@ def test_list_operators_route_returns_paged_payload(monkeypatch) -> None:
     assert payload["data"]["page"] == 1
     assert payload["data"]["page_size"] == 10
     get_admin_operators_select.assert_awaited_once_with(
+        admin=SimpleNamespace(id=1, is_active=True, is_super=True),
         search="ali",
         page=1,
         page_size=10,
@@ -279,6 +283,7 @@ def test_list_operators_route_defaults_to_paged_payload(monkeypatch) -> None:
         "page_size": 10,
     }
     get_admin_operators_select.assert_awaited_once_with(
+        admin=SimpleNamespace(id=1, is_active=True, is_super=True),
         search=None,
         page=1,
         page_size=10,

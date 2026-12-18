@@ -59,6 +59,7 @@ class OperationLogService(GlobalService[OperationLog, OperationLogRepository]):
         self._operator_facade = _OperationLogOperatorFacade(
             db,
             self._identity_facade,
+            self.repo,
         )
         self._permission_facade = _OperationLogPermissionFacade(db, self.repo)
         self._serializer_facade = _OperationLogSerializerFacade(self._identity_facade)
@@ -76,6 +77,7 @@ class OperationLogService(GlobalService[OperationLog, OperationLogRepository]):
             facade = _OperationLogOperatorFacade(
                 self.db,
                 self._get_identity_facade(),
+                self.repo,
             )
             self._operator_facade = facade
         return facade
@@ -205,40 +207,66 @@ class OperationLogService(GlobalService[OperationLog, OperationLogRepository]):
             spec,
         )
 
+    async def get_admin_log_by_permission(
+        self, admin: Admin, log_id: int
+    ) -> OperationLog | None:
+        return await self._get_permission_facade().get_admin_log_by_permission(
+            admin, log_id
+        )
+
+    async def get_tenant_log_by_permission(
+        self, tenant_admin: TenantAdmin, log_id: int
+    ) -> OperationLog | None:
+        return await self._get_permission_facade().get_tenant_log_by_permission(
+            tenant_admin, log_id
+        )
+
     async def serialize_log(self, log: OperationLog) -> dict[str, Any]:
         return await self._get_serializer_facade().serialize_log(log)
 
     async def serialize_logs(self, logs: list[OperationLog]) -> list[dict[str, Any]]:
         return await self._get_serializer_facade().serialize_logs(logs)
 
-    async def get_admin_operators(self) -> list[dict[str, Any]]:
-        return await self._get_operator_facade().get_admin_operators()
+    async def get_admin_operators(self, admin: Admin) -> list[dict[str, Any]]:
+        filters = await self._get_permission_facade().admin_visibility_filters(admin)
+        return await self._get_operator_facade().get_admin_operators(filters)
 
     async def get_admin_operators_select(
         self,
+        admin: Admin,
         search: str | None = None,
         page: int = 1,
         page_size: int = 10,
     ) -> tuple[list[dict[str, Any]], int]:
+        filters = await self._get_permission_facade().admin_visibility_filters(admin)
         return await self._get_operator_facade().get_admin_operators_select(
+            filters=filters,
             search=search,
             page=page,
             page_size=page_size,
         )
 
-    async def get_tenant_operators(self, tenant_id: int) -> list[dict[str, Any]]:
-        return await self._get_operator_facade().get_tenant_operators(tenant_id)
+    async def get_tenant_operators(
+        self, tenant_admin: TenantAdmin
+    ) -> list[dict[str, Any]]:
+        filters = await self._get_permission_facade().tenant_visibility_filters(
+            tenant_admin
+        )
+        return await self._get_operator_facade().get_tenant_operators(filters)
 
     async def get_tenant_operators_select(
         self,
-        tenant_id: int,
+        tenant_admin: TenantAdmin,
         search: str | None = None,
         user_type: str | None = None,
         page: int = 1,
         page_size: int = 10,
     ) -> tuple[list[dict[str, Any]], int]:
+        filters = await self._get_permission_facade().tenant_visibility_filters(
+            tenant_admin
+        )
         return await self._get_operator_facade().get_tenant_operators_select(
-            tenant_id=tenant_id,
+            filters=filters,
             search=search,
             user_type=user_type,
             page=page,

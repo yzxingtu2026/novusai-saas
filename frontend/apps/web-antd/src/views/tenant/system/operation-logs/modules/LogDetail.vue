@@ -5,9 +5,8 @@
 import type { tenantApi } from '#/api';
 import type { IdentityDetailMeta } from '#/views/_shared/identity/identity-interactions';
 
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 
-import { useVbenDrawer } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
 
 import {
@@ -23,6 +22,7 @@ import { IdentitySummaryCard } from '#/components/business/identity-display';
 import { $t } from '#/locales';
 import { formatDate } from '#/utils/common';
 import IdentityTrigger from '#/views/_shared/identity/IdentityTrigger.vue';
+import { useOperationLogDetail } from '#/views/_shared/operation-log/use-operation-log-detail';
 
 import {
   getMethodColor,
@@ -35,32 +35,9 @@ defineOptions({ name: 'LogDetail' });
 
 type OperationLogInfo = tenantApi.OperationLogInfo;
 
-const loading = ref(false);
-const detail = ref<null | OperationLogInfo>(null);
-
-const [Drawer, drawerApi] = useVbenDrawer({
-  onOpenChange: async (isOpen) => {
-    if (isOpen) {
-      const data = drawerApi.getData<{ id: number }>();
-      if (data?.id) {
-        await loadDetail(data.id);
-      }
-    } else {
-      detail.value = null;
-    }
-  },
-});
-
-async function loadDetail(id: number) {
-  loading.value = true;
-  try {
-    detail.value = await getOperationLogDetailApi(id);
-  } catch {
-    detail.value = null;
-  } finally {
-    loading.value = false;
-  }
-}
+const { Drawer, detail, loading } = useOperationLogDetail<OperationLogInfo>(
+  getOperationLogDetailApi,
+);
 
 /**
  * 响应状态颜色映射
@@ -147,12 +124,20 @@ const userIdentityMeta = computed<IdentityDetailMeta>(() => ({
           </div>
           <Descriptions :column="2" bordered size="small">
             <DescriptionsItem :label="$t('tenant.system.operationLog.module')">
-              <Tag color="blue">
+              <Tag
+                color="blue"
+                class="!whitespace-normal break-all"
+                :title="detail.moduleLabel || detail.module || '-'"
+              >
                 {{ detail.moduleLabel || detail.module || '-' }}
               </Tag>
             </DescriptionsItem>
             <DescriptionsItem :label="$t('tenant.system.operationLog.action')">
-              <Tag color="purple">
+              <Tag
+                color="purple"
+                class="!whitespace-normal break-all"
+                :title="detail.actionLabel || detail.action || '-'"
+              >
                 {{ detail.actionLabel || detail.action || '-' }}
               </Tag>
             </DescriptionsItem>

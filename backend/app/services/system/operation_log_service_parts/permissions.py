@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.system.operation_log import OperationLog
 from app.repositories.system.operation_log_repository import OperationLogRepository
-from app.schemas.common.query import QuerySpec
+from app.schemas.common.query import FilterRule, QuerySpec
 
 if TYPE_CHECKING:
     from app.models.system.admin import Admin
@@ -39,6 +39,38 @@ class _OperationLogPermissionFacade:
             spec=spec,
             is_super=False,
             subordinate_user_ids=subordinate_ids,
+        )
+
+    async def admin_visibility_filters(self, admin: Admin) -> list[FilterRule]:
+        subordinate_ids = (
+            None if admin.is_super else await self.get_subordinate_admin_ids(admin)
+        )
+        return self.repo.admin_visibility_filters(admin.is_super, subordinate_ids)
+
+    async def tenant_visibility_filters(
+        self, tenant_admin: TenantAdmin
+    ) -> list[FilterRule]:
+        subordinate_ids = (
+            None
+            if tenant_admin.is_owner
+            else await self.get_subordinate_tenant_admin_ids(tenant_admin)
+        )
+        return self.repo.tenant_visibility_filters(
+            tenant_admin.tenant_id, tenant_admin.is_owner, subordinate_ids
+        )
+
+    async def get_admin_log_by_permission(
+        self, admin: Admin, log_id: int
+    ) -> OperationLog | None:
+        return await self.repo.get_visible_by_id(
+            log_id, await self.admin_visibility_filters(admin)
+        )
+
+    async def get_tenant_log_by_permission(
+        self, tenant_admin: TenantAdmin, log_id: int
+    ) -> OperationLog | None:
+        return await self.repo.get_visible_by_id(
+            log_id, await self.tenant_visibility_filters(tenant_admin)
         )
 
     async def query_tenant_logs_by_permission(
