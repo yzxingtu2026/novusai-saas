@@ -92,7 +92,9 @@
     "markAllAsRead": "Make All as Read",
     "clearNotifications": "Clear",
     "checkUpdatesTitle": "New Version Available",
-    "checkUpdatesDescription": "Save anything you are editing first, then click “Refresh” to get the latest version. The page will not refresh automatically.",
+    "checkUpdatesDescription": "A new version is ready. Save any work in progress before refreshing. Choose “I saved, refresh” only when you are ready. Choosing later keeps this page open.",
+    "checkUpdatesLater": "Remind me later",
+    "checkUpdatesSavedAndRefresh": "I saved, refresh",
     "search": {
       "title": "Search",
       "searchNavigate": "Search navigation...",

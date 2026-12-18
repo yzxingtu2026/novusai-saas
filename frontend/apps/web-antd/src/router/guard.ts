@@ -23,6 +23,7 @@ import { accessRoutes, coreRouteNames } from '#/router/routes';
 import { TokenStorage, useMultiAuthStore, usePublicConfigStore } from '#/store';
 import {
   isDomainEntryUnavailable,
+  maintenanceReturnPath,
   shouldRequestTenantPublicConfig,
 } from '#/utils/public-config-domain';
 
@@ -161,11 +162,21 @@ function setupAccessGuard(router: Router) {
     // ── 域名类型检测（幂等，仅首次导航发一次请求） / domain detect (once) ──
     await publicConfigStore.detectDomainType().catch(() => {});
 
-    if (
-      to.name === 'Maintenance' &&
-      publicConfigStore.isDomainTemporarilyUnavailable
-    ) {
-      return true;
+    const isMaintenancePage = to.name === 'Maintenance';
+    function configFailure() {
+      if (isMaintenancePage && publicConfigStore.isDomainTemporarilyUnavailable)
+        return true;
+      return {
+        name: publicConfigStore.isDomainTemporarilyUnavailable
+          ? 'Maintenance'
+          : 'DomainUnavailable',
+        query: {
+          redirect: isMaintenancePage
+            ? maintenanceReturnPath(to.query.redirect)
+            : to.fullPath,
+        },
+        replace: true,
+      };
     }
 
     if (
@@ -174,13 +185,7 @@ function setupAccessGuard(router: Router) {
         publicConfigStore.isDomainTenantDomain,
       )
     ) {
-      return {
-        name: publicConfigStore.isDomainTemporarilyUnavailable
-          ? 'Maintenance'
-          : 'DomainUnavailable',
-        query: { redirect: to.fullPath },
-        replace: true,
-      };
+      return configFailure();
     }
 
     currentEndpoint = resolveEndpointForPath(
@@ -267,21 +272,17 @@ function setupAccessGuard(router: Router) {
     }
 
     await localeScopeReady;
-    const isMaintenancePage = to.path === '/maintenance';
-
-    if (
-      publicConfigStore.isDomainTemporarilyUnavailable &&
-      !isMaintenancePage
-    ) {
-      return {
-        name: 'Maintenance',
-        query: { redirect: to.fullPath },
-        replace: true,
-      };
-    }
 
     // 维护模式检查：配置加载后检查是否处于维护状态
     // 管理端（/admin/*）始终放行，确保管理员可以登录后台关闭维护模式
+    if (
+      publicConfigStore.error &&
+      (isTenantDomain
+        ? !publicConfigStore.tenantConfigLoaded
+        : !publicConfigStore.platformConfigLoaded)
+    ) {
+      return configFailure();
+    }
     const maintenanceEnabled =
       publicConfigStore.platformConfig?.maintenance?.enabled ||
       publicConfigStore.tenantConfig?.maintenance?.enabled;
@@ -295,19 +296,15 @@ function setupAccessGuard(router: Router) {
     ) {
       return {
         path: '/maintenance',
-        query: { from: currentEndpoint },
+        query: { from: currentEndpoint, redirect: to.fullPath },
         replace: true,
       };
     }
     // 维护模式已关闭但用户仍在维护页面，重定向回首页 / maintenance off → leave maintenance page
+    if (maintenanceEnabled && isMaintenancePage) return true;
     if (!maintenanceEnabled && isMaintenancePage) {
-      const redirect =
-        typeof to.query.redirect === 'string' &&
-        /^\/(?![/\\])/.test(to.query.redirect)
-          ? to.query.redirect
-          : null;
-      if (redirect) {
-        return { path: redirect, replace: true };
+      if (to.query.redirect) {
+        return maintenanceReturnPath(to.query.redirect);
       }
       const fromEndpoint = (to.query.from as string) || '';
       const homePath =
@@ -523,9 +520,8 @@ function setupAccessGuard(router: Router) {
  */
 function setupTabbarGuard(router: Router) {
   router.beforeEach(async (to) => {
-    if (to.name === 'DomainUnavailable' || to.name === 'Maintenance') {
+    if (to.name === 'DomainUnavailable' || to.name === 'Maintenance')
       return true;
-    }
     const tabbarStore = useTabbarStore();
     const publicConfigStore = usePublicConfigStore();
 

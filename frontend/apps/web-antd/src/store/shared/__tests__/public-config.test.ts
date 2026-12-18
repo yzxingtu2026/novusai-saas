@@ -131,6 +131,29 @@ describe('usePublicConfigStore tenant config guard', () => {
     },
   );
 
+  it('clears a platform outage on a successful retry', async () => {
+    const store = usePublicConfigStore();
+    getPlatformPublicConfigApi.mockRejectedValueOnce({
+      response: { status: 503 },
+    });
+    await store.detectDomainType();
+    expect(store.isDomainTemporarilyUnavailable).toBe(true);
+    await store.detectDomainType();
+    expect(store.isDomainTemporarilyUnavailable).toBe(false);
+    expect(store.isDomainTenantDomain).toBe(true);
+  });
+
+  it('keeps tenant outages separate from business errors', async () => {
+    const store = usePublicConfigStore();
+    getTenantPublicConfigApi.mockRejectedValueOnce({ code: 'ERR_NETWORK' });
+    await store.detectDomainType();
+    expect(store.isDomainTemporarilyUnavailable).toBe(true);
+    getTenantPublicConfigApi.mockRejectedValueOnce({ code: 5002 });
+    await store.detectDomainType();
+    expect(store.isDomainTemporarilyUnavailable).toBe(false);
+    expect(store.isDomainTenantDomain).toBeNull();
+  });
+
   it('uses only an exact configured platform hostname', async () => {
     vi.stubEnv('VITE_PLATFORM_DOMAINS', ' PLAT.EXAMPLE.TEST. ');
     vi.stubGlobal('location', { hostname: 'plat.example.test' });

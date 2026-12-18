@@ -24,8 +24,8 @@ import { ensureCaptchaPluginReady } from '#/utils/captcha-plugin';
 import { mergeBrandConfig } from '#/utils/public-branding';
 import {
   isPlatformHostname,
-  isUnknownTenantDomainError,
   isTransientPublicConfigError,
+  isUnknownTenantDomainError,
   normalizeDomainHostname,
   shouldRequestTenantPublicConfig,
 } from '#/utils/public-config-domain';
@@ -153,7 +153,6 @@ interface PublicConfigState {
   isDomainTenantDomain: boolean | null;
   /** Whether domain type detection is complete (marked after 200/404, not on network error to allow retry) / 域名检测是否完成 */
   isDomainDetected: boolean;
-  /** Whether the last domain/config request failed temporarily / 最近一次域名配置请求是否为临时故障 */
   isDomainTemporarilyUnavailable: boolean;
 }
 
@@ -367,6 +366,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
     async _doLoadPlatformConfig(): Promise<null | PlatformPublicConfig> {
       this.platformLoading = true;
       this.error = null;
+      this.isDomainTemporarilyUnavailable = false;
 
       try {
         const config = await getPlatformPublicConfigApi();
@@ -375,14 +375,13 @@ export const usePublicConfigStore = defineStore('publicConfig', {
         }
         this.platformConfig = config;
         this.platformConfigLoaded = true;
-        this.isDomainTemporarilyUnavailable = false;
 
         return config;
       } catch (error) {
-        this.error =
-          error instanceof Error ? error.message : 'Failed to load config';
         this.isDomainTemporarilyUnavailable =
           isTransientPublicConfigError(error);
+        this.error =
+          error instanceof Error ? error.message : 'Failed to load config';
         return null;
       } finally {
         this.platformLoading = false;
@@ -436,6 +435,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
     async _doLoadTenantConfig(): Promise<null | TenantPublicConfig> {
       this.tenantLoading = true;
       this.error = null;
+      this.isDomainTemporarilyUnavailable = false;
 
       try {
         const platformConfig =
@@ -457,6 +457,8 @@ export const usePublicConfigStore = defineStore('publicConfig', {
 
         return mergedConfig;
       } catch (error) {
+        this.isDomainTemporarilyUnavailable =
+          isTransientPublicConfigError(error);
         this.error =
           error instanceof Error ? error.message : 'Failed to load config';
         return null;
@@ -496,6 +498,7 @@ export const usePublicConfigStore = defineStore('publicConfig', {
         globalThis.location?.hostname ?? '',
       );
       this.error = null;
+      this.isDomainTemporarilyUnavailable = false;
       const e2eDomainTypeOverride = readE2EDomainTypeOverride();
 
       if (e2eDomainTypeOverride) {
@@ -507,7 +510,6 @@ export const usePublicConfigStore = defineStore('publicConfig', {
       if (isPlatformHostname(hostname)) {
         this.isDomainTenantDomain = false;
         this.isDomainDetected = true;
-        this.isDomainTemporarilyUnavailable = false;
         return;
       }
 
@@ -518,7 +520,6 @@ export const usePublicConfigStore = defineStore('publicConfig', {
       if (isPlatformHostname(hostname, platformConfig.platformDomains)) {
         this.isDomainTenantDomain = false;
         this.isDomainDetected = true;
-        this.isDomainTemporarilyUnavailable = false;
         applyBrandConfig(platformConfig.brand);
         return;
       }
@@ -537,14 +538,12 @@ export const usePublicConfigStore = defineStore('publicConfig', {
           applyBrandConfig(this.tenantConfig.brand);
         }
         this.isDomainDetected = true;
-        this.isDomainTemporarilyUnavailable = false;
         this.error = null;
       } catch (error: unknown) {
+        this.isDomainTemporarilyUnavailable =
+          isTransientPublicConfigError(error);
         this.isDomainTenantDomain = null;
-        const temporarilyUnavailable = isTransientPublicConfigError(error);
-        this.isDomainTemporarilyUnavailable = temporarilyUnavailable;
-        this.isDomainDetected =
-          !temporarilyUnavailable && isUnknownTenantDomainError(error);
+        this.isDomainDetected = isUnknownTenantDomainError(error);
         this.error =
           error instanceof Error ? error.message : 'Failed to detect domain';
       }
@@ -553,8 +552,8 @@ export const usePublicConfigStore = defineStore('publicConfig', {
     async retryDomainDetection(): Promise<void> {
       if (_detectDomainPromise) return _detectDomainPromise;
       this.isDomainDetected = false;
-      this.isDomainTenantDomain = null;
       this.isDomainTemporarilyUnavailable = false;
+      this.isDomainTenantDomain = null;
       this.platformConfig = null;
       this.platformConfigLoaded = false;
       await this.detectDomainType();

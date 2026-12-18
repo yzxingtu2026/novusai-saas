@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light" />
+    <title>系统维护中</title>
+    <style>
+      :root {
+        color: #202522;
+        background: #f5f7f6;
+        font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        padding: 24px;
+        place-items: center;
+      }
+
+      main {
+        width: min(100%, 560px);
+        text-align: center;
+      }
+
+      .status {
+        display: inline-flex;
+        min-height: 32px;
+        align-items: center;
+        gap: 8px;
+        color: #8a4b12;
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .status-mark {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #e59a3b;
+      }
+
+      h1 {
+        margin: 18px 0 12px;
+        font-size: 30px;
+        line-height: 1.35;
+      }
+
+      p {
+        margin: 10px 0;
+        color: #59625d;
+        font-size: 16px;
+        line-height: 1.75;
+      }
+
+      .wait-time {
+        margin-top: 22px;
+        color: #23634b;
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      a {
+        display: inline-flex;
+        min-height: 44px;
+        align-items: center;
+        justify-content: center;
+        margin-top: 20px;
+        padding: 0 18px;
+        border-radius: 6px;
+        background: #267553;
+        color: #fff;
+        font-size: 15px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      a:focus-visible {
+        outline: 3px solid #8bc4a9;
+        outline-offset: 3px;
+      }
+
+      .english {
+        margin-top: 40px;
+        color: #77817b;
+        font-size: 13px;
+      }
+
+      @media (max-width: 480px) {
+        h1 {
+          font-size: 25px;
+        }
+
+        p {
+          font-size: 15px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="status"><span class="status-mark"></span>系统维护</div>
+      <h1>系统正在更新或维护</h1>
+      <p>我们正在进行系统升级或维护，请稍候。请勿重复提交刚才的操作。</p>
+      <p class="wait-time">预计 5–10 分钟后恢复</p>
+      <p>维护结束后，点击下方按钮重新打开系统。</p>
+      <a href="/">重新打开系统</a>
+      <p class="english" lang="en">
+        The system is being updated or maintained. Please wait 5–10 minutes,
+        then reopen the page. Avoid resubmitting your last action.
+      </p>
+    </main>
+  </body>
+</html>

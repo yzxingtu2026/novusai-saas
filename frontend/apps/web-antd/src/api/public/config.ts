@@ -494,11 +494,14 @@ function transformTenantConfig(raw: TenantPublicConfigRaw): TenantPublicConfig {
 // API functions / API 函数
 // ============================================================
 
-/** HTTP response wrapper type / HTTP 响应包装类型 */
-interface HttpResponse<T> {
-  code: number;
-  data: T;
-  message: string;
+// Keep HTTP status local to public config. The shared client unwraps rejected responses.
+function checkPublicConfigStatus(response: unknown) {
+  const { status } = response as { status?: number };
+  if (status !== undefined && (status < 200 || status >= 300)) {
+    throw Object.assign(new Error('Public configuration request failed'), {
+      response: { status },
+    });
+  }
 }
 
 // One document, one handoff to the normal store. A later settings refresh always
@@ -541,15 +544,13 @@ async function requestPlatformConfig(): Promise<PlatformPublicConfig> {
   // AxiosResponse.data = HttpResponse { code, message, data } / data 为统一包装体
   const response = await baseRequestClient.get<
     HttpResponse<PlatformPublicConfigRaw>
-  >('/api/public/platform/config');
+  >('/api/public/platform/config', { validateStatus: () => true });
+  checkPublicConfigStatus(response);
 
   const responseData = extractResponseData<PlatformPublicConfigRaw>(response);
 
   if (responseData.code !== 0) {
-    throw new PublicConfigApiError(
-      responseData.message || 'Failed to get platform config',
-      responseData.code,
-    );
+    throw new PublicConfigApiError(responseData.message || 'Failed to get platform config', responseData.code);
   }
 
   return transformPlatformConfig(responseData.data);
@@ -569,7 +570,8 @@ export async function getTenantPublicConfigApi(): Promise<TenantPublicConfig> {
 async function requestTenantConfig(): Promise<TenantPublicConfig> {
   const response = await baseRequestClient.get<
     HttpResponse<TenantPublicConfigRaw>
-  >('/api/public/tenant/config');
+  >('/api/public/tenant/config', { validateStatus: () => true });
+  checkPublicConfigStatus(response);
 
   const responseData = extractResponseData<TenantPublicConfigRaw>(response);
 

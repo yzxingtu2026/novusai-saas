@@ -23,6 +23,17 @@ async function initApplication() {
     overrides: overridesPreferences,
   });
 
+  // Migrate the former disabled default once, then respect the user's choice.
+  const updateKey = `${namespace}-update-notice-v1`;
+  try {
+    if (!localStorage.getItem(updateKey)) {
+      updatePreferences({ app: { enableCheckUpdates: true } });
+      localStorage.setItem(updateKey, '1');
+    }
+  } catch {
+    // Storage can be unavailable. The default remains enabled in memory.
+  }
+
   // Persisted preferences can belong to a previous brand. A failed config
   // request must leave the host visible without reviving old images.
   updatePreferences({
