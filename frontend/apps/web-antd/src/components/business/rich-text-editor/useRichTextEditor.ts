@@ -17,6 +17,7 @@ import { useEditor } from '@tiptap/vue-3';
 
 import { createEditorInstanceId } from './editorInstanceId';
 import { buildExtensions } from './extensions';
+import { replaceEditorDocument } from './replaceEditorDocument';
 
 export interface UseRichTextEditorOptions {
   content?: JSONContent | null;
@@ -614,6 +615,9 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
     revision,
     editorInstanceId,
     setContent,
+    switchDocument: (doc: JSONContent) => {
+      if (editor.value) replaceEditorDocument(editor.value, doc);
+    },
     getRevision,
     getJSON,
     getText,

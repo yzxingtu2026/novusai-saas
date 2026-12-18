@@ -227,6 +227,7 @@ describe('richTextEditor', () => {
       characterCount: ref(5),
       revision,
       setContent: setContentMock,
+      switchDocument: setContentMock,
       getJSON: getJSONMock,
       getHTML: getHTMLMock,
       getText: getTextMock,

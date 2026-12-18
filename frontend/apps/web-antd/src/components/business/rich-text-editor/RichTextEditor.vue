@@ -78,6 +78,7 @@ const {
   wordCount,
   characterCount,
   setContent,
+  switchDocument,
   getJSON,
   getHTML,
   getText,
@@ -153,7 +154,7 @@ watch(
     const newJson = JSON.stringify(val);
     if (currentJson !== newJson) {
       lastEmittedJson = null;
-      setContent(val);
+      switchDocument(val);
       if (sourceMode.value) {
         sourceCode.value = getHTML();
       }
