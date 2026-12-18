@@ -16,7 +16,7 @@ export const overridesPreferences = defineOverridesPreferences({
     locale: 'zh-CN',
     dynamicTitle: true,
     watermark: false,
-    enableCheckUpdates: false,
+    enableCheckUpdates: true,
     contentCompact: 'wide',
   },
   breadcrumb: {

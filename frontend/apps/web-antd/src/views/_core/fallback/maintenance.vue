@@ -5,7 +5,7 @@
  * 当平台配置 maintenance_mode=true 时，路由守卫将所有非登录请求重定向到此页面。
  * 显示后端配置的维护提示信息（maintenance_message）。
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
@@ -35,42 +35,6 @@ const siteName = computed(() => {
   );
 });
 
-const refreshInterval = ref<ReturnType<typeof setInterval>>();
-
-async function refreshMaintenanceStatus() {
-  await publicConfigStore.detectDomainType().catch(() => {});
-
-  if (publicConfigStore.isDomainTenantDomain) {
-    publicConfigStore.resetTenantConfig();
-    const config = await publicConfigStore.loadTenantConfig({
-      skipDomainCheck: true,
-    });
-    if (config && !config.maintenance.enabled) {
-      window.location.reload();
-    }
-    return;
-  }
-
-  publicConfigStore.resetPlatformConfig();
-  const config = await publicConfigStore.loadPlatformConfig();
-  if (config && !config.maintenance.enabled) {
-    window.location.reload();
-  }
-}
-
-onMounted(() => {
-  void publicConfigStore.detectDomainType().catch(() => {});
-  refreshInterval.value = setInterval(() => {
-    void refreshMaintenanceStatus();
-  }, 30_000);
-});
-
-onUnmounted(() => {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-  }
-});
-
 function handleRefresh() {
   window.location.reload();
 }
@@ -93,6 +57,9 @@ function handleRefresh() {
         </h1>
         <p class="text-base leading-relaxed text-muted-foreground">
           {{ maintenanceMessage }}
+        </p>
+        <p class="text-sm leading-relaxed text-muted-foreground">
+          {{ $t('common.maintenance.expectedWait') }}
         </p>
       </div>
 

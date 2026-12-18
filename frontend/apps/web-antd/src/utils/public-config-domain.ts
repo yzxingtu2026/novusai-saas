@@ -35,6 +35,32 @@ export function isUnknownTenantDomainError(error: unknown): boolean {
   );
 }
 
+export function isTransientPublicConfigError(error: unknown): boolean {
+  const failure = error as null | {
+    code?: unknown;
+    response?: { status?: number };
+  };
+  const status = failure?.response?.status;
+  if (typeof status === 'number') {
+    return status === 408 || status === 429 || (status >= 500 && status < 600);
+  }
+  return (
+    typeof failure?.code === 'string' &&
+    /^(?:ERR_NETWORK|ECONNABORTED|ECONNRESET|ETIMEDOUT|ENOTFOUND)$/.test(
+      failure.code,
+    )
+  );
+}
+
+export function maintenanceReturnPath(value: unknown): string {
+  return typeof value === 'string' &&
+    /^\/(?![/\\])/.test(value) &&
+    !value.includes('\\') &&
+    !/^\/(?:maintenance|domain-unavailable)(?:[/?#]|$)/i.test(value)
+    ? value
+    : '/';
+}
+
 export function isDomainEntryUnavailable(
   isDomainDetected: boolean,
   isDomainTenantDomain: boolean | null,

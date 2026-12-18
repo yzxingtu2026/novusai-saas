@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 
 import { useAntdDesignTokens } from '@vben/hooks';
+import { CheckUpdates } from '@vben/layouts';
 import { preferences, usePreferences } from '@vben/preferences';
 
 import { App, ConfigProvider, theme } from 'ant-design-vue';
@@ -37,6 +38,12 @@ const tokenTheme = computed(() => {
     <App>
       <AppErrorBoundary>
         <RouterView />
+        <CheckUpdates
+          v-if="
+            preferences.app.enableCheckUpdates && $route.name !== 'Maintenance'
+          "
+          :check-updates-interval="preferences.app.checkUpdatesInterval"
+        />
         <IdentityDetailDrawer />
       </AppErrorBoundary>
     </App>

@@ -940,7 +940,8 @@
   },
   "maintenance": {
     "title": "System Maintenance",
-    "defaultMessage": "The system is under maintenance. Please try again later.",
+    "defaultMessage": "The system is being updated or maintained. Please try again later.",
+    "expectedWait": "Please allow 5–10 minutes. Manually refresh the page after maintenance ends.",
     "refresh": "Refresh"
   },
   "scope": {

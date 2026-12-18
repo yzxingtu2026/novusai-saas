@@ -85,29 +85,19 @@ describe('maintenancePage', () => {
 
     expect(wrapper.text()).toContain('Tenant maintenance');
     expect(wrapper.text()).toContain('Tenant Site');
+    expect(wrapper.text()).toContain('common.maintenance.expectedWait');
     expect(wrapper.text()).not.toContain('Platform maintenance');
+    wrapper.unmount();
   });
 
-  it('refreshes tenant maintenance status on tenant domains', async () => {
+  it('keeps the maintenance screen until explicit retry', async () => {
     vi.useFakeTimers();
-
-    publicConfigState.tenantConfig = {
-      brand: { siteName: 'Tenant Site' },
-      maintenance: { enabled: true, message: 'Tenant maintenance' },
-    };
-    publicConfigState.loadTenantConfig.mockResolvedValueOnce({
-      brand: { siteName: 'Tenant Site' },
-      maintenance: { enabled: false, message: 'Tenant maintenance' },
-    });
-
-    mount(MaintenancePage);
-
-    await vi.advanceTimersByTimeAsync(30_000);
-
-    expect(publicConfigState.resetTenantConfig).toHaveBeenCalled();
-    expect(publicConfigState.loadTenantConfig).toHaveBeenCalledWith({
-      skipDomainCheck: true,
-    });
-    expect(publicConfigState.resetPlatformConfig).not.toHaveBeenCalled();
+    const wrapper = mount(MaintenancePage);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(publicConfigState.loadTenantConfig).not.toHaveBeenCalled();
+    expect(wrapper.get('button').text()).toContain(
+      'common.maintenance.refresh',
+    );
+    wrapper.unmount();
   });
 });
