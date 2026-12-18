@@ -50,8 +50,9 @@ const emit = defineEmits<{
 const instance = getCurrentInstance();
 let lastEmittedJson: JSONContent | null = null;
 
-function hasListener(name: string): boolean {
-  return Boolean(instance?.vnode.props?.[name]);
+function hasListener(...names: string[]): boolean {
+  const vnodeProps = instance?.vnode.props;
+  return names.some((name) => Boolean(vnodeProps?.[name]));
 }
 
 const isFull = computed(() => props.mode === 'full');
@@ -123,9 +124,14 @@ const {
     }
     return false;
   },
-  onUpdate: (ed, text) => {
-    const modelSubscribed = hasListener('onUpdate:modelValue');
-    const changeSubscribed = hasListener('onChange');
+  onEditorUpdate: (ed, text) => {
+    const modelSubscribed = hasListener(
+      'onUpdate:modelValue',
+      'onUpdate:modelValueOnce',
+      'onUpdate:model-value',
+      'onUpdate:model-valueOnce',
+    );
+    const changeSubscribed = hasListener('onChange', 'onChangeOnce');
     if (!modelSubscribed && !changeSubscribed) return;
 
     const json = ed.getJSON();

@@ -1,8 +1,8 @@
 # 富文本编辑器更新与性能
 
-共用编辑器位于 `frontend/apps/web-antd/src/components/business/rich-text-editor`。输入造成文档事务后，组件立即发出 `update:modelValue` 和 `change`；父组件可在同一轮输入事件后读取最新 JSON、HTML 和文本，提交时无需等待定时器。中文输入法提交的末字、撤销和重做沿用 TipTap 文档事务。
+共用编辑器位于 `frontend/apps/web-antd/src/components/business/rich-text-editor`。输入造成文档事务后，组件立即发出 `update:modelValue` 和 `change`；父组件可在同一轮输入事件后读取最新 JSON、HTML 和文本，提交时无需等待定时器。事务同步会同时检查根事务和 ProseMirror 插件追加的事务，并在同一处读取一次文本，因此追加事务也会更新文本、计数和 revision。中文输入法提交的末字、撤销和重做沿用 TipTap 文档事务。
 
-只有订阅 `update:modelValue` 或 `change` 时才生成 JSON；只有订阅 `change` 时才生成 HTML。文本计数在文档事务中更新，`change` 复用该文本。父组件通过 `v-model` 或仅监听 `change` 原样回传本地发出的 JSON 引用时，跳过编辑器读取和全文比较。其他外部内容仍比较实际文档并应用；源码模式下同步刷新源码文本。
+只有订阅 `update:modelValue` 或 `change`（包括 Vue 的 `Once` 监听器）时才生成 JSON；只有订阅 `change` 时才生成 HTML。文本计数在文档事务中更新，`change` 复用该文本。公开导出的 `useRichTextEditor` 保留 `onUpdate(json, text, wordCount)` 回调签名；该回调需要 JSON 时才序列化，组件使用独立的编辑器回调以继续按监听情况延迟序列化。父组件通过 `v-model` 或仅监听 `change` 原样回传本地发出的 JSON 引用时，跳过编辑器读取和全文比较。其他外部内容仍比较实际文档并应用；源码模式下同步刷新源码文本。
 
 工具栏从事务中缓存格式和历史状态。选区或文档事务会刷新状态；状态不变时不触发工具栏的响应式更新。组件卸载时移除事务监听。
 

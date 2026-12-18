@@ -35,7 +35,10 @@ export interface UseRichTextEditorOptions {
     slice: unknown,
     moved: boolean,
   ) => boolean;
-  onUpdate?: (editor: Editor, text: string) => void;
+  /** Backward-compatible update callback. JSON is serialized only when provided. */
+  onUpdate?: (json: JSONContent, text: string, wordCount: number) => void;
+  /** Internal callback for consumers that need to decide whether to serialize. */
+  onEditorUpdate?: (editor: Editor, text: string) => void;
 }
 
 function countWords(text: string): number {
@@ -401,9 +404,11 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
   const revision = ref(0);
   const editorInstanceId = createEditorInstanceId();
   let currentText = '';
+  let metricsInitialized = false;
 
   function syncMetrics(text: string) {
     currentText = text;
+    metricsInitialized = true;
     wordCount.value = countWords(text);
     characterCount.value = text.replaceAll(/\s/g, '').length;
   }
@@ -415,7 +420,13 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
   function emitEditorUpdate() {
     const ed = editor.value;
     if (!ed) return;
-    options.onUpdate?.(ed, currentText);
+    if (!metricsInitialized) {
+      syncMetrics(ed.getText());
+    }
+    if (options.onUpdate) {
+      options.onUpdate(ed.getJSON(), currentText, wordCount.value);
+    }
+    options.onEditorUpdate?.(ed, currentText);
   }
 
   const baseExtensions = [
@@ -441,8 +452,11 @@ export function useRichTextEditor(options: UseRichTextEditorOptions = {}) {
     onCreate: ({ editor: ed }) => {
       syncMetrics(ed.getText());
     },
-    onTransaction: ({ editor: ed, transaction }) => {
-      if (!transaction.docChanged) {
+    onTransaction: ({ editor: ed, transaction, appendedTransactions }) => {
+      if (
+        !transaction.docChanged &&
+        !appendedTransactions?.some((appended) => appended.docChanged)
+      ) {
         return;
       }
       revision.value += 1;
