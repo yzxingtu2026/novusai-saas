@@ -116,7 +116,7 @@ export function useColumns<T = OperationLogInfo>(
     {
       field: 'module',
       title: $t('admin.system.operationLog.module'),
-      width: 100,
+      minWidth: 140,
       slots: {
         default: 'module_cell',
       },
@@ -124,7 +124,7 @@ export function useColumns<T = OperationLogInfo>(
     {
       field: 'action',
       title: $t('admin.system.operationLog.action'),
-      width: 100,
+      minWidth: 160,
       slots: {
         default: 'action_cell',
       },

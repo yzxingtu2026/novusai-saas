@@ -116,7 +116,7 @@ class TenantOperationLogController(TenantController):
             if page is not None:
                 # 分页模式：供 ApiSelect 远程搜索 / Paginated mode: for ApiSelect remote search
                 items, total = await service.get_tenant_operators_select(
-                    tenant_id=current_admin.tenant_id,
+                    tenant_admin=current_admin,
                     search=search,
                     user_type=user_type,
                     page=page,
@@ -133,7 +133,7 @@ class TenantOperationLogController(TenantController):
                 )
 
             # 全量模式：返回含头像的完整列表 / Full mode: return complete list with avatars
-            operators = await service.get_tenant_operators(current_admin.tenant_id)
+            operators = await service.get_tenant_operators(current_admin)
             return success(
                 data=[OperatorSelectItem(**op) for op in operators],
                 message=_("common.success"),
@@ -153,16 +153,9 @@ class TenantOperationLogController(TenantController):
             权限 / Permission: operation_log:detail
             """
             service = OperationLogService(db)
-            log = await service.get_by_id(log_id)
+            log = await service.get_tenant_log_by_permission(current_admin, log_id)
 
             if log is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=_("operation_log.not_found"),
-                )
-
-            # 企业隔离：只能查看本企业的日志 / Tenant isolation: can only view own tenant's logs
-            if log.tenant_id != current_admin.tenant_id:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=_("operation_log.not_found"),

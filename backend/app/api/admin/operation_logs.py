@@ -119,6 +119,7 @@ class AdminOperationLogController(GlobalController):
             service = OperationLogService(db)
 
             items, total = await service.get_admin_operators_select(
+                admin=current_admin,
                 search=search,
                 page=page,
                 page_size=page_size,
@@ -208,7 +209,7 @@ class AdminOperationLogController(GlobalController):
             权限 / Permission: operation_log:detail
             """
             service = OperationLogService(db)
-            log = await service.get_by_id(log_id)
+            log = await service.get_admin_log_by_permission(current_admin, log_id)
 
             if log is None:
                 from fastapi import HTTPException, status
