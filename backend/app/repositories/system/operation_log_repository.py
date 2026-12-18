@@ -8,7 +8,7 @@ Provides operation log data access operations.
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import case, delete, false, func, or_, select
+from sqlalchemy import and_, case, delete, false, func, or_, select
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql import Select
 
@@ -26,6 +26,15 @@ def _matching_label_keys(labels: dict[str, Any], term: str) -> set[str]:
         for key, label in labels.items()
         if isinstance(label, str) and term in label.casefold()
     }
+
+
+class _VisibleActors(FilterRule):
+    """Internal scope only. Public filters cannot supply organization membership."""
+
+    field: str = "user_id"
+    admin_ids: list[int]
+    tenant_id: int | None = None
+    user_org_ids: set[int] | None = None
 
 
 class OperationLogRepository(BaseRepository[OperationLog]):
@@ -48,11 +57,7 @@ class OperationLogRepository(BaseRepository[OperationLog]):
             FilterRule(field="tenant_id", op=FilterOp.isnull),
         ]
         if not is_super:
-            filters.append(
-                FilterRule(
-                    field="user_id", op=FilterOp.in_, value=subordinate_user_ids or []
-                )
-            )
+            filters.append(_VisibleActors(admin_ids=subordinate_user_ids or []))
         return filters
 
     @staticmethod
@@ -61,9 +66,10 @@ class OperationLogRepository(BaseRepository[OperationLog]):
         is_owner: bool,
         subordinate_user_ids: list[int] | None = None,
         include_tenant_users: bool = True,
+        visible_org_ids: set[int] | None = None,
     ) -> list[FilterRule]:
         user_types = [UserTypeEnum.TENANT_ADMIN.value]
-        if is_owner and include_tenant_users:
+        if include_tenant_users:
             user_types.append(UserTypeEnum.TENANT_USER.value)
         filters = [
             FilterRule(field="tenant_id", value=tenant_id),
@@ -71,8 +77,10 @@ class OperationLogRepository(BaseRepository[OperationLog]):
         ]
         if not is_owner:
             filters.append(
-                FilterRule(
-                    field="user_id", op=FilterOp.in_, value=subordinate_user_ids or []
+                _VisibleActors(
+                    admin_ids=subordinate_user_ids or [],
+                    tenant_id=tenant_id,
+                    user_org_ids=visible_org_ids if include_tenant_users else None,
                 )
             )
         return filters
@@ -167,6 +175,33 @@ class OperationLogRepository(BaseRepository[OperationLog]):
                 )
         return or_(*matches)
 
+    def _actor_condition(self, scope: _VisibleActors):
+        # Administrator IDs and end-user IDs come from independent tables.
+        if scope.tenant_id is None:
+            return self.model.user_id.in_(scope.admin_ids)
+
+        admin = and_(
+            self.model.user_type == UserTypeEnum.TENANT_ADMIN.value,
+            self.model.user_id.in_(scope.admin_ids),
+        )
+        if not scope.user_org_ids:
+            return admin
+
+        from app.models.tenant.tenant_user import TenantUser
+
+        visible_users = select(TenantUser.id).where(
+            TenantUser.tenant_id == scope.tenant_id,
+            TenantUser.is_deleted.is_(False),
+            TenantUser.org_node_id.in_(scope.user_org_ids),
+        )
+        return or_(
+            admin,
+            and_(
+                self.model.user_type == UserTypeEnum.TENANT_USER.value,
+                self.model.user_id.in_(visible_users),
+            ),
+        )
+
     def _apply_filters(
         self,
         query: Select,
@@ -175,7 +210,9 @@ class OperationLogRepository(BaseRepository[OperationLog]):
     ) -> Select:
         raw_filters = []
         for rule in rules:
-            if (
+            if isinstance(rule, _VisibleActors):
+                query = query.where(self._actor_condition(rule))
+            elif (
                 rule.op == FilterOp.ilike
                 and rule.field in {"module", "action"}
                 and rule.field in allowed_fields
@@ -391,6 +428,7 @@ class OperationLogRepository(BaseRepository[OperationLog]):
         is_owner: bool,
         subordinate_user_ids: list[int] | None = None,
         include_tenant_users: bool = True,
+        visible_org_ids: set[int] | None = None,
     ) -> tuple[list[OperationLog], int]:
         """
         企业端带层级权限的日志查询 / Tenant logs query with hierarchy.
@@ -401,6 +439,7 @@ class OperationLogRepository(BaseRepository[OperationLog]):
             is_owner: 是否企业所有者
             subordinate_user_ids: 下属用户 ID 列表（非所有者时必须）
             include_tenant_users: 是否包含企业普通用户日志
+            visible_org_ids: 普通管理员可见的企业用户组织范围
 
         Returns:
             (日志列表, 总数)
@@ -409,7 +448,11 @@ class OperationLogRepository(BaseRepository[OperationLog]):
             spec=spec,
             scope="tenant",
             forced_filters=self.tenant_visibility_filters(
-                tenant_id, is_owner, subordinate_user_ids, include_tenant_users
+                tenant_id,
+                is_owner,
+                subordinate_user_ids,
+                include_tenant_users,
+                visible_org_ids,
             ),
         )
 

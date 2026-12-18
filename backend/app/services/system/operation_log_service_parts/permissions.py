@@ -50,13 +50,11 @@ class _OperationLogPermissionFacade:
     async def tenant_visibility_filters(
         self, tenant_admin: TenantAdmin
     ) -> list[FilterRule]:
-        subordinate_ids = (
-            None
-            if tenant_admin.is_owner
-            else await self.get_subordinate_tenant_admin_ids(tenant_admin)
-        )
+        if tenant_admin.is_owner:
+            return self.repo.tenant_visibility_filters(tenant_admin.tenant_id, True)
+        admin_ids, org_ids = await self._tenant_actor_scope(tenant_admin)
         return self.repo.tenant_visibility_filters(
-            tenant_admin.tenant_id, tenant_admin.is_owner, subordinate_ids
+            tenant_admin.tenant_id, False, admin_ids, visible_org_ids=org_ids
         )
 
     async def get_admin_log_by_permission(
@@ -85,12 +83,13 @@ class _OperationLogPermissionFacade:
                 is_owner=True,
             )
 
-        subordinate_ids = await self.get_subordinate_tenant_admin_ids(tenant_admin)
+        subordinate_ids, org_ids = await self._tenant_actor_scope(tenant_admin)
         return await self.repo.query_tenant_logs_with_hierarchy(
             tenant_id=tenant_admin.tenant_id,
             spec=spec,
             is_owner=False,
             subordinate_user_ids=subordinate_ids,
+            visible_org_ids=org_ids,
         )
 
     async def get_subordinate_admin_ids(self, admin: Admin) -> list[int]:
@@ -121,6 +120,12 @@ class _OperationLogPermissionFacade:
         self,
         tenant_admin: TenantAdmin,
     ) -> list[int]:
+        admin_ids, _ = await self._tenant_actor_scope(tenant_admin)
+        return admin_ids
+
+    async def _tenant_actor_scope(
+        self, tenant_admin: TenantAdmin
+    ) -> tuple[list[int], set[int]]:
         from app.models.tenant.tenant_admin import TenantAdmin as TenantAdminModel
         from app.services.tenant.tenant_org_authority_service import (
             TenantOrgAuthorityService,
@@ -131,7 +136,7 @@ class _OperationLogPermissionFacade:
             self.db, tenant_admin
         ).get_visible_org_node_ids()
         if not visible_org_ids:
-            return user_ids
+            return user_ids, visible_org_ids
 
         result = await self.db.execute(
             select(TenantAdminModel.id).where(
@@ -143,7 +148,7 @@ class _OperationLogPermissionFacade:
         for row in result.all():
             if row[0] not in user_ids:
                 user_ids.append(row[0])
-        return user_ids
+        return user_ids, visible_org_ids
 
 
 __all__ = ["_OperationLogPermissionFacade"]
