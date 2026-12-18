@@ -26,8 +26,8 @@
     "expiresAt": "到期时间",
     "checkedAt": "最近核验",
     "fingerprint": "SHA-256 指纹",
-    "renewalScheduled": "已安排自动续签",
-    "renewalUnknown": "自动续签未确认",
+    "renewalScheduled": "公网巡检已确认自动续签计划",
+    "renewalUnknown": "公网自动续签计划未核验",
     "managedNote": "此域名的入口证书由平台统一管理。",
     "legacyPem": "部署证书文件"
   },
@@ -74,7 +74,7 @@
     "setup": "SSL 设置",
     "description": "此状态来自部署环境已安装证书的域名覆盖及有效期，由平台统一管理。",
     "expiresAt": "到期时间",
-    "autoRenew": "部署环境已启用自动续期。",
-    "manualRenew": "自动续期未启用，平台运维人员需在到期前续期并安装部署证书。"
+    "autoRenew": "部署证书自动续签设置：已开启；公网执行计划仍待核验。",
+    "manualRenew": "部署证书自动续签设置：未开启；公网执行计划仍待核验。"
   }
 }

@@ -1,4 +1,6 @@
 // Test type: behavioral
+import type { EdgeHttpsInfo, ManagedHttpsInfo } from '#/types/domain';
+
 import { shallowMount } from '@vue/test-utils';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -28,10 +30,95 @@ describe('deployment-managed HTTPS summary', () => {
     expect(wrapper.text()).toContain('shared.domain.edgeHttps.legacyPem');
     expect(wrapper.text()).toContain('shared.domain.edgeHttps.renewalUnknown');
     expect(wrapper.text()).toContain('shared.domain.edgeHttps.unknown');
+    expect(wrapper.text()).toContain('shared.domain.managedHttps.manualRenew');
+  });
+
+  it.each(['unknown', 'expired'] as const)(
+    'shows an enabled deployment setting while public certificate status is %s and its schedule is unverified',
+    (status) => {
+      const wrapper = shallowMount(DomainManagedHttps, {
+        props: {
+          info: {
+            configured: true,
+            covered: true,
+            status: 'active',
+            expiresAt: null,
+            autoRenew: true,
+          },
+          edge: { status, renewal: 'unknown' } as EdgeHttpsInfo,
+        },
+      });
+      expect(wrapper.text()).toContain('shared.domain.managedHttps.autoRenew');
+      expect(wrapper.text()).toContain(
+        'shared.domain.edgeHttps.renewalUnknown',
+      );
+      expect(wrapper.text()).not.toContain(
+        'shared.domain.edgeHttps.renewalScheduled',
+      );
+    },
+  );
+
+  it.each([
+    { configured: false, covered: true, status: 'active', autoRenew: true },
+    { configured: true, covered: false, status: 'active', autoRenew: true },
+    {
+      configured: true,
+      covered: true,
+      status: 'unconfigured',
+      autoRenew: true,
+    },
+    { configured: true, covered: true, status: 'active' },
+    { configured: true, covered: true, autoRenew: true },
+    {
+      configured: true,
+      covered: true,
+      status: 'active',
+      autoRenew: 'true',
+    },
+  ])('does not infer a deployment setting from incomplete info %#', (info) => {
+    const wrapper = shallowMount(DomainManagedHttps, {
+      props: {
+        info: { ...info, expiresAt: null } as ManagedHttpsInfo,
+      },
+    });
+    expect(wrapper.text()).toContain('shared.domain.edgeHttps.renewalUnknown');
     expect(wrapper.text()).not.toContain(
       'shared.domain.managedHttps.autoRenew',
     );
+    expect(wrapper.text()).not.toContain(
+      'shared.domain.managedHttps.manualRenew',
+    );
   });
+
+  it.each([true, false])(
+    'prefers a confirmed public schedule over deployment setting %s',
+    (autoRenew) => {
+      const wrapper = shallowMount(DomainManagedHttps, {
+        props: {
+          info: {
+            configured: true,
+            covered: true,
+            status: 'active',
+            expiresAt: null,
+            autoRenew,
+          },
+          edge: { status: 'active', renewal: 'scheduled' } as EdgeHttpsInfo,
+        },
+      });
+      expect(wrapper.text()).toContain(
+        'shared.domain.edgeHttps.renewalScheduled',
+      );
+      expect(wrapper.text()).not.toContain(
+        'shared.domain.edgeHttps.renewalUnknown',
+      );
+      expect(wrapper.text()).not.toContain(
+        'shared.domain.managedHttps.autoRenew',
+      );
+      expect(wrapper.text()).not.toContain(
+        'shared.domain.managedHttps.manualRenew',
+      );
+    },
+  );
 
   it('shows unavailable evidence without fabricating certificate validity or renewal', () => {
     const wrapper = shallowMount(DomainManagedHttps, {

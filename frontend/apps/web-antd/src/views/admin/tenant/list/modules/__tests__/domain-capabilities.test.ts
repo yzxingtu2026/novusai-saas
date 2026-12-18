@@ -212,6 +212,29 @@ describe('domain DevHosts capability', () => {
 });
 
 describe('default and custom domain HTTPS entries', () => {
+  it.each([
+    ['admin', DomainsModal],
+    ['tenant', TenantDomains],
+  ] as const)(
+    '%s compact list distinguishes deployment setting from public schedule',
+    async (name, Component) => {
+      fixtures.api.getTenantDomainsApi.mockResolvedValue({
+        items: [{ ...defaultDomain, managedHttps }],
+        total: 1,
+      });
+      const wrapper = shallowMount(Component, mountOptions);
+      if (name === 'admin') await fixtures.modal.onOpenChange(true);
+      await flushPromises();
+      expect(wrapper.text()).toContain(
+        'shared.domain.managedHttps.manualRenew',
+      );
+      expect(wrapper.text()).toContain(
+        'shared.domain.edgeHttps.renewalUnknown',
+      );
+      wrapper.unmount();
+    },
+  );
+
   it('tenant card uses deployment metadata and exposes custom setup only after verification', async () => {
     fixtures.api.getTenantDomainsApi.mockResolvedValue({
       items: [
@@ -325,6 +348,9 @@ describe('default and custom domain HTTPS entries', () => {
       expect(wrapper.text()).toContain(managedHttps.expiresAt);
       expect(wrapper.text()).toContain(
         'shared.domain.edgeHttps.renewalUnknown',
+      );
+      expect(wrapper.text()).toContain(
+        'shared.domain.managedHttps.manualRenew',
       );
       expect(wrapper.text()).not.toContain('actions.provision');
       expect(wrapper.text()).not.toContain('certificateDeploymentHint');
