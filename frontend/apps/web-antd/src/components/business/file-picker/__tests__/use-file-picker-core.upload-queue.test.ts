@@ -611,6 +611,125 @@ describe('use-file-picker-core upload queue', () => {
     ]);
   });
 
+  function delayedUpload() {
+    let finish!: (id: number) => void;
+    mockAdminApi.smartUploadFile.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = (id) => resolve({ attachment: { id } });
+      }),
+    );
+    return finish;
+  }
+
+  it('resolves duplicate ids to their first position and confirms only a finished batch', async () => {
+    const finishA = delayedUpload();
+    const finishB = delayedUpload();
+    const finishC = delayedUpload();
+    const { vm, onSelect } = mountHarness({ maxConcurrency: 3 });
+    for (const name of ['A', 'B', 'C'])
+      vm.handleCustomUpload({ file: createFile(name, 128) });
+    finishC(1);
+    finishB(2);
+    await flushPromises();
+    vm.handleConfirm();
+    expect(onSelect).not.toHaveBeenCalled();
+    finishA(1);
+    await flushPromises();
+    vm.handleConfirm();
+    expect(onSelect).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 1 }),
+      expect.objectContaining({ id: 2 }),
+    ]);
+  });
+
+  it('respects deselection even if an earlier duplicate succeeds later', async () => {
+    const finish = delayedUpload();
+    const { vm } = mountHarness();
+    vm.handleCustomUpload({ file: createFile('old', 128) });
+    vm.handleCustomUpload({ file: createFile('new', 128) });
+    await flushPromises();
+    const selected = vm.selectedFiles[0];
+    if (!selected) throw new Error('Missing selected upload');
+    vm.handleFileClick(selected);
+    finish(selected.id);
+    await flushPromises();
+    expect(vm.selectedFiles).toEqual([]);
+  });
+
+  it('keeps later uploads alive when the previous batch cleanup expires', async () => {
+    vi.useFakeTimers();
+    const { vm } = mountHarness();
+    vm.handleCustomUpload({ file: createFile('first', 128) });
+    await flushPromises();
+    const finish = delayedUpload();
+    vm.handleCustomUpload({ file: createFile('second', 128) });
+    await vi.advanceTimersByTimeAsync(650);
+    expect(
+      vm.uploadTasks.some(
+        (t) => t.name === 'second' && t.status === 'uploading',
+      ),
+    ).toBe(true);
+    finish(2);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(vm.uploadTasks).toEqual([]);
+  });
+
+  it('does not start a delayed retry twice when its neighbour finishes', async () => {
+    vi.useFakeTimers();
+    mockAdminApi.smartUploadFile.mockRejectedValueOnce(new Error('busy'));
+    const finish = delayedUpload();
+    const { vm } = mountHarness({ maxRetries: 1 });
+    for (const name of ['A', 'B'])
+      vm.handleCustomUpload({ file: createFile(name, 128) });
+    await flushPromises();
+    finish(2);
+    await flushPromises();
+    expect(mockAdminApi.smartUploadFile).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockAdminApi.smartUploadFile).toHaveBeenCalledTimes(3);
+    expect(vm.uploadTasks.map((t) => t.status)).toEqual(['success', 'success']);
+  });
+
+  it('ignores a cancelled attempt when its retry is running', async () => {
+    const old = delayedUpload();
+    const current = delayedUpload();
+    const { vm } = mountHarness();
+    vm.handleCustomUpload({ file: createFile('A', 128) });
+    const task = vm.uploadTasks[0];
+    if (!task) throw new Error('Missing active upload');
+    vm.cancelTask(task);
+    vm.retryTask(task);
+    old(1);
+    await flushPromises();
+    expect(vm.selectedFiles).toEqual([]);
+    current(2);
+    await flushPromises();
+    expect([...vm.selectedIds]).toEqual([2]);
+  });
+
+  it('retains the input position across size partitions and repeated files', async () => {
+    const small = createFile('small', 128);
+    const large = createFile('large', FILE_PICKER_BATCH_SIZE_THRESHOLD + 1);
+    const finish = delayedUpload();
+    mockAdminApi.batchUploadAttachmentsApi.mockResolvedValueOnce({
+      items: [
+        { success: true, attachment: { id: 1 } },
+        { success: true, attachment: { id: 1 } },
+      ],
+    });
+    const { vm } = mountHarness({ maxConcurrency: 4 });
+    vm.onModalDrop(createDropEvent([small, large, small]));
+    finish(2);
+    await flushPromises();
+    expect(vm.uploadTasks.map((t) => t.name)).toEqual([
+      'small',
+      'large',
+      'small',
+    ]);
+    expect([...vm.selectedIds]).toEqual([1, 2]);
+  });
+
   it('ignores an upload that finishes after the picker session is reopened', async () => {
     let resolveUpload!: (value: { attachment: { id: number } }) => void;
     mockAdminApi.smartUploadFile.mockReturnValue(

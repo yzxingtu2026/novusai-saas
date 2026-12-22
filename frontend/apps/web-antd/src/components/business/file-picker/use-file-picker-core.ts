@@ -7,7 +7,15 @@ import type {
 
 import type { AttachmentInfo, StorageVisibility } from '#/types/attachment';
 
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import {
+  computed,
+  markRaw,
+  nextTick,
+  onBeforeUnmount,
+  reactive,
+  ref,
+  watch,
+} from 'vue';
 import { useRoute } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
@@ -187,13 +195,20 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   });
 
   const loading = ref(false);
-  const uploading = ref(false);
+  const uploading = computed(() =>
+    uploadTasks.value.some(
+      (task) => task.status === 'pending' || task.status === 'uploading',
+    ),
+  );
   const files = ref<AttachmentInfo[]>([]);
   const selectedRecords = ref<AttachmentInfo[]>([]);
   const selectedIds = ref<Set<number>>(new Set());
   const selectedOrderById = new Map<number, number>();
   let nextSelectionOrder = 0;
   let uploadSessionId = 0;
+  let listRequest = 0;
+  let completionTimer: ReturnType<typeof setTimeout> | undefined;
+  const removedBefore = new Map<number, number>();
   const searchKeyword = ref('');
   const categoryFilter = ref<string>('');
   const currentPage = ref(1);
@@ -210,17 +225,30 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     selectedIds.value = new Set();
     selectedRecords.value = [];
     selectedOrderById.clear();
+    removedBefore.clear();
   }
 
   function appendSelectedRecord(
     record: AttachmentInfo,
     selectionOrder = nextSelectionOrder++,
   ) {
-    if (!record.id || selectedIds.value.has(record.id)) return;
-    if (!props.multiple) clearSelection();
-
+    if (!record.id || selectionOrder < (removedBefore.get(record.id) ?? 0))
+      return;
+    const previous = selectedOrderById.get(record.id);
+    if (props.multiple) {
+      if (previous !== undefined && previous <= selectionOrder) return;
+    } else {
+      if (
+        [...selectedOrderById.values()].some((order) => order > selectionOrder)
+      )
+        return;
+      clearSelection();
+    }
     selectedOrderById.set(record.id, selectionOrder);
-    const records = [...selectedRecords.value, record].sort(
+    const records = [
+      ...selectedRecords.value.filter((item) => item.id !== record.id),
+      record,
+    ].toSorted(
       (left, right) =>
         (selectedOrderById.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
         (selectedOrderById.get(right.id) ?? Number.MAX_SAFE_INTEGER),
@@ -236,6 +264,9 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
 
   function invalidateUploadSession() {
     uploadSessionId += 1;
+    listRequest += 1;
+    loading.value = false;
+    clearTimeout(completionTimer);
     for (const task of uploadTasks.value) {
       if (task.status === 'uploading' && task.abortController) {
         task.abortController.abort();
@@ -244,19 +275,6 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       task.abortController = undefined;
     }
     uploadTasks.value = [];
-    uploading.value = false;
-  }
-
-  function sortUploadTasksBySelection() {
-    uploadTasks.value = [...uploadTasks.value].sort(
-      (left, right) =>
-        (left.selectionOrder ?? Number.MAX_SAFE_INTEGER) -
-        (right.selectionOrder ?? Number.MAX_SAFE_INTEGER),
-    );
-  }
-
-  function isTaskCancelled(task: UploadTask) {
-    return task.status === 'cancelled';
   }
 
   const uploadingCount = computed(
@@ -324,6 +342,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
 
   async function loadFiles() {
     if (props.localOnly) return;
+    const request = ++listRequest;
     loading.value = true;
     try {
       const params: AttachmentListQueryParams = buildFilePickerListQuery({
@@ -345,12 +364,13 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
           ? adminGetAttachmentListApi
           : tenantGetAttachmentListApi;
       const result = await listApi(params);
+      if (request !== listRequest) return;
       files.value = result.items;
       total.value = result.total;
     } catch {
       //
     } finally {
-      loading.value = false;
+      if (request === listRequest) loading.value = false;
     }
   }
 
@@ -408,6 +428,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
           (item) => item.id !== file.id,
         );
         selectedOrderById.delete(file.id);
+        removedBefore.set(file.id, nextSelectionOrder);
       } else if (selectedIds.value.size < props.maxCount) {
         appendSelectedRecord(file);
       } else {
@@ -438,7 +459,6 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   function createPendingUploadTask(
     file: File,
     visibility: StorageVisibility,
-    selectionOrder = nextSelectionOrder++,
   ): UploadTask {
     return {
       uid: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
@@ -446,7 +466,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       name: file.name,
       size: file.size,
       visibility,
-      selectionOrder,
+      selectionOrder: nextSelectionOrder++,
       sessionId: uploadSessionId,
       status: 'pending',
       percent: 0,
@@ -459,7 +479,12 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     task.sessionId = taskSessionId;
     task.status = 'uploading';
     task.percent = 0;
-    task.abortController = new AbortController();
+    const controller = markRaw(new AbortController());
+    task.abortController = controller;
+    const current = () =>
+      taskSessionId === uploadSessionId &&
+      task.abortController === controller &&
+      !controller.signal.aborted;
     try {
       const uploadFn =
         resolvedEndpoint.value === 'admin'
@@ -491,34 +516,36 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       const result = await uploadFn(
         { file: task.file, visibility: task.visibility },
         (progress) => {
-          task.percent = progress.percent;
+          if (current()) task.percent = progress.percent;
         },
-        { signal: task.abortController.signal },
+        { signal: controller.signal },
       );
-      if (
-        taskSessionId !== uploadSessionId ||
-        isTaskCancelled(task) ||
-        task.sessionId !== uploadSessionId
-      )
+      if (!current()) return;
+      if (!result.attachment?.id) {
+        task.status = 'error';
+        task.error = $t('shared.filePicker.uploadFailed');
         return;
+      }
       task.status = 'success';
       task.percent = 100;
-      if (!result.attachment?.id) return;
+
       appendSelectedRecord(
         transformAttachmentInfo(result.attachment),
         task.selectionOrder,
       );
     } catch (error: unknown) {
-      const err = error as Error & { name?: string };
-      if (err.name === 'AbortError' || taskSessionId !== uploadSessionId)
+      if (!current()) return;
+      if ((error as Error)?.name === 'AbortError') {
+        task.status = 'cancelled';
         return;
+      }
       if (getErrorStatus(error) !== 422 && task.retryCount < props.maxRetries) {
         task.retryCount += 1;
-        task.status = 'pending';
+        // Keep this slot occupied until the retry starts.
         await new Promise((resolve) => {
           setTimeout(resolve, 1000 * task.retryCount);
         });
-        if (taskSessionId !== uploadSessionId || isTaskCancelled(task)) {
+        if (!current()) {
           return;
         }
         return executeUploadTask(task);
@@ -526,22 +553,20 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       task.status = 'error';
       task.error = getErrorMessage(error, 'shared.filePicker.uploadFailed');
     } finally {
-      task.abortController = undefined;
+      if (task.abortController === controller) task.abortController = undefined;
       await nextTick();
       if (taskSessionId === uploadSessionId) checkAllUploadsComplete();
     }
   }
 
   function checkAllUploadsComplete() {
-    const hasActiveTask = uploadTasks.value.some(
-      (task) => task.status === 'uploading' || task.status === 'pending',
-    );
-    if (hasActiveTask) return;
-    if (uploadTasks.value.some((task) => task.status === 'error')) return;
-    uploading.value = false;
-    const completionSessionId = uploadSessionId;
-    setTimeout(() => {
-      if (completionSessionId !== uploadSessionId) return;
+    if (
+      uploading.value ||
+      uploadTasks.value.some((task) => task.status === 'error')
+    )
+      return;
+    clearTimeout(completionTimer);
+    completionTimer = setTimeout(() => {
       uploadTasks.value = [];
       void loadFiles();
     }, 600);
@@ -565,20 +590,18 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   }
 
   async function executeBatchUpload(
-    batchFiles: File[],
+    batchTasks: UploadTask[],
     visibility: StorageVisibility,
-    selectionOrders: Map<File, number>,
   ): Promise<void> {
     const batchSessionId = uploadSessionId;
-    const batchTasks = batchFiles.map((file) =>
-      reactive<UploadTask>({
-        ...createPendingUploadTask(file, visibility, selectionOrders.get(file)),
-        status: 'uploading',
-        percent: 50,
-      }),
-    );
-    uploadTasks.value.unshift(...batchTasks);
-    sortUploadTasksBySelection();
+    const batchFiles = batchTasks.map((task) => task.file);
+    for (const task of batchTasks) {
+      task.status = 'uploading';
+      task.percent = 50;
+    }
+    // A cancelled batch item can already have a separate single-file retry.
+    const active = (task: UploadTask) =>
+      task.status === 'uploading' && !task.abortController;
     try {
       const batchApi =
         resolvedEndpoint.value === 'admin'
@@ -599,30 +622,27 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
         visibility,
       });
       if (batchSessionId !== uploadSessionId) return;
-      for (let i = 0; i < result.items.length; i += 1) {
+      for (const [i, task] of batchTasks.entries()) {
         const item = result.items[i];
-        const task = batchTasks[i];
-        if (!item || !task || task.status === 'cancelled') continue;
-        if (item.success) {
+        if (!task || !active(task)) continue;
+        if (item?.success && item.attachment?.id) {
           task.status = 'success';
           task.percent = 100;
-          if (item.attachment?.id) {
-            appendSelectedRecord(
-              transformAttachmentInfo(item.attachment),
-              task.selectionOrder,
-            );
-          }
+          appendSelectedRecord(
+            transformAttachmentInfo(item.attachment),
+            task.selectionOrder,
+          );
           continue;
         }
         task.status = 'error';
-        task.error = item.error ?? $t('shared.filePicker.uploadFailed');
+        task.error = item?.error ?? $t('shared.filePicker.uploadFailed');
       }
     } catch (error: unknown) {
       if (batchSessionId !== uploadSessionId) return;
       const messageText =
         (error as Error).message ?? $t('shared.filePicker.uploadFailed');
       for (const task of batchTasks) {
-        if (task.status === 'uploading') {
+        if (active(task)) {
           task.status = 'error';
           task.error = messageText;
         }
@@ -656,24 +676,15 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
     }
     if (validFiles.length === 0) return;
 
-    const uploadPlan = buildFilePickerUploadPlan({ files: validFiles });
-    const selectionOrders = new Map<File, number>();
-    for (const file of validFiles) {
-      selectionOrders.set(file, nextSelectionOrder++);
-    }
-
-    for (const file of uploadPlan.queuedFiles) {
-      uploadTasks.value.push(
-        createPendingUploadTask(file, visibility, selectionOrders.get(file)),
-      );
-    }
-    sortUploadTasksBySelection();
-    uploading.value = true;
-
+    clearTimeout(completionTimer);
+    // Allocate one position per occurrence before splitting by file size.
+    const tasks = validFiles.map((file) =>
+      reactive(createPendingUploadTask(file, visibility)),
+    );
+    const uploadPlan = buildFilePickerUploadPlan({ files: tasks });
+    uploadTasks.value.push(...tasks);
     for (const batch of uploadPlan.batchedFiles) {
-      void executeBatchUpload(batch, visibility, selectionOrders).finally(() =>
-        processQueue(),
-      );
+      void executeBatchUpload(batch, visibility).finally(processQueue);
     }
 
     if (uploadTasks.value.some((task) => task.status === 'pending')) {
@@ -726,6 +737,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
       !supportedUploadVisibilities.value.includes(task.visibility)
     )
       return;
+    clearTimeout(completionTimer);
     task.status = 'pending';
     task.percent = 0;
     task.error = undefined;
@@ -794,6 +806,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
 
   window.addEventListener('dragover', onWindowDragOver);
   onBeforeUnmount(() => {
+    invalidateUploadSession();
     uploadRulesRequest += 1;
     window.removeEventListener('dragover', onWindowDragOver);
   });
@@ -801,6 +814,7 @@ export function useFilePickerCore(options: UseFilePickerCoreOptions) {
   function handleConfirm() {
     if (
       props.localOnly ||
+      uploading.value ||
       selectedFiles.value.length === 0 ||
       !selectedFiles.value.every((file) => canSelect(file))
     )

@@ -22,15 +22,15 @@ interface BuildFilePickerListQueryOptions {
   searchKeyword: string;
 }
 
-interface BuildFilePickerUploadPlanOptions {
+interface BuildFilePickerUploadPlanOptions<T> {
   batchMaxFiles?: number;
   batchSizeThreshold?: number;
-  files: File[];
+  files: T[];
 }
 
-interface FilePickerUploadPlan {
-  batchedFiles: File[][];
-  queuedFiles: File[];
+interface FilePickerUploadPlan<T> {
+  batchedFiles: T[][];
+  queuedFiles: T[];
 }
 
 interface NormalizeUploadRulesResponse {
@@ -172,9 +172,9 @@ export function validateFilePickerFile(
   return null;
 }
 
-export function buildFilePickerUploadPlan(
-  options: BuildFilePickerUploadPlanOptions,
-): FilePickerUploadPlan {
+export function buildFilePickerUploadPlan<T extends { size: number }>(
+  options: BuildFilePickerUploadPlanOptions<T>,
+): FilePickerUploadPlan<T> {
   const {
     batchMaxFiles = FILE_PICKER_BATCH_MAX_FILES,
     batchSizeThreshold = FILE_PICKER_BATCH_SIZE_THRESHOLD,
@@ -191,7 +191,7 @@ export function buildFilePickerUploadPlan(
     };
   }
 
-  const batchedFiles: File[][] = [];
+  const batchedFiles: T[][] = [];
   for (let index = 0; index < smallFiles.length; index += batchMaxFiles) {
     batchedFiles.push(smallFiles.slice(index, index + batchMaxFiles));
   }
