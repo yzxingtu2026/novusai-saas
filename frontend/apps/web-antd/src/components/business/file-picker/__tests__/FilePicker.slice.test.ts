@@ -353,12 +353,26 @@ vi.mock('ant-design-vue', () => {
 
   const UploadDragger = defineComponent({
     name: 'UploadDraggerStub',
-    props: { disabled: Boolean },
+    props: {
+      customRequest: {
+        default: undefined,
+        type: Function,
+      },
+      disabled: Boolean,
+    },
     setup(props, { slots }) {
       return () =>
         h(
           'button',
-          { 'data-testid': 'upload-dragger', disabled: props.disabled },
+          {
+            'data-testid': 'upload-dragger',
+            disabled: props.disabled,
+            onDrop: (event: DragEvent) => {
+              for (const file of event.dataTransfer?.files ?? []) {
+                props.customRequest?.({ file });
+              }
+            },
+          },
           slots.default?.(),
         );
     },
@@ -403,6 +417,43 @@ describe('filePicker shell slice', () => {
       }
     }
   });
+
+  it.each(['Dragger zone', 'outer modal whitespace'])(
+    'queues a drop only once in the %s',
+    async (dropTarget) => {
+      const queuedFiles: File[] = [];
+      coreState.current.onModalDrop = vi.fn((event: DragEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        queuedFiles.push(...(event.dataTransfer?.files ?? []));
+      });
+
+      const wrapper = mountFilePicker();
+      const files = [
+        new File(['a'], 'E.txt'),
+        new File(['b'], 'F.txt'),
+        new File(['c'], 'D.txt'),
+      ];
+      const target =
+        dropTarget === 'Dragger zone'
+          ? wrapper.get('[data-testid="upload-dragger"]')
+          : wrapper.get('.relative.flex.min-h-\\[520px\\]');
+
+      await target.trigger('drop', {
+        dataTransfer: { files, types: ['Files'] },
+      });
+
+      expect(coreState.current.onModalDrop).toHaveBeenCalledOnce();
+      expect(queuedFiles).toEqual(files);
+      expect(queuedFiles.map((file) => file.name)).toEqual([
+        'E.txt',
+        'F.txt',
+        'D.txt',
+      ]);
+      expect(coreState.current.handleCustomUpload).not.toHaveBeenCalled();
+      wrapper.unmount();
+    },
+  );
 
   it('keeps local selection isolated across cancel and reopen', async () => {
     const wrapper = mountFilePicker({
