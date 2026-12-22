@@ -437,7 +437,7 @@ describe('filePicker shell slice', () => {
       const target =
         dropTarget === 'Dragger zone'
           ? wrapper.get('[data-testid="upload-dragger"]')
-          : wrapper.get('.relative.flex.min-h-\\[520px\\]');
+          : wrapper.get(String.raw`.relative.flex.min-h-\[520px\]`);
 
       await target.trigger('drop', {
         dataTransfer: { files, types: ['Files'] },
