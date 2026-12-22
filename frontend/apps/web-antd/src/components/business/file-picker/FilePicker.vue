@@ -98,6 +98,7 @@ const {
   total,
   uploadRulesLoading,
   uploadTasks,
+  uploading,
   uploadingCount,
   viewMode,
 } = useFilePickerCore({
@@ -184,7 +185,9 @@ defineExpose({
           size="small"
           class="shrink-0"
           :disabled="
-            localOnly ? localFiles.length === 0 : selectedIds.size === 0
+            localOnly
+              ? localFiles.length === 0
+              : uploading || selectedIds.size === 0
           "
           @mousedown.stop
           @click.stop="localOnly ? confirmLocalFiles() : handleConfirm()"
@@ -821,7 +824,9 @@ defineExpose({
         <Button
           type="primary"
           :disabled="
-            localOnly ? localFiles.length === 0 : selectedIds.size === 0
+            localOnly
+              ? localFiles.length === 0
+              : uploading || selectedIds.size === 0
           "
           @click="localOnly ? confirmLocalFiles() : handleConfirm()"
         >
