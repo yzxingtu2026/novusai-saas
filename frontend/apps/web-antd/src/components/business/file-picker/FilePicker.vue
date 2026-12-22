@@ -271,7 +271,7 @@ defineExpose({
       @dragenter.prevent="onModalDragEnter"
       @dragover.prevent="onModalDragOver"
       @dragleave="onModalDragLeave"
-      @drop="onModalDrop"
+      @drop.capture="onModalDrop"
     >
       <!-- Full modal drag overlay / 全弹窗拖拽覆盖层 -->
       <Transition name="fp-overlay">
