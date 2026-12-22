@@ -551,9 +551,7 @@ describe('use-file-picker-core upload queue', () => {
     expect(mockAdminApi.smartUploadFile).toHaveBeenCalledTimes(1);
 
     const taskNames = vm.uploadTasks.map((task) => task.name);
-    expect(taskNames).toEqual(
-      expect.arrayContaining(['small-a.png', 'small-b.png', 'large.zip']),
-    );
+    expect(taskNames).toEqual(['small-a.png', 'small-b.png', 'large.zip']);
     expect(
       vm.uploadTasks.find((task) => task.name === 'large.zip')?.status,
     ).toBe('uploading');
@@ -570,6 +568,69 @@ describe('use-file-picker-core upload queue', () => {
       throw new Error('Expected upload resolver to be initialized');
     }
     resolveUpload({ attachment: { id: 200 } });
+    await flushPromises();
+    expect(vm.selectedFiles.map((file) => file.id)).toEqual([101, 102, 200]);
+  });
+
+  it('keeps selected attachments in input order when uploads finish out of order', async () => {
+    const resolvers = new Map<
+      string,
+      (value: { attachment: { id: number; name: string } }) => void
+    >();
+    mockAdminApi.smartUploadFile.mockImplementation(
+      ({ file }: { file: File }) =>
+        new Promise((resolve) => {
+          resolvers.set(file.name, resolve);
+        }),
+    );
+    const { vm } = mountHarness({ maxConcurrency: 3 });
+    const files = ['A.bin', 'B.bin', 'C.bin'].map((name) =>
+      createFile(name, FILE_PICKER_BATCH_SIZE_THRESHOLD + 1),
+    );
+
+    for (const file of files) vm.handleCustomUpload({ file });
+    await flushPromises();
+
+    resolvers.get('B.bin')?.({ attachment: { id: 2, name: 'B.bin' } });
+    resolvers.get('C.bin')?.({ attachment: { id: 3, name: 'C.bin' } });
+    await flushPromises();
+    expect(vm.selectedFiles.map((file) => file.id)).toEqual([2, 3]);
+
+    resolvers.get('A.bin')?.({ attachment: { id: 1, name: 'A.bin' } });
+    await flushPromises();
+    expect(vm.selectedFiles.map((file) => file.id)).toEqual([1, 2, 3]);
+    expect(vm.selectedFiles.map((file) => file.name)).toEqual([
+      'A.bin',
+      'B.bin',
+      'C.bin',
+    ]);
+    expect(vm.uploadTasks.map((task) => task.name)).toEqual([
+      'A.bin',
+      'B.bin',
+      'C.bin',
+    ]);
+  });
+
+  it('ignores an upload that finishes after the picker session is reopened', async () => {
+    let resolveUpload!: (value: { attachment: { id: number } }) => void;
+    mockAdminApi.smartUploadFile.mockReturnValue(
+      new Promise((resolve) => {
+        resolveUpload = resolve;
+      }),
+    );
+    const { vm } = mountHarness({ maxConcurrency: 1 });
+    vm.handleCustomUpload({
+      file: createFile('old.bin', FILE_PICKER_BATCH_SIZE_THRESHOLD + 1),
+    });
+    await flushPromises();
+
+    modalLifecycle.onOpenChange?.(true);
+    resolveUpload({ attachment: { id: 99 } });
+    await flushPromises();
+
+    expect(vm.selectedFiles).toEqual([]);
+    expect(vm.selectedIds.size).toBe(0);
+    expect(vm.uploadTasks).toEqual([]);
   });
 
   it('selects uploaded ids and refreshes the list after success', async () => {

@@ -26,6 +26,10 @@ export interface UploadTask {
   name: string;
   size: number;
   readonly visibility: StorageVisibility;
+  /** Stable position from the user's selection, independent of completion order. */
+  selectionOrder?: number;
+  /** Upload session that owns this task; stale sessions cannot update selection. */
+  sessionId?: number;
   status: 'cancelled' | 'error' | 'pending' | 'success' | 'uploading';
   percent: number;
   error?: string;
