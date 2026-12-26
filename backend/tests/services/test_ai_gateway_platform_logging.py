@@ -29,6 +29,7 @@ async def test_chat_logs_platform_admin_calls_when_tenant_id_is_zero(mock_db):
     gateway.db = mock_db
     gateway.provider_repo = MagicMock()
     gateway.api_key_repo = MagicMock()
+    gateway.api_key_repo.record_successful_usage = AsyncMock()
     gateway.model_repo = MagicMock()
     gateway.failover = MagicMock()
     gateway.get_provider_and_key = AsyncMock(
@@ -83,7 +84,7 @@ async def test_chat_logs_platform_admin_calls_when_tenant_id_is_zero(mock_db):
     request_data = kwargs["request_data"]
     assert request_data["selected_tool_names"] == []
     assert request_data["all_tool_names"] == []
-    used_api_key.increment_usage.assert_called_once()
+    gateway.api_key_repo.record_successful_usage.assert_awaited_once_with(used_api_key)
 
 
 @pytest.mark.asyncio
@@ -97,6 +98,7 @@ async def test_chat_no_key_increment_when_metering_fails(mock_db):
     gateway.db = mock_db
     gateway.provider_repo = MagicMock()
     gateway.api_key_repo = MagicMock()
+    gateway.api_key_repo.record_successful_usage = AsyncMock()
     gateway.model_repo = MagicMock()
     gateway.failover = MagicMock()
     gateway.get_provider_and_key = AsyncMock(
@@ -142,7 +144,7 @@ async def test_chat_no_key_increment_when_metering_fails(mock_db):
             user_id=7,
         )
 
-    used_api_key.increment_usage.assert_not_called()
+    gateway.api_key_repo.record_successful_usage.assert_not_awaited()
     gateway.usage_recorder.call_log_service.log_call_async.assert_not_awaited()
     mock_db.commit.assert_not_awaited()
 

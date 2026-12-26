@@ -36,6 +36,23 @@ from app.exceptions import BusinessException, NotFoundException
 logger = LogManager.get_logger("ai")
 
 
+async def _settle_chat_usage(gateway: Any, redacted: bool, **usage: Any) -> None:
+    """Never resend an already completed visual request because a meter failed."""
+    if not redacted:
+        await gateway.usage_recorder.record_usage_and_adjust(**usage)
+        return
+    try:
+        with fail_after(5, shield=True):
+            await gateway.usage_recorder.record_usage_and_adjust(**usage)
+    except Exception as exc:
+        logger.error(
+            "Business vision metering incomplete: tenant={} model={} error_type={}",
+            usage["tenant_id"],
+            usage["model_id"],
+            type(exc).__name__,
+        )
+
+
 async def execute_chat(
     gateway: Any,
     *,
@@ -163,6 +180,7 @@ async def execute_chat(
             tenant_id, model_id, ai_model, estimated_input
         )
 
+    metered_model_id = model_id
     GatewayCallLogBridge.warn_policy_not_loaded(
         tools=tools,
         tool_choice=tool_choice,
@@ -206,6 +224,7 @@ async def execute_chat(
     except (
         AIGatewayError,
         asyncio.CancelledError,
+        TimeoutError,
         RateLimitExceeded,
         QuotaExceeded,
     ) as original_error:
@@ -214,7 +233,9 @@ async def execute_chat(
             # failure events until commit. Preserve them even under a cancelled deadline.
             with fail_after(10, shield=True):
                 if metering_context is not None:
-                    await gateway.usage_recorder.record_usage_and_adjust(
+                    await _settle_chat_usage(
+                        gateway,
+                        redact_call_content,
                         tenant_id=tenant_id,
                         model_id=model_id,
                         request_type=RequestTypeEnum.CHAT.value,
@@ -420,22 +441,24 @@ async def execute_chat(
 
     if should_meter_usage:
         assert tenant_id is not None
-        with fail_after(10, shield=True) if redact_call_content else nullcontext():
-            await gateway.usage_recorder.record_usage_and_adjust(
-                tenant_id=tenant_id,
-                model_id=model_id,
-                request_type=RequestTypeEnum.CHAT.value,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                total_tokens=total_tokens,
-                cost=cost,
-                estimated_input=estimated_input,
-                latency_ms=latency_ms,
-                user_id=user_id,
-                metering_context=metering_context,
-            )
+        await _settle_chat_usage(
+            gateway,
+            redact_call_content,
+            tenant_id=tenant_id,
+            model_id=metered_model_id,
+            request_type=RequestTypeEnum.CHAT.value,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+            cost=cost,
+            estimated_input=estimated_input,
+            latency_ms=latency_ms,
+            user_id=user_id,
+            metering_context=metering_context,
+        )
 
-    used_api_key.increment_usage()
+    with fail_after(10, shield=True) if redact_call_content else nullcontext():
+        await gateway.api_key_repo.record_successful_usage(used_api_key)
 
     if should_record_call_log:
         try:
@@ -465,34 +488,35 @@ async def execute_chat(
                 )
                 response_data = usage_recorder_cls.serialize_response(response)
 
-            await gateway.usage_recorder.call_log_service.log_call_async(
-                tenant_id=tenant_id,
-                model_id=model_id,
-                provider_id=provider.id,
-                request_type=RequestTypeEnum.CHAT.value,
-                request_data=request_data,
-                response_data=response_data,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                total_tokens=total_tokens,
-                cost=cost,
-                latency_ms=latency_ms,
-                status=CallStatusEnum.FAILED.value
-                if rejected_answer
-                else CallStatusEnum.SUCCESS.value,
-                user_id=user_id,
-                user_type=call_user_type,
-                agent_id=agent_id,
-                conversation_id=conversation_id,
-                billing_context=GatewayCallLogBridge.merge_model_provider_snapshots(
-                    resolved_billing_context,
-                    provider=provider,
-                    ai_model=ai_model,
-                ),
-                routed_model_id=routed_model_id,
-                route_reason=route_reason,
-                call_type=call_type,
-            )
+            with fail_after(10, shield=True) if redact_call_content else nullcontext():
+                await gateway.usage_recorder.call_log_service.log_call_async(
+                    tenant_id=tenant_id,
+                    model_id=model_id,
+                    provider_id=provider.id,
+                    request_type=RequestTypeEnum.CHAT.value,
+                    request_data=request_data,
+                    response_data=response_data,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    total_tokens=total_tokens,
+                    cost=cost,
+                    latency_ms=latency_ms,
+                    status=CallStatusEnum.FAILED.value
+                    if rejected_answer
+                    else CallStatusEnum.SUCCESS.value,
+                    user_id=user_id,
+                    user_type=call_user_type,
+                    agent_id=agent_id,
+                    conversation_id=conversation_id,
+                    billing_context=GatewayCallLogBridge.merge_model_provider_snapshots(
+                        resolved_billing_context,
+                        provider=provider,
+                        ai_model=ai_model,
+                    ),
+                    routed_model_id=routed_model_id,
+                    route_reason=route_reason,
+                    call_type=call_type,
+                )
         except Exception as exc:  # noqa: BLE001
             logger.error(
                 "AI call log enqueue failed: {}",

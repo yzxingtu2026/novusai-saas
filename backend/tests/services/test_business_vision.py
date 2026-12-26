@@ -369,14 +369,22 @@ def _gateway(service, monkeypatch, wire):
         "protocol_capabilities": {"primary_wire_api": wire, "allowed_wire_apis": [wire]}
     }
     key = service.api_key_repo.get_available_keys_with_load_balancing.return_value[0]
+    from contextlib import nullcontext
+
+    from app.ai.usage_recorder_context import UsageMeteringContext
+
     gateway = AIGateway(service.db)
+    gateway.api_key_repo.admit = Mock(return_value=nullcontext(True))
+    gateway.api_key_repo.record_successful_usage = AsyncMock()
     service.gateway = gateway
     gateway.provider_repo.get_by_code = AsyncMock(return_value=model.provider)
     gateway.api_key_repo.get_available_keys_with_load_balancing = AsyncMock(
         return_value=[key]
     )
     gateway._get_model = AsyncMock(return_value=model)
-    gateway.usage_recorder.check_rate_and_quota = AsyncMock(return_value=object())
+    gateway.usage_recorder.check_rate_and_quota = AsyncMock(
+        return_value=UsageMeteringContext()
+    )
     gateway.usage_recorder.record_usage_and_adjust = AsyncMock()
     gateway.usage_recorder.call_log_service.log_call_async = AsyncMock()
     gateway.failover.get_fallback_model = AsyncMock(
@@ -512,9 +520,11 @@ async def test_isolated_openai_sdk_wire_and_redaction(
                 and not response.message.reasoning_content
             )
             service.db.commit.assert_awaited_once()
-            service.api_key_repo.get_available_keys_with_load_balancing.return_value[
-                0
-            ].increment_usage.assert_called_once()
+            gateway.api_key_repo.record_successful_usage.assert_awaited_once_with(
+                service.api_key_repo.get_available_keys_with_load_balancing.return_value[
+                    0
+                ]
+            )
         else:
             with pytest.raises(ProviderError) as caught:
                 await _analyze(service, image_bytes=image.getvalue())
@@ -522,9 +532,7 @@ async def test_isolated_openai_sdk_wire_and_redaction(
                 caught.value.original_error is None and caught.value.__context__ is None
             )
             logs.append(str(caught.value.to_dict()))
-            service.api_key_repo.get_available_keys_with_load_balancing.return_value[
-                0
-            ].increment_usage.assert_not_called()
+            gateway.api_key_repo.record_successful_usage.assert_not_awaited()
     assert len(requests) == (0 if case == "missing_image" else 1)
     if requests:
         path, body = requests[0]
@@ -612,7 +620,7 @@ async def test_invalid_answer_rejected_before_sanitizing(service, response):
         await _analyze(service)
 
 
-@pytest.mark.parametrize("error", [QuotaExceeded, RateLimitExceeded])
+@pytest.mark.parametrize("error", [QuotaExceeded, RateLimitExceeded, TimeoutError])
 @pytest.mark.asyncio
 async def test_rejected_reservation_is_audited_and_never_sent(
     service, monkeypatch, error
@@ -739,3 +747,24 @@ def test_metadata_removed_without_resizing(fmt, mime):
     with Image.open(io.BytesIO(data)) as output:
         assert output.size == (8, 5) and output.format == fmt
         assert not output.getexif()
+
+
+@pytest.mark.asyncio
+async def test_settlement_timeout_after_response_is_not_a_retry(service, monkeypatch):
+    gateway = _gateway(service, monkeypatch, "chat_completions")
+    key = service.api_key_repo.get_available_keys_with_load_balancing.return_value[0]
+    raw = ChatResponse(
+        message=ChatMessage(role="assistant", content="private-result"),
+        input_tokens=5,
+        output_tokens=2,
+        total_tokens=7,
+    )
+    gateway._execute_with_retry = AsyncMock(return_value=(raw, 0, key))
+    gateway.usage_recorder.record_usage_and_adjust.side_effect = TimeoutError()
+    await _analyze(service)
+    gateway._execute_with_retry.assert_awaited_once()
+    gateway.api_key_repo.record_successful_usage.assert_awaited_once_with(key)
+    event = gateway.usage_recorder.call_log_service.log_call_async.await_args.kwargs
+    assert (event["status"], event["total_tokens"]) == ("success", 7)
+    assert "private-result" not in repr(event)
+    service.db.commit.assert_awaited_once()

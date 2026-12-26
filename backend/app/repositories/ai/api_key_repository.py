@@ -4,7 +4,12 @@ AI 供应商密钥 Repository / AI API Key Repository
 处理 AI API Key 数据访问 / Handles AI API key data access.
 """
 
-from sqlalchemy import and_, select
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import timezone
+
+from anyio import fail_after
+from sqlalchemy import and_, select, update
 
 from app.core.base_repository import BaseRepository
 from app.enums.common import ResourceScopeEnum
@@ -27,6 +32,48 @@ class ProviderApiKeyRepository(BaseRepository[ProviderApiKey]):
     """
 
     model = ProviderApiKey
+
+    @asynccontextmanager
+    async def admit(self, key: ProviderApiKey) -> AsyncIterator[bool]:
+        """Keep a capped key locked until settlement. Roll back failed attempts
+        to a savepoint before retrying another key. Uncapped calls may overlap.
+        """
+        stmt = select(ProviderApiKey.id, ProviderApiKey.expires_at).where(
+            ProviderApiKey.id == key.id,
+            ProviderApiKey.provider_id == key.provider_id,
+            ProviderApiKey.owner_tenant_id == key.owner_tenant_id,
+            ProviderApiKey.scope == key.scope,
+            ProviderApiKey.encrypted_key == key.encrypted_key,
+            ProviderApiKey.is_active.is_(True),
+            ProviderApiKey.is_deleted.is_(False),
+        )
+        limited = key.usage_limit is not None
+        if limited:
+            stmt = stmt.where(
+                ProviderApiKey.usage_count < ProviderApiKey.usage_limit,
+            ).with_for_update()
+        else:
+            stmt = stmt.where(ProviderApiKey.usage_limit.is_(None))
+        savepoint = await self.db.begin_nested() if limited else None
+        try:
+            row = (await self.db.execute(stmt)).first()
+            expires = row.expires_at if row else None
+            if expires is not None and expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            yield row is not None and (expires is None or expires > aware_utc_now())
+        except BaseException:
+            if savepoint:
+                with fail_after(10, shield=True):
+                    await savepoint.rollback()
+            raise
+        else:
+            if savepoint:
+                with fail_after(10, shield=True):
+                    await savepoint.commit()
+
+    async def record_successful_usage(self, key: ProviderApiKey) -> None:
+        """Increment atomically in the gateway transaction, never commit it here."""
+        await self._increment(key.id, 1)
 
     async def get_available_key(
         self, provider_id: int, tenant_id: int | None = None
@@ -250,11 +297,20 @@ class ProviderApiKeyRepository(BaseRepository[ProviderApiKey]):
             key_id: API Key ID
             increment: 增量
         """
-        key = await self.get_by_id(key_id)
-        if key:
-            key.usage_count += increment
-            key.last_used_at = aware_utc_now()
-            await self.db.commit()
+        await self._increment(key_id, increment)
+        await self.db.commit()
+
+    async def _increment(self, key_id: int, increment: int) -> None:
+        stmt = (
+            update(ProviderApiKey)
+            .where(ProviderApiKey.id == key_id)
+            .values(
+                usage_count=ProviderApiKey.usage_count + increment,
+                last_used_at=aware_utc_now(),
+            )
+            .execution_options(synchronize_session="fetch")
+        )
+        await self.db.execute(stmt)
 
 
 __all__ = [

@@ -25,6 +25,7 @@ from app.ai.adapters import AdapterRegistry
 from app.ai.adapters.openai_adapter import OpenAIAdapter
 from app.ai.business_vision import BusinessVisionService
 from app.ai.exceptions import ProviderError
+from app.ai.usage_recorder_context import UsageMeteringContext
 from app.ai.usage_recorder_core import UsageRecorder
 from app.exceptions import AuthorizationException
 from app.models.ai import AIModel, AIProvider, ProviderApiKey
@@ -204,7 +205,9 @@ async def test_only_gateway_transaction_commits_and_redacted_audit_reaches_queue
         lambda self: "tenant-test" if self.id == 2 else "wrong",
     )
     monkeypatch.setattr(
-        UsageRecorder, "check_rate_and_quota", AsyncMock(return_value=object())
+        UsageRecorder,
+        "check_rate_and_quota",
+        AsyncMock(return_value=UsageMeteringContext()),
     )
     monkeypatch.setattr(UsageRecorder, "record_usage_and_adjust", AsyncMock())
     seen = []
@@ -320,3 +323,152 @@ async def test_preflight_reuses_checked_out_connection_and_keeps_local_edits(ses
             event.remove(engine, "checkout", checked_out)
         await caller.rollback()
         assert await caller.scalar(select(Tenant.name).where(Tenant.id == 7)) == "One"
+
+
+@pytest.mark.parametrize("limit, expected", [(1, 1), (None, 2)])
+@pytest.mark.parametrize("scope", ["global_shared", "selected_tenants"])
+async def test_shared_quota_across_vision_and_regular_chat(
+    sessions, monkeypatch, limit, expected, scope
+):
+    """Behavioral. Real competing SQL transactions and SDK requests, no model evaluation."""
+    import asyncio
+
+    from app.ai.gateway import AIGateway
+    from app.ai.types import ChatMessage
+    from app.tasks.ai import log_ai_call_task
+
+    async with sessions.begin() as db:
+        key = await db.get(ProviderApiKey, 2)
+        key.usage_limit = limit
+        key.scope = scope
+        if scope == "global_shared":
+            key.owner_tenant_id = None
+    monkeypatch.setattr(log_ai_call_task, "delay", Mock())
+    monkeypatch.setattr(
+        AdapterRegistry, "_adapters", {"openai_compatible": OpenAIAdapter}
+    )
+    monkeypatch.setattr(ProviderApiKey, "decrypt_key", lambda _self: "offline")
+    monkeypatch.setattr(
+        UsageRecorder,
+        "check_rate_and_quota",
+        AsyncMock(return_value=UsageMeteringContext()),
+    )
+    monkeypatch.setattr(UsageRecorder, "record_usage_and_adjust", AsyncMock())
+    first, both = asyncio.Event(), asyncio.Event()
+    requests = []
+
+    async def receive(request):
+        requests.append(request.url.path)
+        first.set()
+        if len(requests) == 2:
+            both.set()
+        try:
+            await asyncio.wait_for(both.wait(), timeout=1.0)
+        except TimeoutError:
+            assert limit == 1
+        return httpx.Response(
+            200,
+            json={
+                "id": "offline",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "vision",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 3,
+                    "total_tokens": 15,
+                },
+            },
+        )
+
+    raw = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(raw, format="JPEG")
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(receive)) as http,
+        sessions() as company,
+        sessions() as other,
+    ):
+        client = AsyncOpenAI(
+            api_key="offline",
+            base_url="https://vision.example.test/v1",
+            http_client=http,
+        )
+        monkeypatch.setattr(
+            "app.ai.adapters.openai_adapter.build_openai_client", lambda **_kw: client
+        )
+        ordinary = asyncio.create_task(
+            AIGateway(other).chat(
+                provider_code="provider",
+                model="vision",
+                tenant_id=8 if scope == "global_shared" else 7,
+                messages=[ChatMessage(role="user", content="ping")],
+                cache_enabled=False,
+                allow_failover=False,
+            )
+        )
+        try:
+            await asyncio.wait_for(first.wait(), timeout=3)
+            vision = BusinessVisionService(company, 7).analyze(
+                model_id=13,
+                image_bytes=raw.getvalue(),
+                mime_type="image/jpeg",
+                prompt="fixture",
+            )
+            if limit:
+                with pytest.raises(ProviderError):
+                    await vision
+            else:
+                await vision
+        finally:
+            await ordinary
+    assert requests == ["/v1/chat/completions"] * expected
+    async with sessions() as check:
+        assert (await check.get(ProviderApiKey, 2)).usage_count == expected
+
+
+@pytest.mark.parametrize(
+    "change", [{"usage_limit": 0}, {"is_active": False}, {"scope": "admin_only"}]
+)
+async def test_stale_key_must_not_pass_admission(sessions, change):
+    from app.repositories.ai.api_key_repository import ProviderApiKeyRepository
+
+    async with sessions() as consumer:
+        stale = await consumer.get(ProviderApiKey, 2)
+        async with sessions.begin() as admin:
+            current = await admin.get(ProviderApiKey, 2)
+            for name, value in change.items():
+                setattr(current, name, value)
+        async with ProviderApiKeyRepository(consumer).admit(stale) as allowed:
+            assert allowed is False
+
+
+async def test_cancelled_attempt_releases_slot_and_success_needs_commit(sessions):
+    import asyncio
+
+    from app.repositories.ai.api_key_repository import ProviderApiKeyRepository
+
+    async with sessions.begin() as db:
+        (await db.get(ProviderApiKey, 2)).usage_limit = 1
+    async with sessions() as failed, sessions() as successful:
+        first = await failed.get(ProviderApiKey, 2)
+        with pytest.raises(asyncio.CancelledError):
+            async with ProviderApiKeyRepository(failed).admit(first) as allowed:
+                assert allowed
+                raise asyncio.CancelledError()
+        second = await successful.get(ProviderApiKey, 2)
+        repo = ProviderApiKeyRepository(successful)
+        async with asyncio.timeout(3), repo.admit(second) as allowed:
+            assert allowed
+            await repo.record_successful_usage(second)
+        async with sessions() as observer:
+            assert (await observer.get(ProviderApiKey, 2)).usage_count == 0
+        await successful.commit()
+        async with sessions() as observer:
+            assert (await observer.get(ProviderApiKey, 2)).usage_count == 1

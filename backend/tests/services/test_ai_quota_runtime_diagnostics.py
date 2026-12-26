@@ -334,6 +334,7 @@ async def test_usage_recorder_adjusts_tpm_when_estimate_is_zero(mock_db):
         estimated_tokens=0,
         actual_tokens=42,
         request_minute_key=123,
+        reservation=None,
     )
 
 

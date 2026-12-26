@@ -152,16 +152,17 @@ class UsageRecorder:
                 estimated_tokens=estimated_tokens,
                 request_stat_date=metering_context.request_stat_date,
             )
-        except QuotaExceeded as e:
+        except BaseException as e:
             await RateLimiter.rollback_precharge(
                 reservation=rate_limit_reservation,
                 estimated_tokens=estimated_tokens,
             )
-            logger.warning(
-                "Quota blocked: tenant={} error={}",
-                tenant_id,
-                str(e),
-            )
+            if isinstance(e, QuotaExceeded):
+                logger.warning(
+                    "Quota blocked: tenant={} error={}",
+                    tenant_id,
+                    str(e),
+                )
             raise
 
         return dataclasses.replace(
@@ -194,13 +195,22 @@ class UsageRecorder:
         )
 
         if estimated_input > 0 or total_tokens > 0:
-            await RateLimiter.adjust_tpm_after_response(
-                tenant_id=tenant_id,
-                model_id=model_id,
-                estimated_tokens=estimated_input,
-                actual_tokens=total_tokens,
-                request_minute_key=context.request_minute_key,
-            )
+            try:
+                await RateLimiter.adjust_tpm_after_response(
+                    tenant_id=tenant_id,
+                    model_id=model_id,
+                    estimated_tokens=estimated_input,
+                    actual_tokens=total_tokens,
+                    request_minute_key=context.request_minute_key,
+                    reservation=context.rate_limit_reservation,
+                )
+            except Exception as exc:
+                logger.error(
+                    "TPM response adjustment failed after provider success: tenant={} model={} error_type={}",
+                    tenant_id,
+                    model_id,
+                    type(exc).__name__,
+                )
 
         await self.quota_manager.adjust_usage(
             tenant_id=tenant_id,

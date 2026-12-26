@@ -84,8 +84,8 @@ class RetryService:
         retry_limit = MAX_RETRIES if max_retries is None else max(0, int(max_retries))
 
         for attempt in range(retry_limit + 1):
+            extra = dict(adapter_extra or {})
             try:
-                extra = dict(adapter_extra or {})
                 adapter = AdapterRegistry.create_adapter(
                     provider_type=provider.type,
                     api_key=current_key.decrypt_key(),
@@ -102,13 +102,20 @@ class RetryService:
                     log_key,
                 )
 
-                if extra.get("internal_redact_content"):
-                    from app.ai.business_vision_policy import private_sdk_logging
+                async with self._api_key_repo.admit(current_key) as admitted:
+                    if not admitted:
+                        raise ProviderError(
+                            message=_("ai.request_failed"),
+                            provider_code=provider.code,
+                            model_code=model,
+                        )
+                    if extra.get("internal_redact_content"):
+                        from app.ai.business_vision_policy import private_sdk_logging
 
-                    with private_sdk_logging():
+                        with private_sdk_logging():
+                            response = await call_fn(adapter)
+                    else:
                         response = await call_fn(adapter)
-                else:
-                    response = await call_fn(adapter)
 
                 if attempt > 0:
                     logger.info(
