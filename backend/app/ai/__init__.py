@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         ProviderTimeoutError,
         is_retryable,
     )
+    from app.ai.business_vision import BusinessVisionService, VisionModelOption
     from app.ai.gateway import AIGateway
     from app.ai.runtime import (
         ProtocolExecutionPlan,
@@ -74,6 +75,8 @@ _EXPORT_MAP = {
     "ProviderTimeoutError": "app.ai.exceptions",
     "is_retryable": "app.ai.exceptions",
     "AIGateway": "app.ai.gateway",
+    "BusinessVisionService": "app.ai.business_vision",
+    "VisionModelOption": "app.ai.business_vision",
     "ProtocolExecutionPlan": "app.ai.runtime",
     "TurnCommand": "app.ai.runtime",
     "TurnExecutionResult": "app.ai.runtime",
@@ -112,6 +115,8 @@ __all__ = [
     "BaseAdapter",
     "AdapterRegistry",
     "AIGateway",
+    "BusinessVisionService",
+    "VisionModelOption",
     "AIGatewayError",
     "ProviderError",
     "ProviderRateLimitError",

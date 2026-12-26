@@ -48,6 +48,10 @@ async def execute_chat(
     routed_model_id: int | None = None,
     route_reason: str | None = None,
     call_type: str = CallTypeEnum.MAIN_CHAT.value,
+    cache_enabled: bool = True,
+    allow_failover: bool = True,
+    redact_call_content: bool = False,
+    call_log_metadata: dict[str, Any] | None = None,
     adapter_registry: Any,
     token_counter: Any,
     cost_calculator: Any,
@@ -76,7 +80,7 @@ async def execute_chat(
         billing_context=billing_context,
     )
 
-    use_cache = temperature == 0 and not stream
+    use_cache = cache_enabled and temperature == 0 and not stream
     cache_key = None
 
     if use_cache:
@@ -151,13 +155,17 @@ async def execute_chat(
             model_id=model_id,
             error=original_error,
         )
-        fallback_model = await gateway.failover.get_fallback_model(
-            model_id,
-            **build_gateway_fallback_requirements(
-                messages=messages,
-                tools=tools,
-                estimated_input=estimated_input,
-            ),
+        fallback_model = (
+            await gateway.failover.get_fallback_model(
+                model_id,
+                **build_gateway_fallback_requirements(
+                    messages=messages,
+                    tools=tools,
+                    estimated_input=estimated_input,
+                ),
+            )
+            if allow_failover
+            else None
         )
         if not fallback_model:
             await gateway.usage_recorder.log_call_failure(
@@ -196,6 +204,8 @@ async def execute_chat(
                 routed_model_id=routed_model_id,
                 route_reason=route_reason,
                 call_type=call_type,
+                redact_content=redact_call_content,
+                safe_metadata=call_log_metadata,
             )
             raise
 
@@ -283,6 +293,8 @@ async def execute_chat(
                 routed_model_id=routed_model_id,
                 route_reason=route_reason,
                 call_type=call_type,
+                redact_content=redact_call_content,
+                safe_metadata=call_log_metadata,
             )
             raise original_error from None
 
@@ -329,20 +341,33 @@ async def execute_chat(
     if should_record_call_log:
         try:
             assert tenant_id is not None
-            request_data = GatewayCallLogBridge.build_request_log_data(
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                top_p=top_p,
-                tools=tools,
-                tool_choice=tool_choice,
-                all_tool_names=all_tool_names,
-                retry_count=retry_count,
-                tool_use_policy_family=tool_use_policy_family,
-                tool_use_policy_mode=tool_use_policy_mode,
-                allowed_tool_names=allowed_tool_names,
-                breach_retry_result=breach_retry_result,
-            )
+            if redact_call_content:
+                request_data = {
+                    "internal": True,
+                    "call_type": call_type,
+                    **(call_log_metadata or {}),
+                }
+                response_data = {
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "total_tokens": total_tokens,
+                }
+            else:
+                request_data = GatewayCallLogBridge.build_request_log_data(
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    top_p=top_p,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    all_tool_names=all_tool_names,
+                    retry_count=retry_count,
+                    tool_use_policy_family=tool_use_policy_family,
+                    tool_use_policy_mode=tool_use_policy_mode,
+                    allowed_tool_names=allowed_tool_names,
+                    breach_retry_result=breach_retry_result,
+                )
+                response_data = usage_recorder_cls.serialize_response(response)
 
             await gateway.usage_recorder.call_log_service.log_call_async(
                 tenant_id=tenant_id,
@@ -350,7 +375,7 @@ async def execute_chat(
                 provider_id=provider.id,
                 request_type=RequestTypeEnum.CHAT.value,
                 request_data=request_data,
-                response_data=usage_recorder_cls.serialize_response(response),
+                response_data=response_data,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 total_tokens=total_tokens,

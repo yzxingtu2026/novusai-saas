@@ -243,6 +243,8 @@ class UsageRecorder:
         context_sources: list[dict[str, Any]] | None = None,
         metering_context: UsageMeteringContext | None = None,
         call_type: str = CallTypeEnum.MAIN_CHAT.value,
+        redact_content: bool = False,
+        safe_metadata: dict[str, Any] | None = None,
     ) -> None:
         """
         记录失败调用日志到 DB（用于审计追踪）/ Log failed call to DB (for audit trail).
@@ -254,22 +256,30 @@ class UsageRecorder:
         try:
             assert tenant_id is not None
             latency_ms = self._elapsed_milliseconds(start_time)
-            request_data = {
-                "messages": messages_to_dicts(messages),
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "top_p": top_p,
-                "tools": tools,
-                "tool_choice": tool_choice,
-                "runtime_identity": get_runtime_identity_tag(),
-                "selected_tool_names": selected_tool_names or [],
-                "all_tool_names": all_tool_names or selected_tool_names or [],
-                "tool_use_policy": {
-                    "family": tool_use_policy_family or "none",
-                    "mode": tool_use_policy_mode or ("auto" if tools else "none"),
-                    "allowed_tool_names": allowed_tool_names or [],
-                },
-            }
+            request_data = (
+                {
+                    "internal": True,
+                    "call_type": call_type,
+                    **(safe_metadata or {}),
+                }
+                if redact_content
+                else {
+                    "messages": messages_to_dicts(messages),
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "top_p": top_p,
+                    "tools": tools,
+                    "tool_choice": tool_choice,
+                    "runtime_identity": get_runtime_identity_tag(),
+                    "selected_tool_names": selected_tool_names or [],
+                    "all_tool_names": all_tool_names or selected_tool_names or [],
+                    "tool_use_policy": {
+                        "family": tool_use_policy_family or "none",
+                        "mode": tool_use_policy_mode or ("auto" if tools else "none"),
+                        "allowed_tool_names": allowed_tool_names or [],
+                    },
+                }
+            )
             if breach_retry_result:
                 request_data["breach_retry_result"] = breach_retry_result
             request_data = self._inject_turn_diagnostics(
@@ -303,14 +313,20 @@ class UsageRecorder:
                 provider_id=provider.id,
                 request_type=request_type,
                 request_data=request_data,
-                response_data={"error": str(error)},
+                response_data=(
+                    {"status": "failed", "error_type": type(error).__name__}
+                    if redact_content
+                    else {"error": str(error)}
+                ),
                 input_tokens=0,
                 output_tokens=0,
                 total_tokens=0,
                 cost=0,
                 latency_ms=latency_ms,
                 status=CallStatusEnum.FAILED.value,
-                error_message=str(error),
+                error_message=(
+                    "AI internal call failed" if redact_content else str(error)
+                ),
                 user_id=user_id,
                 user_type=self._resolve_call_user_type(tenant_id, user_type),
                 agent_id=agent_id,

@@ -110,6 +110,10 @@ class AIGateway(GatewayFacadeMixin):
         routed_model_id: int | None = None,
         route_reason: str | None = None,
         call_type: str = CallTypeEnum.MAIN_CHAT.value,
+        cache_enabled: bool = True,
+        allow_failover: bool = True,
+        redact_call_content: bool = False,
+        call_log_metadata: dict | None = None,
         **kwargs,
     ) -> ChatResponse:
         """
@@ -166,6 +170,10 @@ class AIGateway(GatewayFacadeMixin):
             routed_model_id=routed_model_id,
             route_reason=route_reason,
             call_type=call_type,
+            cache_enabled=cache_enabled,
+            allow_failover=allow_failover,
+            redact_call_content=redact_call_content,
+            call_log_metadata=call_log_metadata,
             adapter_registry=AdapterRegistry,
             token_counter=TokenCounter,
             cost_calculator=CostCalculator,
