@@ -105,6 +105,8 @@ async def execute_chat_via_chat_completions(
 
         validate_wire_image(request_params, messages, responses=False)
         client_max_retries = 0
+        # Keep final wire fields server-controlled even on non-DashScope endpoints.
+        request_params.pop("extra_body", None)
         if _is_dashscope_vision_flash(
             effective_model,
             getattr(adapter, "base_url", getattr(adapter.client, "base_url", None)),
