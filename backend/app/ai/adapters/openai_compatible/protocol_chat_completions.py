@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import date
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from openai import APIError
 
@@ -21,6 +24,43 @@ from app.core.i18n import _
 from app.core.logging import LogManager
 
 logger = LogManager.get_logger("ai")
+
+_QWEN_FLASH_MODEL = re.compile(r"qwen3\.5-flash(?:-\d{4}-\d{2}-\d{2})?\Z")
+_DASHSCOPE_WORKSPACE_HOST = re.compile(
+    r"llm-[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com\Z"
+)
+
+
+def _is_dashscope_vision_flash(model: str, base_url: Any) -> bool:
+    """Match only the supported Qwen Flash model and official DashScope URLs."""
+    match = _QWEN_FLASH_MODEL.fullmatch(model)
+    if not match:
+        return False
+    if model != "qwen3.5-flash":
+        try:
+            date.fromisoformat(model.removeprefix("qwen3.5-flash-"))
+        except ValueError:
+            return False
+    try:
+        parsed = urlsplit(str(base_url or ""))
+        # Accessing port also validates malformed/out-of-range port syntax.
+        port = parsed.port
+    except ValueError:
+        return False
+    if (
+        parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in ("/compatible-mode/v1", "/compatible-mode/v1/")
+    ):
+        return False
+    host = (parsed.hostname or "").lower()
+    return host == "dashscope.aliyuncs.com" or bool(
+        _DASHSCOPE_WORKSPACE_HOST.fullmatch(host)
+    )
 
 
 class ChatCompletionsAdapterProtocol(Protocol):
@@ -65,6 +105,14 @@ async def execute_chat_via_chat_completions(
 
         validate_wire_image(request_params, messages, responses=False)
         client_max_retries = 0
+        # Keep final wire fields server-controlled even on non-DashScope endpoints.
+        request_params.pop("extra_body", None)
+        if _is_dashscope_vision_flash(
+            effective_model,
+            getattr(adapter, "base_url", getattr(adapter.client, "base_url", None)),
+        ):
+            # Caller/provider extras cannot override this server-controlled policy.
+            request_params["extra_body"] = {"enable_thinking": False}
     else:
         adapter._log_upstream_request(
             endpoint_path="chat/completions",
