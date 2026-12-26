@@ -5,7 +5,7 @@
 Provides tenant AI call log query endpoints (auto-filtered by tenant_id)
 """
 
-from fastapi import Query, Request
+from fastapi import Request
 
 from app.core.base_controller import TenantController
 from app.core.base_schema import PageResponse
@@ -98,32 +98,6 @@ class TenantAICallLogController(TenantController):
                 ),
                 message=_("common.success"),
             )
-
-        @router.get("/root-cause", summary="获取视觉任务根因诊断")
-        @action_read("action.ai_tenant_call_log.detail")
-        async def get_root_cause(
-            request: Request,
-            db: DbSession,
-            tenant_admin: ActiveTenantAdmin,
-            call_log_id: int = Query(..., description="调用日志 ID"),
-        ):
-            """Return diagnostics only after checking the tenant-owned call log."""
-            _ = request
-            repo = AICallLogRepository(db)
-            log = await repo.get_by_id(call_log_id)
-            if not log:
-                raise NotFoundException(message=_("ai.error.call_log_not_found"))
-            if log.billing_tenant_id != tenant_admin.tenant_id:
-                raise AuthorizationException(message=_("common.forbidden"))
-            from app.services.ai.runtime_diagnostics_service import (
-                RuntimeDiagnosticsService,
-            )
-
-            report = await RuntimeDiagnosticsService(db).build_root_cause(
-                scope="tenant",
-                call_log_id=call_log_id,
-            )
-            return success(data=report, message=_("common.success"))
 
         @router.get("/{log_id}", summary="获取调用日志详情")
         @action_read("action.ai_tenant_call_log.detail")

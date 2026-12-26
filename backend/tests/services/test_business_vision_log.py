@@ -111,7 +111,7 @@ async def test_invalid_output_preserves_real_usage_and_verified_automatic_actor(
         "usage_known": True,
         "usage_mode": "actual",
     }
-    assert float(payload["cost"]) == 0.000021 and payload["total_tokens"] == 510
+    assert payload["cost"] == 0.000021 and payload["total_tokens"] == 510
     assert (
         RuntimeDiagnosticsService._build_business_vision_root_cause(item)["cause_code"]
         == "business_vision_invalid_response"
@@ -145,3 +145,18 @@ async def test_vision_audit_does_not_inject_conversation_diagnostics():
     assert "CustomUnsafe" not in str(
         RuntimeDiagnosticsService._build_business_vision_root_cause(item)
     )
+
+
+@pytest.mark.parametrize("different", ["snapshot", "billing", "actor"])
+async def test_mismatched_actor_cannot_appear_as_a_verified_caller(different):
+    item = row()
+    item.billing_tenant_id = 6 if different == "billing" else 5
+    item.actor_user_id = 30
+    item.user_id = 31 if different == "actor" else 30
+    item.request_metadata["caller_snapshot"] = {
+        "user_id": 31 if different == "snapshot" else 30,
+        "username": "wrong-actor",
+        "user_type": "tenant_admin",
+    }
+    payload = await present(item)
+    assert payload["caller_id"] is None and "wrong-actor" not in str(payload)

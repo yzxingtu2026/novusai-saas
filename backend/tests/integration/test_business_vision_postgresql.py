@@ -291,7 +291,8 @@ async def test_only_gateway_transaction_commits_and_redacted_audit_reaches_queue
         queued = queue.call_args.kwargs
         assert queued["call_type"] == "internal_tool"
         assert queued["request_data"]["task"] == "business_vision"
-        assert queued["total_tokens"] == (0 if error else 15)
+        assert queued["total_tokens"] == (None if error else 15)
+        assert queued["billing_context"]["billing_tenant_id"] == queued["tenant_id"]
         for forbidden in (
             "business-secret",
             "private-result",

@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from app.ai.business_vision_policy import is_business_vision_log_metadata
 from app.core.identity import resolve_identity_display_role_name
+from app.core.vision_audit import vision_details
 from app.models.ai import AICallLog
 from app.models.ai.agent import Agent
 from app.models.ai.model import AIModel
@@ -45,7 +45,7 @@ def _serialize_log(item: AICallLog) -> dict:
         "input_tokens": item.input_tokens,
         "output_tokens": item.output_tokens,
         "total_tokens": item.total_tokens,
-        "cost": float(item.cost) if item.cost is not None else None,
+        "cost": float(item.cost or 0),
         "latency_ms": item.latency_ms,
         "status": item.status,
         "error_message": item.error_message,
@@ -234,12 +234,14 @@ async def _load_tenant_admin_identity_map(
             .select_from(TenantAdmin)
             .join(
                 TenantAdminRole,
-                TenantAdminRole.id == TenantAdmin.role_id,
+                (TenantAdminRole.id == TenantAdmin.role_id)
+                & (TenantAdminRole.tenant_id == TenantAdmin.tenant_id),
                 isouter=True,
             )
             .join(
                 TenantOrgNode,
-                TenantOrgNode.id == TenantAdmin.org_node_id,
+                (TenantOrgNode.id == TenantAdmin.org_node_id)
+                & (TenantOrgNode.tenant_id == TenantAdmin.tenant_id),
                 isouter=True,
             )
             .where(
@@ -470,27 +472,25 @@ async def enrich_logs_to_dicts(
         metadata = (
             item.request_metadata if isinstance(item.request_metadata, dict) else {}
         )
-        is_business_vision = is_business_vision_log_metadata(metadata)
-        payload["activity_type"] = (
-            "business_vision" if is_business_vision else "conversation"
-        )
-        payload["is_business_vision"] = is_business_vision
-        response_metadata = (
-            metadata.get("response")
-            if isinstance(metadata.get("response"), dict)
-            else {}
-        )
-        payload["usage_mode"] = response_metadata.get("usage_mode")
-        payload["usage_known"] = (
-            all(
-                getattr(item, field, None) is not None
-                for field in ("input_tokens", "output_tokens", "total_tokens", "cost")
+
+        vision = vision_details(item)
+        if vision:
+            payload.update(
+                vision=vision,
+                is_business_vision=True,
+                activity_type="business_vision",
+                usage_known=vision["usage_known"],
+                usage_mode=vision["usage_mode"],
             )
-            and (
-                not is_business_vision
-                or response_metadata.get("usage_mode") != "estimated"
-            )
-        )
+            if not vision["usage_known"]:
+                payload.update(
+                    input_tokens=None, output_tokens=None, total_tokens=None, cost=None
+                )
+            else:
+                # Decimal can otherwise become a JSON string in Pydantic responses.
+                payload["cost"] = float(item.cost) if item.cost is not None else None
+            # The safe projection below replaces generic errors and raw chat payloads.
+            payload["error_message"] = None
 
         if include_tenant_names:
             effective_tenant_id = item.billing_tenant_id
@@ -538,8 +538,21 @@ async def enrich_logs_to_dicts(
             elif actor_type:
                 caller = actor_type_fallback_name(actor_type)
 
-            if is_business_vision and not caller_identity and not actor_id:
-                caller = "not_recorded"
+        if vision and (
+            type(actor_id) is not int
+            or actor_id <= 0
+            or actor_type != "tenant_admin"
+            or item.billing_tenant_id != item.tenant_id
+            or actor_id != (item.actor_user_id or item.user_id)
+            or (item.user_id is not None and item.user_id != actor_id)
+            or not caller_identity
+            or caller_identity.get("user_id") != actor_id
+        ):
+            # Older jobs have a role default but no verified user.
+            caller = actor_id = actor_type = caller_identity = None
+            payload.update(
+                user_type=None, actor_user_type=None, user_id=None, actor_user_id=None
+            )
 
         payload["caller_name"] = caller
         payload["caller_id"] = actor_id
@@ -589,7 +602,7 @@ async def enrich_logs_to_dicts(
             payload["routed_model_id"] = metadata.get("routed_model_id")
         if not payload.get("route_reason"):
             payload["route_reason"] = metadata.get("route_reason")
-        if include_payload:
+        if include_payload and not vision:
             payload["request_data"] = metadata.get("request")
             payload["response_data"] = metadata.get("response")
 

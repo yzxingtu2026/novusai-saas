@@ -8,6 +8,7 @@ from typing import Any
 
 from app.core.base_model import utc_now
 from app.core.response import serialize_datetime_for_api
+from app.core.vision_audit import is_vision_request
 from app.enums.ai import CallStatusEnum
 from app.services.ai.call_log_support import CallLogSupport
 from app.services.ai.conversation_diagnostics_projector_support import (
@@ -32,6 +33,8 @@ class CallLogProjectionMixin(CallLogSupport):
         sync_rescue: bool | None = None,
         should_record_call_log: bool | None = None,
     ) -> dict[str, Any]:
+        if is_vision_request(request_data):
+            return dict(request_data)
         payload = dict(request_data or {})
         normalized_turn_record = (
             cls._normalize_turn_record_payload(payload.get("turn_record")) or {}
@@ -170,6 +173,8 @@ class CallLogProjectionMixin(CallLogSupport):
         status: str,
         error_message: str | None,
     ) -> dict[str, Any]:
+        if is_vision_request(request_data):
+            return {}
         req = request_data if isinstance(request_data, dict) else {}
         rsp = response_data if isinstance(response_data, dict) else {}
 

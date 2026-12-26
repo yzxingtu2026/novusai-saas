@@ -139,25 +139,21 @@ async def execute_chat(
         kwargs = {"supports_vision": True, "_runtime_client_max_retries_override": 0}
     should_meter_usage = GatewayCallLogBridge.should_meter_usage(tenant_id)
     should_record_call_log = GatewayCallLogBridge.should_record_call_log(tenant_id)
-    default_call_user_type = GatewayCallLogBridge.resolve_call_user_type(
-        tenant_id, user_type
-    )
+    if redact_call_content:
+        # Vision identities have been checked by the business entrypoint.
+        # No actor is preferable to assigning an administrator to a system job.
+        call_user_type = "tenant_admin" if user_id else None
+        billing_context = {"access_channel": "tenant_admin"} if user_id else {}
+        agent_id = conversation_id = routed_model_id = route_reason = None
+    else:
+        call_user_type = GatewayCallLogBridge.resolve_call_user_type(
+            tenant_id, user_type
+        )
     resolved_billing_context = GatewayCallLogBridge.resolve_billing_context(
         tenant_id,
         user_id=user_id,
-        user_type=default_call_user_type,
+        user_type=call_user_type,
         billing_context=billing_context,
-    )
-    identity_unverified = bool(
-        redact_call_content
-        and resolved_billing_context.get("identity_unverified") is True
-    )
-    if identity_unverified:
-        resolved_billing_context["actor_user_type"] = None
-    call_user_type = (
-        None
-        if identity_unverified
-        else default_call_user_type
     )
 
     use_cache = cache_enabled and temperature == 0 and not stream
@@ -278,14 +274,7 @@ async def execute_chat(
                     billing_context=resolved_billing_context,
                     call_type=call_type,
                     redact_content=True,
-                    safe_metadata={
-                        **(call_log_metadata or {}),
-                        **(
-                            {"interrupted": True}
-                            if isinstance(original_error, asyncio.CancelledError)
-                            else {}
-                        ),
-                    },
+                    safe_metadata=call_log_metadata,
                 )
                 await gateway.db.commit()
             raise

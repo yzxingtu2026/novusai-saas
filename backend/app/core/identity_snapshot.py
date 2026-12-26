@@ -187,12 +187,14 @@ async def load_identity_snapshot(
                 .select_from(TenantAdmin)
                 .join(
                     TenantAdminRole,
-                    TenantAdminRole.id == TenantAdmin.role_id,
+                    (TenantAdminRole.id == TenantAdmin.role_id)
+                    & (TenantAdminRole.tenant_id == TenantAdmin.tenant_id),
                     isouter=True,
                 )
                 .join(
                     TenantOrgNode,
-                    TenantOrgNode.id == TenantAdmin.org_node_id,
+                    (TenantOrgNode.id == TenantAdmin.org_node_id)
+                    & (TenantOrgNode.tenant_id == TenantAdmin.tenant_id),
                     isouter=True,
                 )
                 .where(*filters)

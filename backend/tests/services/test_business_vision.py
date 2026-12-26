@@ -243,7 +243,7 @@ async def test_failure_audit_redacts_prompt_and_image():
     assert "secret prompt" not in str(kwargs)
     assert "provider saw" not in str(kwargs)
     assert kwargs["request_data"]["image_bytes"] == 123
-    assert kwargs["billing_context"] == {}
+    assert kwargs["billing_context"] == {"billing_tenant_id": 7}
     assert kwargs["input_tokens"] is None
     assert kwargs["cost"] is None
 
@@ -268,6 +268,7 @@ def test_job_context_accepts_only_complete_valid_pairs(job_id, trigger):
         (0, "manual"),
         (True, "manual"),
         (1, "scheduled"),
+        (1, []),
     ],
 )
 def test_job_context_rejects_partial_or_invalid_pairs(job_id, trigger):
@@ -276,7 +277,9 @@ def test_job_context_rejects_partial_or_invalid_pairs(job_id, trigger):
 
 
 @pytest.mark.asyncio
-async def test_verified_tenant_admin_identity_is_resolved_from_permission_context(service):
+async def test_verified_tenant_admin_identity_is_resolved_from_permission_context(
+    service,
+):
     service.db.get.return_value = SimpleNamespace(
         id=19, tenant_id=7, is_active=True, is_deleted=False
     )
@@ -288,10 +291,7 @@ async def test_verified_tenant_admin_identity_is_resolved_from_permission_contex
         }
     )
     try:
-        assert await service._resolve_verified_identity() == {
-            "id": 19,
-            "type": "tenant_admin",
-        }
+        assert await service._resolve_verified_identity() == 19
     finally:
         data_permission_ctx.reset(token)
 
@@ -638,7 +638,9 @@ async def test_isolated_openai_sdk_wire_and_redaction(
         event["request_data"]["task"] == "business_vision"
         and event["request_data"]["image_mime"] == "image/png"
     )
-    assert event["total_tokens"] == usage["total_tokens"]
+    assert event["total_tokens"] == (usage["total_tokens"] if case == "ok" else None)
+    assert event["user_type"] is None and event["user_id"] is None
+    assert event["billing_context"]["billing_tenant_id"] == 7
     if case == "ok":
         assert event["response_data"]["usage_mode"] == "actual"
     for private in (
