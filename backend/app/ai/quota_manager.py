@@ -4,6 +4,8 @@ AI call quota manager / AI 调用配额管理器
 
 from datetime import date
 
+from anyio import fail_after
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -126,14 +128,22 @@ class QuotaManager:
                         )
 
                 metering_items.append(metering_item)
-        except Exception:
+        except BaseException:
             if precharged_items:
-                await self._rollback_precharged_items(
-                    tenant_id=tenant_id,
-                    estimated_tokens=estimated_tokens,
-                    items=precharged_items,
-                    stat_date=stat_date,
-                )
+                try:
+                    with fail_after(10, shield=True):
+                        await self._rollback_precharged_items(
+                            tenant_id=tenant_id,
+                            estimated_tokens=estimated_tokens,
+                            items=precharged_items,
+                            stat_date=stat_date,
+                        )
+                except BaseException as rollback_error:
+                    logger.error(
+                        "Quota precharge rollback failed: tenant={} error_type={}",
+                        tenant_id,
+                        type(rollback_error).__name__,
+                    )
             raise
 
         return QuotaCheckResult(items=tuple(metering_items))

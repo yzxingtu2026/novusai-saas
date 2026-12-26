@@ -1,0 +1,121 @@
+"""Isolated regression coverage for Issue #265 settlement paths."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+
+
+@pytest.mark.asyncio
+async def test_second_hard_quota_cancellation_rolls_back_first_precharge(mock_db):
+    from app.ai.quota_manager import QuotaManager
+
+    manager = QuotaManager(mock_db)
+    rules = [
+        SimpleNamespace(
+            id=1, model_id=4, period="daily", quota_type="hard", limit=500
+        ),
+        SimpleNamespace(
+            id=2, model_id=4, period="monthly", quota_type="hard", limit=900
+        ),
+    ]
+    check_usage = AsyncMock(side_effect=[-1, asyncio.CancelledError()])
+
+    with (
+        patch.object(
+            manager, "_get_effective_quotas", new=AsyncMock(return_value=rules)
+        ),
+        patch(
+            "app.ai.quota_manager.UsageTracker.check_and_record_usage",
+            new=check_usage,
+        ),
+        patch(
+            "app.ai.quota_manager.UsageTracker.adjust_usage_for_period",
+            new=AsyncMock(),
+        ) as rollback,
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await manager.check_quota(
+            tenant_id=7,
+            model_id=4,
+            estimated_tokens=150,
+            request_stat_date=date(2026, 12, 26),
+        )
+
+    rollback.assert_awaited_once_with(
+        tenant_id=7,
+        model_id=4,
+        estimated_tokens=150,
+        actual_tokens=0,
+        period="daily",
+        stat_date=date(2026, 12, 26),
+    )
+
+
+@pytest.mark.asyncio
+async def test_tpm_adjustment_failure_does_not_skip_quota_settlement(mock_db):
+    from app.ai.quota_models import QuotaCheckResult
+    from app.ai.usage_recorder_context import UsageMeteringContext
+    from app.ai.usage_recorder_core import UsageRecorder
+
+    recorder = UsageRecorder(mock_db)
+    recorder.quota_manager.adjust_usage = AsyncMock()
+    context = UsageMeteringContext(
+        request_minute_key=123,
+        request_stat_date=date(2026, 12, 26),
+        quota_check=QuotaCheckResult(),
+    )
+    with patch(
+        "app.ai.usage_recorder_core.RateLimiter.adjust_tpm_after_response",
+        new=AsyncMock(side_effect=RuntimeError("redis unavailable")),
+    ) as adjust_tpm:
+        await recorder.record_usage_and_adjust(
+            tenant_id=7,
+            model_id=4,
+            request_type="chat",
+            input_tokens=150,
+            output_tokens=87,
+            total_tokens=237,
+            cost=0,
+            estimated_input=150,
+            latency_ms=1,
+            metering_context=context,
+        )
+
+    adjust_tpm.assert_awaited_once()
+    recorder.quota_manager.adjust_usage.assert_awaited_once_with(
+        tenant_id=7,
+        model_id=4,
+        estimated_tokens=150,
+        actual_tokens=237,
+        quota_result=context.quota_check,
+        stat_date=date(2026, 12, 26),
+    )
+
+
+@pytest.mark.asyncio
+async def test_successful_key_usage_does_not_commit_callers_transaction():
+    from app.repositories.ai.api_key_repository import ProviderApiKeyRepository
+
+    db = Mock()
+    db.execute = AsyncMock()
+    db.commit = AsyncMock()
+    repository = ProviderApiKeyRepository(db)
+
+    await repository.record_successful_usage(SimpleNamespace(id=19))
+
+    db.execute.assert_awaited_once()
+    db.commit.assert_not_awaited()
+
+
+def test_invalid_business_vision_response_has_specific_provider_error_type():
+    from app.ai.exceptions import BusinessVisionInvalidResponse, ProviderError
+
+    error = BusinessVisionInvalidResponse()
+
+    assert isinstance(error, ProviderError)
+    assert error.error_code == "business_vision_invalid_response"

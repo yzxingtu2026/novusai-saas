@@ -304,7 +304,6 @@ class ProviderApiKeyRepository(BaseRepository[ProviderApiKey]):
             .execution_options(synchronize_session=False)
         )
         await self.db.execute(stmt)
-        await self.db.commit()
 
 
 __all__ = [

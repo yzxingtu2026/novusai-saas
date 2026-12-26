@@ -26,7 +26,7 @@ from app.ai.business_vision_policy import (
     valid_answer,
     vision_key,
 )
-from app.ai.exceptions import ProviderError
+from app.ai.exceptions import BusinessVisionInvalidResponse
 from app.ai.gateway import AIGateway
 from app.ai.types import ChatMessage, ChatResponse
 from app.core.data_permission import data_permission_ctx
@@ -211,7 +211,7 @@ class BusinessVisionService:
         )
 
         if not valid_answer(response):
-            raise ProviderError()
+            raise BusinessVisionInvalidResponse()
         return ChatResponse(
             message=ChatMessage(role="assistant", content=response.message.content),
             input_tokens=response.input_tokens,

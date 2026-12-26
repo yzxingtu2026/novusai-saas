@@ -83,6 +83,12 @@ class ProviderError(AIGatewayError):
     status_code = 502
 
 
+class BusinessVisionInvalidResponse(ProviderError):
+    """A successful provider response violated the business vision protocol."""
+
+    error_code = "business_vision_invalid_response"
+
+
 class ProviderRateLimitError(AIGatewayError):
     """
     Provider rate limit error / 供应商速率限制错误
@@ -450,6 +456,7 @@ __all__ = [
     # Exception classes / 异常类
     "AIGatewayError",
     "ProviderError",
+    "BusinessVisionInvalidResponse",
     "ProviderRateLimitError",
     "ProviderAuthError",
     "ModelNotFoundError",

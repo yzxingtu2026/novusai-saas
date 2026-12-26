@@ -197,14 +197,22 @@ class UsageRecorder:
         )
 
         if estimated_input > 0 or total_tokens > 0:
-            await RateLimiter.adjust_tpm_after_response(
-                tenant_id=tenant_id,
-                model_id=model_id,
-                estimated_tokens=estimated_input,
-                actual_tokens=total_tokens,
-                request_minute_key=context.request_minute_key,
-                reservation=context.rate_limit_reservation,
-            )
+            try:
+                await RateLimiter.adjust_tpm_after_response(
+                    tenant_id=tenant_id,
+                    model_id=model_id,
+                    estimated_tokens=estimated_input,
+                    actual_tokens=total_tokens,
+                    request_minute_key=context.request_minute_key,
+                    reservation=context.rate_limit_reservation,
+                )
+            except Exception as exc:
+                logger.error(
+                    "TPM response adjustment failed after provider success: tenant={} model={} error_type={}",
+                    tenant_id,
+                    model_id,
+                    type(exc).__name__,
+                )
 
         await self.quota_manager.adjust_usage(
             tenant_id=tenant_id,
