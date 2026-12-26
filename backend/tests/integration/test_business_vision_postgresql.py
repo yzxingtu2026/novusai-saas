@@ -25,6 +25,7 @@ from app.ai.adapters import AdapterRegistry
 from app.ai.adapters.openai_adapter import OpenAIAdapter
 from app.ai.business_vision import BusinessVisionService
 from app.ai.exceptions import ProviderError
+from app.ai.usage_recorder_context import UsageMeteringContext
 from app.ai.usage_recorder_core import UsageRecorder
 from app.exceptions import AuthorizationException
 from app.models.ai import AIModel, AIProvider, ProviderApiKey
@@ -204,7 +205,9 @@ async def test_only_gateway_transaction_commits_and_redacted_audit_reaches_queue
         lambda self: "tenant-test" if self.id == 2 else "wrong",
     )
     monkeypatch.setattr(
-        UsageRecorder, "check_rate_and_quota", AsyncMock(return_value=object())
+        UsageRecorder,
+        "check_rate_and_quota",
+        AsyncMock(return_value=UsageMeteringContext()),
     )
     monkeypatch.setattr(UsageRecorder, "record_usage_and_adjust", AsyncMock())
     seen = []
@@ -332,7 +335,6 @@ async def test_shared_quota_across_vision_and_regular_chat(
 
     from app.ai.gateway import AIGateway
     from app.ai.types import ChatMessage
-    from app.ai.usage_recorder_context import UsageMeteringContext
     from app.tasks.ai import log_ai_call_task
 
     async with sessions.begin() as db:
@@ -345,7 +347,7 @@ async def test_shared_quota_across_vision_and_regular_chat(
     monkeypatch.setattr(
         AdapterRegistry, "_adapters", {"openai_compatible": OpenAIAdapter}
     )
-    monkeypatch.setattr(ProviderApiKey, "decrypt_key", lambda self: "offline")
+    monkeypatch.setattr(ProviderApiKey, "decrypt_key", lambda _self: "offline")
     monkeypatch.setattr(
         UsageRecorder,
         "check_rate_and_quota",
@@ -399,7 +401,7 @@ async def test_shared_quota_across_vision_and_regular_chat(
             http_client=http,
         )
         monkeypatch.setattr(
-            "app.ai.adapters.openai_adapter.build_openai_client", lambda **kw: client
+            "app.ai.adapters.openai_adapter.build_openai_client", lambda **_kw: client
         )
         ordinary = asyncio.create_task(
             AIGateway(other).chat(
@@ -429,3 +431,44 @@ async def test_shared_quota_across_vision_and_regular_chat(
     assert requests == ["/v1/chat/completions"] * expected
     async with sessions() as check:
         assert (await check.get(ProviderApiKey, 2)).usage_count == expected
+
+
+@pytest.mark.parametrize(
+    "change", [{"usage_limit": 0}, {"is_active": False}, {"scope": "admin_only"}]
+)
+async def test_stale_key_must_not_pass_admission(sessions, change):
+    from app.repositories.ai.api_key_repository import ProviderApiKeyRepository
+
+    async with sessions() as consumer:
+        stale = await consumer.get(ProviderApiKey, 2)
+        async with sessions.begin() as admin:
+            current = await admin.get(ProviderApiKey, 2)
+            for name, value in change.items():
+                setattr(current, name, value)
+        async with ProviderApiKeyRepository(consumer).admit(stale) as allowed:
+            assert allowed is False
+
+
+async def test_cancelled_attempt_releases_slot_and_success_needs_commit(sessions):
+    import asyncio
+
+    from app.repositories.ai.api_key_repository import ProviderApiKeyRepository
+
+    async with sessions.begin() as db:
+        (await db.get(ProviderApiKey, 2)).usage_limit = 1
+    async with sessions() as failed, sessions() as successful:
+        first = await failed.get(ProviderApiKey, 2)
+        with pytest.raises(asyncio.CancelledError):
+            async with ProviderApiKeyRepository(failed).admit(first) as allowed:
+                assert allowed
+                raise asyncio.CancelledError()
+        second = await successful.get(ProviderApiKey, 2)
+        repo = ProviderApiKeyRepository(successful)
+        async with asyncio.timeout(3), repo.admit(second) as allowed:
+            assert allowed
+            await repo.record_successful_usage(second)
+        async with sessions() as observer:
+            assert (await observer.get(ProviderApiKey, 2)).usage_count == 0
+        await successful.commit()
+        async with sessions() as observer:
+            assert (await observer.get(ProviderApiKey, 2)).usage_count == 1

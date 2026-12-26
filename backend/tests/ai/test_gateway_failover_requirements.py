@@ -197,6 +197,7 @@ async def test_chat_gateway_scrubs_forced_protocol_when_calling_fallback_model()
             side_effect=[(provider, api_key), (fallback_provider, fallback_api_key)]
         ),
         _get_model=AsyncMock(return_value=ai_model),
+        api_key_repo=SimpleNamespace(record_successful_usage=AsyncMock()),
         _execute_with_retry=execute_with_retry,
         _call_chat_adapter=AsyncMock(
             return_value=ChatResponse(

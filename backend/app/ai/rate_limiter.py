@@ -13,6 +13,8 @@ import os
 import time
 from dataclasses import dataclass
 
+from anyio import fail_after
+
 from app.core.i18n import _
 from app.core.logging import LogManager
 from app.core.redis import get_redis
@@ -135,11 +137,7 @@ class RateLimiter:
         tpm_key: str | None = None
 
         # RPM atomic check + record / RPM 原子检查+记录
-        if rpm_limit is not None and rpm_limit <= 0:
-            raise RateLimitExceeded(
-                _("ai.error.rpm_limit_exceeded").format(count=0, limit=rpm_limit)
-            )
-        if rpm_limit is not None:
+        if rpm_limit:
             rpm_key = f"{RateLimiter.PREFIX_RPM}{tenant_id}:{model_id}"
             window_start = current_time - RateLimiter.WINDOW_SIZE
             unique_member = f"{current_time}:{os.urandom(4).hex()}"
@@ -171,45 +169,44 @@ class RateLimiter:
             rpm_member = unique_member
 
         # TPM atomic pre-deduct + check / TPM 原子预扣减+检查
-        if tpm_limit is not None and tpm_limit <= 0:
-            if rpm_key and rpm_member:
-                await redis.zrem(rpm_key, rpm_member)
-            raise RateLimitExceeded(
-                _("ai.error.tpm_limit_exceeded").format(
-                    count=estimated_tokens, limit=tpm_limit
-                )
-            )
-        if tpm_limit is not None and estimated_tokens > 0:
+        if tpm_limit and estimated_tokens > 0:
             minute_key = current_time // 60
             prev_minute = minute_key - 1
             key_current = f"{RateLimiter.PREFIX_TPM}{tenant_id}:{model_id}:{minute_key}"
             key_prev = f"{RateLimiter.PREFIX_TPM}{tenant_id}:{model_id}:{prev_minute}"
 
-            result = await redis.eval(
-                RateLimiter._TPM_CHECK_AND_RECORD_LUA,
-                2,
-                key_current,
-                key_prev,
-                str(estimated_tokens),
-                str(tpm_limit),
-                str(expire_seconds),
-            )
-            if result >= 0:
-                tpm_count = int(result)
-                logger.warning(
-                    "TPM limit exceeded: tenant={} model={} count={} limit={}",
-                    tenant_id,
-                    model_id,
-                    tpm_count,
-                    tpm_limit,
+            try:
+                result = await redis.eval(
+                    RateLimiter._TPM_CHECK_AND_RECORD_LUA,
+                    2,
+                    key_current,
+                    key_prev,
+                    str(estimated_tokens),
+                    str(tpm_limit),
+                    str(expire_seconds),
                 )
-                if rpm_key and rpm_member:
-                    await redis.zrem(rpm_key, rpm_member)
-                raise RateLimitExceeded(
-                    _("ai.error.tpm_limit_exceeded").format(
-                        count=tpm_count, limit=tpm_limit
+                if result >= 0:
+                    tpm_count = int(result)
+                    logger.warning(
+                        "TPM limit exceeded: tenant={} model={} count={} limit={}",
+                        tenant_id,
+                        model_id,
+                        tpm_count,
+                        tpm_limit,
                     )
+                    raise RateLimitExceeded(
+                        _("ai.error.tpm_limit_exceeded").format(
+                            count=tpm_count, limit=tpm_limit
+                        )
+                    )
+            except BaseException:
+                await RateLimiter.rollback_precharge(
+                    reservation=RateLimitReservation(
+                        rpm_key=rpm_key, rpm_member=rpm_member
+                    ),
+                    estimated_tokens=estimated_tokens,
                 )
+                raise
             tpm_key = key_current
 
         return RateLimitReservation(
@@ -225,19 +222,22 @@ class RateLimiter:
         estimated_tokens: int,
     ) -> None:
         """Rollback RPM/TPM precharge when a later gate rejects the request."""
-        if reservation is None:
+        if not reservation or not (reservation.rpm_member or reservation.tpm_key):
             return
-
-        redis = await get_redis()
-        if reservation.rpm_key and reservation.rpm_member:
-            await redis.zrem(reservation.rpm_key, reservation.rpm_member)
-        if reservation.tpm_key and estimated_tokens > 0:
-            await redis.eval(
-                RateLimiter._TPM_ADJUST_LUA,
-                1,
-                reservation.tpm_key,
-                str(-estimated_tokens),
-            )
+        try:
+            with fail_after(5, shield=True):
+                redis = await get_redis()
+                if reservation.rpm_key and reservation.rpm_member:
+                    await redis.zrem(reservation.rpm_key, reservation.rpm_member)
+                if reservation.tpm_key and estimated_tokens > 0:
+                    await redis.eval(
+                        RateLimiter._TPM_ADJUST_LUA,
+                        1,
+                        reservation.tpm_key,
+                        str(-estimated_tokens),
+                    )
+        except Exception as exc:
+            logger.error("Rate rollback failed: error_type={}", type(exc).__name__)
 
     @staticmethod
     async def adjust_tpm_after_response(
@@ -258,15 +258,26 @@ class RateLimiter:
             estimated_tokens: Estimated tokens (pre-deducted) / 预估 Token 数量（已预扣）
             actual_tokens: Actual token count / 实际 Token 数量
             request_minute_key: Minute key at request time (int(start_time)//60),
-                avoids adjusting wrong key across minute boundary. Defaults to current time.
+                used to validate the reservation, never to fabricate a missing bucket.
                 请求时的分钟 key（int(start_time)//60），
-                避免跨分钟边界时调整到错误的 key。缺省时使用当前时间。
+                避免跨分钟边界时调整到错误的 key。仅使用本次真实预留的分钟键，缺失或过期时不补建。
         """
         diff = actual_tokens - estimated_tokens
-        if diff == 0 or estimated_tokens <= 0 or reservation is None or not reservation.tpm_key:
+        if (
+            diff == 0
+            or estimated_tokens <= 0
+            or reservation is None
+            or not reservation.tpm_key
+        ):
+            return
+        tpm_key = reservation.tpm_key
+        prefix = f"{RateLimiter.PREFIX_TPM}{tenant_id}:{model_id}:"
+        if not tpm_key.startswith(prefix) or (
+            request_minute_key is not None
+            and tpm_key != f"{prefix}{request_minute_key}"
+        ):
             return
         redis = await get_redis()
-        tpm_key = reservation.tpm_key
         # Atomic adjust: INCRBY + floor-at-zero guard (eliminates TOCTOU race) / 原子调整：INCRBY + 不低于 0 保护（消除 TOCTOU 竞态）
         await redis.eval(
             RateLimiter._TPM_ADJUST_LUA,

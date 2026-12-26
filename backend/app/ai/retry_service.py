@@ -13,8 +13,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
-from anyio import CancelScope
-
 from app.ai.adapters import AdapterRegistry
 from app.ai.exceptions import (
     AIGatewayError,
@@ -86,19 +84,8 @@ class RetryService:
         retry_limit = MAX_RETRIES if max_retries is None else max(0, int(max_retries))
 
         for attempt in range(retry_limit + 1):
-            reserved = False
             extra = dict(adapter_extra or {})
             try:
-                if getattr(current_key, "usage_limit", None) is not None:
-                    reserved = await self._api_key_repo.reserve_limited_usage(
-                        current_key
-                    )
-                    if not reserved:
-                        raise ProviderError(
-                            message=_("ai.request_failed"),
-                            provider_code=provider.code,
-                            model_code=model,
-                        )
                 adapter = AdapterRegistry.create_adapter(
                     provider_type=provider.type,
                     api_key=current_key.decrypt_key(),
@@ -115,13 +102,20 @@ class RetryService:
                     log_key,
                 )
 
-                if extra.get("internal_redact_content"):
-                    from app.ai.business_vision_policy import private_sdk_logging
+                async with self._api_key_repo.admit(current_key) as admitted:
+                    if not admitted:
+                        raise ProviderError(
+                            message=_("ai.request_failed"),
+                            provider_code=provider.code,
+                            model_code=model,
+                        )
+                    if extra.get("internal_redact_content"):
+                        from app.ai.business_vision_policy import private_sdk_logging
 
-                    with private_sdk_logging():
+                        with private_sdk_logging():
+                            response = await call_fn(adapter)
+                    else:
                         response = await call_fn(adapter)
-                else:
-                    response = await call_fn(adapter)
 
                 if attempt > 0:
                     logger.info(
@@ -134,9 +128,6 @@ class RetryService:
                 return response, attempt, current_key
 
             except AIGatewayError as e:
-                if reserved:
-                    with CancelScope(shield=True):
-                        await self._api_key_repo.release_limited_usage(current_key)
                 if extra.get("internal_redact_content"):
                     break  # Raise a clean ProviderError outside the upstream exception context.
                 last_error = e
@@ -192,9 +183,6 @@ class RetryService:
                 await asyncio.sleep(delay)
 
             except Exception as e:
-                if reserved:
-                    with CancelScope(shield=True):
-                        await self._api_key_repo.release_limited_usage(current_key)
                 if extra.get("internal_redact_content"):
                     break
                 logger.error(
@@ -209,11 +197,6 @@ class RetryService:
                     model_code=model,
                     original_error=e,
                 ) from e
-            except BaseException:
-                if reserved:
-                    with CancelScope(shield=True):
-                        await self._api_key_repo.release_limited_usage(current_key)
-                raise
 
         if last_error:
             raise last_error

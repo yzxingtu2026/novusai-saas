@@ -153,3 +153,20 @@ async def test_rpm_member_released_on_failed_tpm(monkeypatch, rejection):
     redis.zrem.assert_awaited_once_with(
         "ai:rate_limit:rpm:7:4", redis.eval.await_args_list[0].args[-2]
     )
+
+
+@pytest.mark.asyncio
+async def test_adjustment_is_scoped_to_original_bucket(monkeypatch):
+    from app.ai.rate_limiter import RateLimiter, RateLimitReservation
+
+    redis = AsyncMock()
+    monkeypatch.setattr("app.ai.rate_limiter.get_redis", AsyncMock(return_value=redis))
+    key = "ai:rate_limit:tpm:7:4:11"
+    reservation = RateLimitReservation(tpm_key=key)
+    for tenant, model, minute in [(8, 4, 11), (7, 5, 11), (7, 4, 12)]:
+        await RateLimiter.adjust_tpm_after_response(
+            tenant, model, 150, 237, minute, reservation
+        )
+    redis.eval.assert_not_awaited()
+    await RateLimiter.adjust_tpm_after_response(7, 4, 150, 237, 11, reservation)
+    redis.eval.assert_awaited_once_with(RateLimiter._TPM_ADJUST_LUA, 1, key, "87")
