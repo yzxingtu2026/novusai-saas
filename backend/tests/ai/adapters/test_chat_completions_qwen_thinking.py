@@ -13,6 +13,8 @@ from app.ai.adapters.openai_compatible.protocol_chat_completions import (
 )
 from app.ai.types import ChatMessage
 
+pytestmark = pytest.mark.structural
+
 
 @pytest.mark.parametrize(
     ("model", "base_url", "expected"),
@@ -74,7 +76,18 @@ def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
 
 
 @pytest.mark.asyncio
-async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire():
+@pytest.mark.parametrize(
+    ("internal", "endpoint"),
+    [
+        (True, "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        (True, "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/"),
+        (True, "https://other.example.test/v1"),
+        (False, "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+    ],
+)
+async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
+    internal, endpoint
+):
     requests: list[httpx.Request] = []
 
     def receive(request: httpx.Request) -> httpx.Response:
@@ -99,13 +112,13 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire():
     http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
     client = AsyncOpenAI(
         api_key="fixture-key",
-        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        base_url=endpoint,
         http_client=http,
     )
     adapter = SimpleNamespace(
         client=client,
-        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        config={"internal_redact_content": True},
+        base_url=endpoint,
+        config={"internal_redact_content": internal},
         _extract_usage_tokens=lambda _usage: (None, None, None),
         _log_upstream_request=lambda **_kwargs: None,
     )
@@ -142,6 +155,13 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire():
 
     assert len(requests) == 1
     body = json.loads(requests[0].content)
-    assert body["enable_thinking"] is False
-    assert "caller_option" not in body
+    if not internal:
+        assert body["enable_thinking"] is True
+        assert body["caller_option"] == "discard-me"
+    elif "example.test" in endpoint:
+        assert "enable_thinking" not in body
+        assert "caller_option" not in body
+    else:
+        assert body["enable_thinking"] is False
+        assert "caller_option" not in body
     assert "extra_body" not in body
