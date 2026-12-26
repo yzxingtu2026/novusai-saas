@@ -124,7 +124,9 @@ class AIModelRepository(BaseRepository[AIModel]):
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_ready_chat_with_active_provider(self, model_id: int) -> AIModel | None:
+    async def get_ready_chat_with_active_provider(
+        self, model_id: int
+    ) -> AIModel | None:
         """
         获取可用于智能体的启用对话模型（供应商也必须启用）。
         Get an active chat model whose provider is also active.

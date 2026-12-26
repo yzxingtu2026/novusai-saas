@@ -16,6 +16,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.business_vision_policy import vision_log_data
 from app.ai.quota_exceptions import QuotaExceeded
 from app.ai.quota_manager import QuotaManager
 from app.ai.rate_limiter import (
@@ -257,11 +258,7 @@ class UsageRecorder:
             assert tenant_id is not None
             latency_ms = self._elapsed_milliseconds(start_time)
             request_data = (
-                {
-                    "internal": True,
-                    "call_type": call_type,
-                    **(safe_metadata or {}),
-                }
+                vision_log_data(safe_metadata)
                 if redact_content
                 else {
                     "messages": messages_to_dicts(messages),
@@ -280,33 +277,39 @@ class UsageRecorder:
                     },
                 }
             )
-            if breach_retry_result:
-                request_data["breach_retry_result"] = breach_retry_result
-            request_data = self._inject_turn_diagnostics(
-                request_data,
-                status=CallStatusEnum.FAILED.value,
-                default_termination_reason="error",
-                selected_tool_names=selected_tool_names,
-                selected_skill_names=self._normalize_string_list(
-                    (turn_record or {}).get("selected_skill_names")
-                    if isinstance(turn_record, dict)
-                    else []
-                ),
-                turn_record=turn_record,
-                protocol_path=protocol_path,
-                context_sources=context_sources,
-                fallback_history=(
-                    (turn_record or {}).get("fallback_history")
-                    if isinstance(turn_record, dict)
-                    else None
-                ),
-                sync_rescue=(
-                    (turn_record or {}).get("metadata", {}).get("sync_rescue")
-                    if isinstance((turn_record or {}).get("metadata"), dict)
-                    else None
-                ),
-                should_record_call_log=True,
-            )
+            if redact_content:
+                turn_record = protocol_path = context_sources = route_reason = None
+                billing_context = None
+                agent_id = conversation_id = routed_model_id = user_id = None
+                call_type = CallTypeEnum.INTERNAL_TOOL.value
+            else:
+                if breach_retry_result:
+                    request_data["breach_retry_result"] = breach_retry_result
+                request_data = self._inject_turn_diagnostics(
+                    request_data,
+                    status=CallStatusEnum.FAILED.value,
+                    default_termination_reason="error",
+                    selected_tool_names=selected_tool_names,
+                    selected_skill_names=self._normalize_string_list(
+                        (turn_record or {}).get("selected_skill_names")
+                        if isinstance(turn_record, dict)
+                        else []
+                    ),
+                    turn_record=turn_record,
+                    protocol_path=protocol_path,
+                    context_sources=context_sources,
+                    fallback_history=(
+                        (turn_record or {}).get("fallback_history")
+                        if isinstance(turn_record, dict)
+                        else None
+                    ),
+                    sync_rescue=(
+                        (turn_record or {}).get("metadata", {}).get("sync_rescue")
+                        if isinstance((turn_record or {}).get("metadata"), dict)
+                        else None
+                    ),
+                    should_record_call_log=True,
+                )
             await self.call_log_service.log_call_async(
                 tenant_id=tenant_id,
                 model_id=model_id,
@@ -349,7 +352,10 @@ class UsageRecorder:
                 should_record_call_log=True,
             )
         except Exception as log_err:
-            logger.error("Record usage failed: {}", str(log_err))
+            logger.error(
+                "Record usage failed: {}",
+                type(log_err).__name__ if redact_content else str(log_err),
+            )
 
     async def on_stream_complete(
         self,

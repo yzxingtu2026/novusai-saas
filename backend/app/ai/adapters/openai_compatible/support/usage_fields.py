@@ -24,7 +24,7 @@ def extract_usage_int(usage: Any, *field_names: str) -> int | None:
         try:
             return int(value)
         except (TypeError, ValueError):
-            logger.debug("Ignore non-integer usage field {}={!r}", field_name, value)
+            logger.debug("Ignore non-integer usage field {}", field_name)
             return None
 
     return None

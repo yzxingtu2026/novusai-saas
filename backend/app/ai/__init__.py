@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         AgentQuotaExceeded,
     )
     from app.ai.agent_quota_manager import AgentQuotaManager
+    from app.ai.business_vision import BusinessVisionService, VisionModelOption
     from app.ai.engine import ExecutionDispatcher
     from app.ai.events import EventBus, HookRegistry, get_event_bus, get_hook_registry
     from app.ai.exceptions import (
@@ -34,7 +35,6 @@ if TYPE_CHECKING:
         ProviderTimeoutError,
         is_retryable,
     )
-    from app.ai.business_vision import BusinessVisionService, VisionModelOption
     from app.ai.gateway import AIGateway
     from app.ai.runtime import (
         ProtocolExecutionPlan,

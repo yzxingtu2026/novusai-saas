@@ -331,11 +331,17 @@ async def execute_chat_via_responses(
     request_params = dict(request_params)
     client_max_retries = request_params.pop("_client_max_retries", None)
     effective_model = str(request_params.get("model") or model)
-    adapter._log_upstream_request(
-        endpoint_path="responses",
-        model=effective_model,
-        stream=False,
-    )
+    if getattr(adapter, "config", {}).get("internal_redact_content"):
+        from app.ai.business_vision_policy import validate_wire_image
+
+        validate_wire_image(request_params, messages, responses=True)
+        client_max_retries = 0
+    else:
+        adapter._log_upstream_request(
+            endpoint_path="responses",
+            model=effective_model,
+            stream=False,
+        )
     logger.info(
         "Responses chat request: model={} messages={}",
         effective_model,

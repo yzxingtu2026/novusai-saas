@@ -6,7 +6,12 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from app.ai.adapters.openai_compatible import attach_protocol_metadata
-from app.ai.exceptions import AIGatewayError, convert_openai_error, is_retryable
+from app.ai.exceptions import (
+    AIGatewayError,
+    ProviderError,
+    convert_openai_error,
+    is_retryable,
+)
 from app.ai.types import ChatChunk, ChatMessage, ChatResponse
 from app.core.logging import LogManager
 
@@ -62,6 +67,8 @@ class OpenAIAdapterProtocolEntrypointsMixin:
         endpoint_path: str,
         wire_api: str,
     ) -> None:
+        if getattr(self, "config", {}).get("internal_redact_content"):
+            raise ProviderError() from None
         self._log_upstream_error(
             error,
             endpoint_path=endpoint_path,
