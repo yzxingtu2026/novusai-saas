@@ -275,6 +275,21 @@
     "title": "调用日志",
     "pageDesc": "查看管理端与企业端的 AI 调用记录，包括 Token 用量、费用和响应时间。",
     "requestType": "请求类型",
+    "activityType": "任务类型",
+    "activity_options": {
+      "business_vision": "后台视觉任务",
+      "conversation": "普通对话"
+    },
+    "usageUnknown": "未知",
+    "callerNotRecorded": "未记录",
+    "rootCause": {
+      "refresh": "刷新",
+      "loading": "正在加载根因诊断…",
+      "status": "状态",
+      "failureLayer": "失败层级",
+      "causeCode": "原因代码",
+      "unavailable": "当前调用日志暂无根因诊断。"
+    },
     "inputTokens": "输入 Tokens",
     "outputTokens": "输出 Tokens",
     "totalTokens": "总 Tokens",

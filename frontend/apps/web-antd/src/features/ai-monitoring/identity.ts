@@ -210,27 +210,35 @@ export function createMonitoringActorDetailMeta(
 
 export function createMonitoringCallerIdentityModel(
   source: MonitoringCallerIdentitySource,
+  notRecordedLabel = 'not_recorded',
 ): IdentityDisplayModel {
+  const callerName =
+    source.caller_name === 'not_recorded'
+      ? notRecordedLabel
+      : source.caller_name;
   return createIdentityDisplayModel({
     avatar: source.caller_avatar,
     badges: buildActorTypeBadge(
       source.caller_type,
-      `caller-type-${source.caller_id ?? source.caller_username ?? source.caller_name ?? 'unknown'}`,
+      `caller-type-${source.caller_id ?? source.caller_username ?? callerName ?? 'unknown'}`,
     ),
     displayName: source.caller_display_name,
     id:
       source.caller_id ??
       source.caller_username ??
-      source.caller_name ??
+      callerName ??
       'unknown-caller',
     isActive: source.caller_is_active,
     isLeader: source.caller_is_leader,
     isOwner: source.caller_is_owner,
-    nickname: source.caller_nickname || source.caller_name,
+    nickname: source.caller_nickname || callerName,
     orgNodeName: source.caller_org_node_name,
     roleName: resolveMonitoringDisplayRoleName(source),
     userType: source.caller_type,
-    username: resolveCallerUsername(source),
+    username:
+      source.caller_name === 'not_recorded'
+        ? notRecordedLabel
+        : resolveCallerUsername(source),
   });
 }
 

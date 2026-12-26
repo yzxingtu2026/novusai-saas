@@ -844,7 +844,8 @@
                 "invalid_image_type": "Only valid JPEG, PNG, or WebP images are supported",
                 "image_dimensions_exceeded": "The image dimensions exceed the limit",
                 "invalid_prompt": "The vision prompt is empty or too long",
-                "invalid_max_tokens": "The vision output token limit is invalid"
+                "invalid_max_tokens": "The vision output token limit is invalid",
+                "invalid_job_context": "The vision job ID and trigger are invalid"
             },
             "quota_not_found": "Quota configuration not found",
             "rate_limit_not_found": "Rate limit configuration not found",

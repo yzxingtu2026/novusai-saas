@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from app.ai.business_vision_policy import is_business_vision_log_metadata
 from app.core.identity import resolve_identity_display_role_name
 from app.models.ai import AICallLog
 from app.models.ai.agent import Agent
@@ -44,7 +45,7 @@ def _serialize_log(item: AICallLog) -> dict:
         "input_tokens": item.input_tokens,
         "output_tokens": item.output_tokens,
         "total_tokens": item.total_tokens,
-        "cost": float(item.cost or 0),
+        "cost": float(item.cost) if item.cost is not None else None,
         "latency_ms": item.latency_ms,
         "status": item.status,
         "error_message": item.error_message,
@@ -469,6 +470,27 @@ async def enrich_logs_to_dicts(
         metadata = (
             item.request_metadata if isinstance(item.request_metadata, dict) else {}
         )
+        is_business_vision = is_business_vision_log_metadata(metadata)
+        payload["activity_type"] = (
+            "business_vision" if is_business_vision else "conversation"
+        )
+        payload["is_business_vision"] = is_business_vision
+        response_metadata = (
+            metadata.get("response")
+            if isinstance(metadata.get("response"), dict)
+            else {}
+        )
+        payload["usage_mode"] = response_metadata.get("usage_mode")
+        payload["usage_known"] = (
+            all(
+                getattr(item, field, None) is not None
+                for field in ("input_tokens", "output_tokens", "total_tokens", "cost")
+            )
+            and (
+                not is_business_vision
+                or response_metadata.get("usage_mode") != "estimated"
+            )
+        )
 
         if include_tenant_names:
             effective_tenant_id = item.billing_tenant_id
@@ -515,6 +537,9 @@ async def enrich_logs_to_dicts(
                     caller = actor_type_fallback_name(actor_type)
             elif actor_type:
                 caller = actor_type_fallback_name(actor_type)
+
+            if is_business_vision and not caller_identity and not actor_id:
+                caller = "not_recorded"
 
         payload["caller_name"] = caller
         payload["caller_id"] = actor_id

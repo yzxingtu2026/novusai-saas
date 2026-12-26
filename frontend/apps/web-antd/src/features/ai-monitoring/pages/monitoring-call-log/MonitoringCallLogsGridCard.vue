@@ -58,8 +58,16 @@ function getStatusText(status?: null | string) {
   return translated === key ? status : translated;
 }
 
+function getActivityText(row: MonitoringCallLogInfo) {
+  const key = row.is_business_vision
+    ? `${props.i18nPrefix}.activity_options.business_vision`
+    : `${props.i18nPrefix}.activity_options.conversation`;
+  const translated = $t(key);
+  return translated === key ? row.activity_type || row.request_type : translated;
+}
+
 function formatCost(cost?: null | number) {
-  return `$${Number(cost || 0).toFixed(4)}`;
+  return cost === null || cost === undefined ? '-' : `$${Number(cost).toFixed(6)}`;
 }
 </script>
 
@@ -102,7 +110,7 @@ function formatCost(cost?: null | number) {
             {{ row.model_name || '-' }}
           </div>
           <div class="text-xs text-muted-foreground">
-            {{ Number(row.total_tokens ?? 0).toLocaleString() }}
+            {{ row.total_tokens == null ? '-' : Number(row.total_tokens).toLocaleString() }}
             {{ $t(`${i18nPrefix}.totalTokens`) }}
           </div>
         </div>
@@ -123,7 +131,12 @@ function formatCost(cost?: null | number) {
         <IdentityTrigger
           :avatar-size="30"
           badge-wrap="nowrap"
-          :model="createMonitoringCallerIdentityModel(row)"
+          :model="
+            createMonitoringCallerIdentityModel(
+              row,
+              $t(`${i18nPrefix}.callerNotRecorded`),
+            )
+          "
           :meta="buildCallerMeta(row)"
           :context="$t(`${i18nPrefix}.callerName`)"
           :show-secondary-text="false"
@@ -132,7 +145,7 @@ function formatCost(cost?: null | number) {
       </template>
       <template #requestType_cell="{ row }">
         <Tag color="blue">
-          {{ row.request_type }}
+          {{ getActivityText(row) }}
         </Tag>
       </template>
       <template #createdAt_cell="{ row }">

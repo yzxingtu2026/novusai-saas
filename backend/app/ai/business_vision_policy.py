@@ -163,14 +163,40 @@ def vision_log_data(metadata: dict[str, Any] | None) -> dict[str, Any]:
             "image_bytes",
             "prompt_chars",
             "max_tokens",
+            "job_id",
+            "interrupted",
         ):
             value = metadata.get(field)
+            if field == "interrupted":
+                if value is True:
+                    data[field] = True
+                continue
             if type(value) is int and value > 0:
                 data[field] = value
         mime = metadata.get("image_mime")
         if mime in ("image/jpeg", "image/png", "image/webp"):
             data["image_mime"] = mime
+        trigger = metadata.get("trigger")
+        if trigger in ("manual", "automatic"):
+            data["trigger"] = trigger
+            data["initiator"] = (
+                "system_automatic" if trigger == "automatic" else "tenant_admin"
+            )
     return data
+
+
+def is_business_vision_log_metadata(metadata: Any) -> bool:
+    """Recognize redacted visual logs, including records written before this fix."""
+    if not isinstance(metadata, dict):
+        return False
+    request = metadata.get("request")
+    if not isinstance(request, dict):
+        request = metadata
+    return bool(
+        request.get("task") == "business_vision"
+        and request.get("internal") is True
+        and request.get("call_type") == CallTypeEnum.INTERNAL_TOOL.value
+    )
 
 
 def image_url(messages: list[ChatMessage]) -> str:

@@ -139,12 +139,25 @@ async def execute_chat(
         kwargs = {"supports_vision": True, "_runtime_client_max_retries_override": 0}
     should_meter_usage = GatewayCallLogBridge.should_meter_usage(tenant_id)
     should_record_call_log = GatewayCallLogBridge.should_record_call_log(tenant_id)
-    call_user_type = GatewayCallLogBridge.resolve_call_user_type(tenant_id, user_type)
+    default_call_user_type = GatewayCallLogBridge.resolve_call_user_type(
+        tenant_id, user_type
+    )
     resolved_billing_context = GatewayCallLogBridge.resolve_billing_context(
         tenant_id,
         user_id=user_id,
-        user_type=call_user_type,
+        user_type=default_call_user_type,
         billing_context=billing_context,
+    )
+    identity_unverified = bool(
+        redact_call_content
+        and resolved_billing_context.get("identity_unverified") is True
+    )
+    if identity_unverified:
+        resolved_billing_context["actor_user_type"] = None
+    call_user_type = (
+        None
+        if identity_unverified
+        else default_call_user_type
     )
 
     use_cache = cache_enabled and temperature == 0 and not stream
@@ -260,9 +273,19 @@ async def execute_chat(
                     tools=None,
                     request_type=RequestTypeEnum.CHAT.value,
                     tenant_id=tenant_id,
+                    user_id=user_id,
+                    user_type=call_user_type,
+                    billing_context=resolved_billing_context,
                     call_type=call_type,
                     redact_content=True,
-                    safe_metadata=call_log_metadata,
+                    safe_metadata={
+                        **(call_log_metadata or {}),
+                        **(
+                            {"interrupted": True}
+                            if isinstance(original_error, asyncio.CancelledError)
+                            else {}
+                        ),
+                    },
                 )
                 await gateway.db.commit()
             raise
@@ -470,6 +493,14 @@ async def execute_chat(
                     "output_tokens": output_tokens,
                     "total_tokens": total_tokens,
                     "usage_mode": usage.usage_mode,
+                    **(
+                        {
+                            "status": "invalid_response",
+                            "error_type": "BusinessVisionInvalidResponse",
+                        }
+                        if rejected_answer
+                        else {}
+                    ),
                 }
             else:
                 request_data = GatewayCallLogBridge.build_request_log_data(

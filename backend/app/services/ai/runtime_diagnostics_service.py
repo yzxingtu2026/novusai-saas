@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.business_vision_policy import is_business_vision_log_metadata
 from app.core.logging import get_logger
 from app.exceptions import NotFoundException
 from app.models.ai.call_log import AICallLog
@@ -230,6 +231,11 @@ class RuntimeDiagnosticsService:
         if call_log is None and conversation_turn is None:
             raise NotFoundException(message="AI call log not found")
 
+        if call_log is not None and is_business_vision_log_metadata(
+            call_log.request_metadata
+        ):
+            return self._build_business_vision_root_cause(call_log)
+
         call_log_diagnostics = (
             MonitoringReadModelProjector.extract_call_trace_diagnostics(
                 call_log.request_metadata
@@ -295,6 +301,81 @@ class RuntimeDiagnosticsService:
                 "provider_id": call_log.provider_id if call_log is not None else None,
                 "model_id": call_log.model_id if call_log is not None else None,
                 "turn": turn,
+            },
+        }
+
+    @staticmethod
+    def _build_business_vision_root_cause(call_log: AICallLog) -> dict[str, Any]:
+        """Project redacted visual calls without applying conversation diagnostics."""
+        metadata = (
+            call_log.request_metadata
+            if isinstance(call_log.request_metadata, dict)
+            else {}
+        )
+        request = metadata.get("request") if isinstance(metadata.get("request"), dict) else {}
+        response = metadata.get("response") if isinstance(metadata.get("response"), dict) else {}
+        interrupted = bool(request.get("interrupted"))
+        error_type = str(response.get("error_type") or "").strip()
+        status = str(call_log.status or "").strip()
+        if status == "success":
+            failure_layer = cause_code = None
+            report_status = "success"
+            summary = "The business vision task completed successfully."
+        elif interrupted or error_type == "CancelledError":
+            failure_layer = None
+            cause_code = "interrupted"
+            report_status = "interrupted"
+            summary = "The business vision task was interrupted before completion."
+        elif status == "timeout" or "timeout" in error_type.lower():
+            failure_layer = "provider_gateway"
+            cause_code = "provider_timeout"
+            report_status = "failed"
+            summary = "The business vision provider timed out."
+        elif error_type == "BusinessVisionInvalidResponse":
+            failure_layer = "provider_gateway"
+            cause_code = "business_vision_invalid_response"
+            report_status = "failed"
+            summary = "The visual provider returned an invalid response."
+        else:
+            failure_layer = "business_vision"
+            cause_code = error_type or "business_vision_failed"
+            report_status = "failed"
+            summary = "The business vision task failed."
+        usage = {
+            "input_tokens": call_log.input_tokens,
+            "output_tokens": call_log.output_tokens,
+            "total_tokens": call_log.total_tokens,
+            "cost": call_log.cost,
+            "usage_mode": response.get("usage_mode"),
+            "known": all(
+                value is not None
+                for value in (
+                    call_log.input_tokens,
+                    call_log.output_tokens,
+                    call_log.total_tokens,
+                    call_log.cost,
+                )
+            ) and response.get("usage_mode") != "estimated",
+        }
+        return {
+            "status": report_status,
+            "activity_type": "business_vision",
+            "failure_layer": failure_layer,
+            "cause_code": cause_code,
+            "summary": summary,
+            "evidence": [{"type": "business_vision", "usage": usage}],
+            "first_fix": None,
+            "confidence": 0.98 if report_status == "success" else 0.9,
+            "recovered_via_retry": False,
+            "related_ids": {
+                "call_log_id": call_log.id,
+                "trace_id": call_log.trace_id,
+                "conversation_id": None,
+                "conversation_message_id": None,
+                "agent_id": None,
+                "provider_id": call_log.provider_id,
+                "model_id": call_log.model_id,
+                "turn": None,
             },
         }
 

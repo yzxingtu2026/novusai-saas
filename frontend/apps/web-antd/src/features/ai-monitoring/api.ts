@@ -51,10 +51,10 @@ export interface MonitoringCallLogInfo {
   agent_name?: null | string;
   caller_name?: null | string;
   request_type: string;
-  input_tokens: number;
-  output_tokens: number;
-  total_tokens: number;
-  cost: number;
+  input_tokens: null | number;
+  output_tokens: null | number;
+  total_tokens: null | number;
+  cost: null | number;
   latency_ms: null | number;
   status: string;
   trace_id?: null | string;
@@ -62,6 +62,10 @@ export interface MonitoringCallLogInfo {
   created_at: string;
   request_data?: null | Record<string, unknown>;
   response_data?: null | Record<string, unknown>;
+  activity_type?: null | string;
+  is_business_vision?: boolean;
+  usage_known?: boolean;
+  usage_mode?: null | string;
 }
 
 export interface MonitoringConversationMessage {
@@ -266,6 +270,17 @@ export async function getMonitoringCallLogDetail(
     `${CALL_LOG_PREFIX[scope]}/${id}`,
     options,
   );
+}
+
+export async function getMonitoringCallLogRootCause(
+  scope: MonitoringScope,
+  id: number,
+): Promise<Record<string, unknown>> {
+  const prefix =
+    scope === 'admin' ? '/admin/ai/call-logs/root-cause' : '/tenant/ai/call-logs/root-cause';
+  return requestClient.get<Record<string, unknown>>(prefix, {
+    params: { call_log_id: id },
+  });
 }
 
 export async function getMonitoringUsageDashboard(

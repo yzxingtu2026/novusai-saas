@@ -32,9 +32,10 @@ from app.ai.types import ChatMessage, ChatResponse
 from app.core.data_permission import data_permission_ctx
 from app.core.i18n import _
 from app.core.logging import LogManager
+from app.core.security import TOKEN_SCOPE_TENANT_ADMIN
 from app.enums.ai import CallTypeEnum
 from app.exceptions import AuthorizationException, BusinessException, NotFoundException
-from app.models.tenant import Tenant
+from app.models.tenant import Tenant, TenantAdmin
 from app.repositories.ai import AIModelRepository, ProviderApiKeyRepository
 from app.services.tenant.quota_service import QuotaService
 
@@ -115,11 +116,20 @@ class BusinessVisionService:
         mime_type: str,
         prompt: str,
         max_tokens: int = 256,
+        job_id: int | None = None,
+        trigger: str | None = None,
     ) -> ChatResponse:
         """Analyze a local thumbnail with an authorized visual chat model."""
+        self._validate_job_context(job_id, trigger)
         async with self._isolated_service() as service:
             return await service._analyze(
-                model_id, image_bytes, mime_type, prompt, max_tokens
+                model_id,
+                image_bytes,
+                mime_type,
+                prompt,
+                max_tokens,
+                job_id=job_id,
+                trigger=trigger,
             )
 
     async def _analyze(
@@ -129,8 +139,13 @@ class BusinessVisionService:
         mime_type: str,
         prompt: str,
         max_tokens: int,
+        *,
+        job_id: int | None = None,
+        trigger: str | None = None,
     ) -> ChatResponse:
         await self._ensure_tenant_eligible()
+        self._validate_job_context(job_id, trigger)
+        identity = await self._resolve_verified_identity()
         if not isinstance(model_id, int) or isinstance(model_id, bool) or model_id <= 0:
             raise NotFoundException(
                 message=_("ai.error.business_vision.model_unavailable")
@@ -195,6 +210,21 @@ class BusinessVisionService:
             tools=None,
             tool_choice=None,
             tenant_id=self.tenant_id,
+            user_id=identity["id"] if identity else None,
+            user_type=identity["type"] if identity else None,
+            billing_context=(
+                {
+                    "billing_tenant_id": self.tenant_id,
+                    "actor_user_id": identity["id"],
+                    "actor_user_type": identity["type"],
+                    "access_channel": "tenant_admin",
+                }
+                if identity
+                else {
+                    "billing_tenant_id": self.tenant_id,
+                    "identity_unverified": True,
+                }
+            ),
             call_type=CallTypeEnum.INTERNAL_TOOL.value,
             cache_enabled=False,
             allow_failover=False,
@@ -207,6 +237,7 @@ class BusinessVisionService:
                 "image_bytes": len(clean_image),
                 "prompt_chars": len(clean_prompt),
                 "max_tokens": max_tokens,
+                **({"job_id": job_id, "trigger": trigger} if job_id is not None else {}),
             },
         )
 
@@ -220,6 +251,62 @@ class BusinessVisionService:
             cost=response.cost,
             model=model.code,
         )
+
+    @staticmethod
+    def _validate_job_context(job_id: int | None, trigger: str | None) -> None:
+        """Validate the optional scheduled-job identity as one atomic pair."""
+        if job_id is None and trigger is None:
+            return
+        if (
+            type(job_id) is not int
+            or job_id <= 0
+            or trigger not in {"manual", "automatic"}
+        ):
+            raise BusinessException(
+                message=_("ai.error.business_vision.invalid_job_context")
+            )
+
+    async def _resolve_verified_identity(self) -> dict[str, object] | None:
+        """Resolve only an active tenant administrator from the trusted request context."""
+        context = data_permission_ctx.get()
+        if not isinstance(context, dict):
+            return None
+        current_tenant_id = context.get("current_tenant_id")
+        current_user_id = context.get("current_user_id")
+        if current_tenant_id is None and current_user_id is None:
+            return None
+        if current_tenant_id is None:
+            # Platform administrators and legacy workers have no tenant identity;
+            # they may keep using the system call path without being attributed.
+            return None
+        if current_tenant_id != self.tenant_id:
+            raise AuthorizationException(
+                message=_("ai.error.business_vision.tenant_required")
+            )
+        if context.get("current_user_scope") != TOKEN_SCOPE_TENANT_ADMIN:
+            return None
+        if (
+            type(current_tenant_id) is not int
+            or type(current_user_id) is not int
+            or current_user_id <= 0
+        ):
+            raise AuthorizationException(
+                message=_("ai.error.business_vision.tenant_required")
+            )
+        admin = await self.db.get(TenantAdmin, current_user_id)
+        if (
+            admin is None
+            or type(getattr(admin, "id", None)) is not int
+            or admin.id != current_user_id
+            or type(getattr(admin, "tenant_id", None)) is not int
+            or admin.tenant_id != self.tenant_id
+            or not getattr(admin, "is_active", False)
+            or getattr(admin, "is_deleted", True)
+        ):
+            raise AuthorizationException(
+                message=_("ai.error.business_vision.tenant_required")
+            )
+        return {"id": current_user_id, "type": "tenant_admin"}
 
     async def list_authorized_vision_models(self) -> list[dict[str, Any]]:
         """Return visual models that this tenant can actually call."""

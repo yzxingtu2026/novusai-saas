@@ -841,7 +841,8 @@
                 "invalid_image_type": "仅支持有效的 JPEG、PNG 或 WebP 图片",
                 "image_dimensions_exceeded": "图片尺寸超出限制",
                 "invalid_prompt": "视觉任务提示词为空或超出长度限制",
-                "invalid_max_tokens": "视觉任务输出长度无效"
+                "invalid_max_tokens": "视觉任务输出长度无效",
+                "invalid_job_context": "视觉任务作业标识和触发方式无效"
             },
             "quota_not_found": "配额配置不存在",
             "rate_limit_not_found": "速率限制配置不存在",

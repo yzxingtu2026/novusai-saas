@@ -8,7 +8,10 @@ import { Drawer, Empty, Spin } from 'ant-design-vue';
 import { getAIRuntimeRootCauseApi } from '#/api/admin/ai-runtime';
 import { $t } from '#/locales';
 
-import { getMonitoringCallLogDetail } from '../api';
+import {
+  getMonitoringCallLogDetail,
+  getMonitoringCallLogRootCause,
+} from '../api';
 import MonitoringCallLogHero from './monitoring-call-log/MonitoringCallLogHero.vue';
 import MonitoringCallLogOverviewCard from './monitoring-call-log/MonitoringCallLogOverviewCard.vue';
 import MonitoringCallLogPayloadCard from './monitoring-call-log/MonitoringCallLogPayloadCard.vue';
@@ -67,16 +70,23 @@ watch(
 );
 
 async function loadRootCause() {
-  if (props.scope !== 'admin' || !props.logId) {
+  if (!props.logId) {
+    rootCausePayload.value = null;
+    return;
+  }
+  if (props.scope === 'tenant' && !detail.value?.is_business_vision) {
     rootCausePayload.value = null;
     return;
   }
   rootCauseLoading.value = true;
   try {
-    rootCausePayload.value = (await getAIRuntimeRootCauseApi({
-      call_log_id: props.logId,
-      trace_id: detail.value?.trace_id || undefined,
-    })) as Record<string, unknown>;
+    rootCausePayload.value =
+      props.scope === 'admin'
+        ? ((await getAIRuntimeRootCauseApi({
+            call_log_id: props.logId,
+            trace_id: detail.value?.trace_id || undefined,
+          })) as Record<string, unknown>)
+        : await getMonitoringCallLogRootCause(props.scope, props.logId);
   } catch {
     rootCausePayload.value = null;
   } finally {
@@ -107,7 +117,8 @@ function closeDrawer() {
           :scope="scope"
         />
         <MonitoringCallLogRootCauseCard
-          v-if="scope === 'admin'"
+          v-if="scope === 'admin' || detail.is_business_vision"
+          :i18n-prefix="i18nPrefix"
           :loading="rootCauseLoading"
           :payload="rootCausePayload"
           @refresh="loadRootCause"

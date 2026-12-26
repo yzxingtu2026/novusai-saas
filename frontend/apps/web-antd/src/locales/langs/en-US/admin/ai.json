@@ -275,6 +275,21 @@
     "title": "Call Logs",
     "pageDesc": "View both admin and tenant AI call records, including token usage, cost, and response time.",
     "requestType": "Request Type",
+    "activityType": "Task Type",
+    "activity_options": {
+      "business_vision": "Business vision task",
+      "conversation": "Conversation"
+    },
+    "usageUnknown": "Unknown",
+    "callerNotRecorded": "Not recorded",
+    "rootCause": {
+      "refresh": "Refresh",
+      "loading": "Loading root cause…",
+      "status": "Status",
+      "failureLayer": "Failure Layer",
+      "causeCode": "Cause Code",
+      "unavailable": "Root cause report is unavailable for this call log."
+    },
     "inputTokens": "Input Tokens",
     "outputTokens": "Output Tokens",
     "totalTokens": "Total Tokens",
