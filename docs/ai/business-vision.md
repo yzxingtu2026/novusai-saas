@@ -25,6 +25,10 @@ if options["available"]:
 - `list_authorized_vision_models()` 返回选项列表。无可用选项时 `get_vision_model_options()` 返回 `available: false` 和 `no_authorized_vision_model`。预检复用已占用的连接，不提交或刷新调用方的待写改动。执行时会重新检查权限，以已提交的配置为准。
 - `analyze` 使用同一数据库引擎的独立会话，提交用量和审计，不提交调用方事务。网关用量结算不提前提交调用方事务；响应后的 TPM 校正失败不会截断日/月配额结算、成功审计和密钥计次。长耗时任务应先结束业务事务，避免占用连接等待模型返回。任务持久化、重试和结果的业务校验由调用方负责。
 
+## 百炼视觉识别
+
+后台非流式视觉识别使用 Chat Completions 时，只有百炼官方兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1`，且模型为 `qwen3.5-flash` 或其日期快照，才由服务端固定发送 `enable_thinking=false`。这能减少短答案请求的思考耗时。该入口不接受外部 `extra_body`。普通聊天和 Responses 保持原有配置。
+
 ## 输入、输出和计量
 
 仅接受单帧 JPEG、PNG 或 WebP。校验格式、解码和尺寸后按 EXIF 方向转正、剥离元数据并重新编码。宽高各不超过 4096 像素，原图与重编码结果均不得超过 5 MiB 或模型更低的限制。提示最多 4000 字符，输出上限为 1 至 4096 个 token，进一步受模型设置约束。
