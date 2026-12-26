@@ -32,10 +32,7 @@ const props = defineProps<{
 const detailAgentName = computed(() => props.detail.agent_name || '-');
 const callerContextLabel = computed(() => $t(`${props.i18nPrefix}.callerName`));
 const callerIdentityModel = computed(() =>
-  createMonitoringCallerIdentityModel(
-    props.detail,
-    $t(`${props.i18nPrefix}.callerNotRecorded`),
-  ),
+  createMonitoringCallerIdentityModel(props.detail),
 );
 const statusText = computed(() =>
   getMonitoringCallLogStatusText(props.i18nPrefix, props.detail.status),

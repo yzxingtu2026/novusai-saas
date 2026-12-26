@@ -28,11 +28,11 @@ export function prettyMonitoringPayload(value: unknown) {
 }
 
 export function formatMonitoringCost(cost?: null | number) {
-  return cost === null || cost === undefined ? '-' : `$${Number(cost).toFixed(6)}`;
+  return `$${Number(cost || 0).toFixed(4)}`;
 }
 
 export function formatMonitoringTokens(tokens?: null | number) {
-  return tokens === null || tokens === undefined ? '-' : Number(tokens).toLocaleString();
+  return Number(tokens || 0).toLocaleString();
 }
 
 export function formatMonitoringLatency(latency?: null | number) {
@@ -82,13 +82,6 @@ export function createMonitoringCallLogSummaryChips(
   i18nPrefix: string,
 ): MonitoringCallLogSummaryChip[] {
   return [
-    {
-      key: 'activityType',
-      label: $t(`${i18nPrefix}.activityType`),
-      value: detail.is_business_vision
-        ? $t(`${i18nPrefix}.activity_options.business_vision`)
-        : $t(`${i18nPrefix}.activity_options.conversation`),
-    },
     {
       key: 'model',
       label: $t(`${i18nPrefix}.modelName`),
@@ -154,13 +147,6 @@ export function createMonitoringCallLogDetailFields(
 ): MonitoringCallLogDetailField[] {
   const fields: MonitoringCallLogDetailField[] = [
     {
-      key: 'activityType',
-      label: $t(`${i18nPrefix}.activityType`),
-      value: detail.is_business_vision
-        ? $t(`${i18nPrefix}.activity_options.business_vision`)
-        : $t(`${i18nPrefix}.activity_options.conversation`),
-    },
-    {
       key: 'createdAt',
       label: $t(`${i18nPrefix}.createdAt`),
       value: createdAt,
@@ -192,14 +178,6 @@ export function createMonitoringCallLogDetailFields(
       key: 'tenantName',
       label: $t(`${i18nPrefix}.tenantName`),
       value: detail.tenant_name || '-',
-    });
-  }
-
-  if (detail.usage_known === false) {
-    fields.push({
-      key: 'usageUnknown',
-      label: $t(`${i18nPrefix}.totalTokens`),
-      value: $t(`${i18nPrefix}.usageUnknown`),
     });
   }
 

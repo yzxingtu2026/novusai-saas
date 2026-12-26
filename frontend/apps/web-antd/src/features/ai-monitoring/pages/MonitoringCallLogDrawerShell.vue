@@ -8,14 +8,13 @@ import { Drawer, Empty, Spin } from 'ant-design-vue';
 import { getAIRuntimeRootCauseApi } from '#/api/admin/ai-runtime';
 import { $t } from '#/locales';
 
-import {
-  getMonitoringCallLogDetail,
-  getMonitoringCallLogRootCause,
-} from '../api';
+import { getMonitoringCallLogDetail } from '../api';
+import { isVisionCall } from './monitoring-call-log/monitoring-vision';
 import MonitoringCallLogHero from './monitoring-call-log/MonitoringCallLogHero.vue';
 import MonitoringCallLogOverviewCard from './monitoring-call-log/MonitoringCallLogOverviewCard.vue';
 import MonitoringCallLogPayloadCard from './monitoring-call-log/MonitoringCallLogPayloadCard.vue';
 import MonitoringCallLogRootCauseCard from './monitoring-call-log/MonitoringCallLogRootCauseCard.vue';
+import MonitoringVisionDetail from './monitoring-call-log/MonitoringVisionDetail.vue';
 
 defineOptions({ name: 'MonitoringCallLogDrawerShell' });
 
@@ -32,6 +31,8 @@ const detail = ref<MonitoringCallLogInfo | null>(null);
 const loading = ref(false);
 const rootCauseLoading = ref(false);
 const rootCausePayload = ref<null | Record<string, unknown>>(null);
+let requestGeneration = 0;
+let rootCauseGeneration = 0;
 
 const drawerTitle = computed(() =>
   props.scope === 'admin'
@@ -51,46 +52,108 @@ const responseDataLabel = computed(() =>
 );
 
 watch(
-  () => [props.open, props.logId] as const,
-  async ([open, id]) => {
+  () => [props.open, props.logId, props.scope] as const,
+  async ([open, id, scope]) => {
+    const generation = ++requestGeneration;
+    rootCauseGeneration += 1;
+    detail.value = null;
+    rootCausePayload.value = null;
+    rootCauseLoading.value = false;
     if (!open || !id) {
-      detail.value = null;
-      rootCausePayload.value = null;
+      loading.value = false;
       return;
     }
     loading.value = true;
     try {
-      detail.value = await getMonitoringCallLogDetail(props.scope, id);
-      await loadRootCause();
+      const nextDetail = await getMonitoringCallLogDetail(scope, id);
+      if (!isCurrentRequest(generation, id, scope)) {
+        return;
+      }
+      detail.value = nextDetail;
+      if (isVisionCall(nextDetail)) return;
+      await loadRootCause({
+        generation,
+        logId: id,
+        scope,
+        traceId: nextDetail.trace_id,
+      });
+    } catch {
+      if (isCurrentRequest(generation, id, scope)) {
+        detail.value = null;
+        rootCausePayload.value = null;
+      }
     } finally {
-      loading.value = false;
+      if (generation === requestGeneration) {
+        loading.value = false;
+      }
     }
   },
   { immediate: true },
 );
 
-async function loadRootCause() {
-  if (!props.logId) {
-    rootCausePayload.value = null;
-    return;
-  }
-  if (props.scope === 'tenant' && !detail.value?.is_business_vision) {
-    rootCausePayload.value = null;
+interface RootCauseRequest {
+  generation: number;
+  logId: number;
+  scope: MonitoringScope;
+  traceId?: null | string;
+}
+
+function isCurrentRequest(
+  generation: number,
+  logId: number,
+  scope: MonitoringScope,
+) {
+  return (
+    generation === requestGeneration &&
+    props.open &&
+    props.logId === logId &&
+    props.scope === scope
+  );
+}
+
+async function loadRootCause(request?: RootCauseRequest) {
+  const generation = request?.generation ?? requestGeneration;
+  const logId = request?.logId ?? props.logId;
+  const scope = request?.scope ?? props.scope;
+  const traceId = request?.traceId ?? detail.value?.trace_id;
+  const rootGeneration = ++rootCauseGeneration;
+
+  if (
+    scope !== 'admin' ||
+    !detail.value ||
+    isVisionCall(detail.value) ||
+    !logId ||
+    !isCurrentRequest(generation, logId, scope)
+  ) {
+    if (rootGeneration === rootCauseGeneration) {
+      rootCausePayload.value = null;
+      rootCauseLoading.value = false;
+    }
     return;
   }
   rootCauseLoading.value = true;
   try {
-    rootCausePayload.value =
-      props.scope === 'admin'
-        ? ((await getAIRuntimeRootCauseApi({
-            call_log_id: props.logId,
-            trace_id: detail.value?.trace_id || undefined,
-          })) as Record<string, unknown>)
-        : await getMonitoringCallLogRootCause(props.scope, props.logId);
+    const payload = (await getAIRuntimeRootCauseApi({
+      call_log_id: logId,
+      trace_id: traceId || undefined,
+    })) as Record<string, unknown>;
+    if (
+      rootGeneration === rootCauseGeneration &&
+      isCurrentRequest(generation, logId, scope)
+    ) {
+      rootCausePayload.value = payload;
+    }
   } catch {
-    rootCausePayload.value = null;
+    if (
+      rootGeneration === rootCauseGeneration &&
+      isCurrentRequest(generation, logId, scope)
+    ) {
+      rootCausePayload.value = null;
+    }
   } finally {
-    rootCauseLoading.value = false;
+    if (rootGeneration === rootCauseGeneration) {
+      rootCauseLoading.value = false;
+    }
   }
 }
 
@@ -102,7 +165,13 @@ function closeDrawer() {
 <template>
   <Drawer :open="open" :title="drawerTitle" width="860" @close="closeDrawer">
     <Spin :spinning="loading">
-      <template v-if="detail">
+      <MonitoringVisionDetail
+        v-if="detail && isVisionCall(detail)"
+        :detail="detail"
+        :i18n-prefix="i18nPrefix"
+        :scope="scope"
+      />
+      <template v-else-if="detail">
         <MonitoringCallLogHero
           :detail="detail"
           :drawer-title="drawerTitle"
@@ -117,8 +186,7 @@ function closeDrawer() {
           :scope="scope"
         />
         <MonitoringCallLogRootCauseCard
-          v-if="scope === 'admin' || detail.is_business_vision"
-          :i18n-prefix="i18nPrefix"
+          v-if="scope === 'admin'"
           :loading="rootCauseLoading"
           :payload="rootCausePayload"
           @refresh="loadRootCause"

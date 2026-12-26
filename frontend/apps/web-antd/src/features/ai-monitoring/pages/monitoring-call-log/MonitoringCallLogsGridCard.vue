@@ -16,6 +16,14 @@ import {
   createMonitoringCallerDetailMeta,
   createMonitoringCallerIdentityModel,
 } from '../../identity';
+import {
+  isVisionCall,
+  visionAccount,
+  visionBatch,
+  visionStatus,
+  visionTrigger,
+  visionUsage,
+} from './monitoring-vision';
 
 defineOptions({ name: 'MonitoringCallLogsGridCard' });
 
@@ -58,16 +66,8 @@ function getStatusText(status?: null | string) {
   return translated === key ? status : translated;
 }
 
-function getActivityText(row: MonitoringCallLogInfo) {
-  const key = row.is_business_vision
-    ? `${props.i18nPrefix}.activity_options.business_vision`
-    : `${props.i18nPrefix}.activity_options.conversation`;
-  const translated = $t(key);
-  return translated === key ? row.activity_type || row.request_type : translated;
-}
-
 function formatCost(cost?: null | number) {
-  return cost === null || cost === undefined ? '-' : `$${Number(cost).toFixed(6)}`;
+  return `$${Number(cost || 0).toFixed(4)}`;
 }
 </script>
 
@@ -75,7 +75,25 @@ function formatCost(cost?: null | number) {
   <Card class="flex-1" :body-style="bodyStyle">
     <component :is="gridComponent" class="monitoring-grid">
       <template #agent_cell="{ row }">
-        <div class="flex items-center gap-2.5">
+        <div v-if="isVisionCall(row)" class="flex items-center gap-2.5">
+          <span
+            class="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
+          >
+            <IconifyIcon icon="lucide:scan-eye" class="size-4" />
+          </span>
+          <div class="min-w-0">
+            <div class="truncate text-sm font-medium text-foreground">
+              {{ $t(`${i18nPrefix}.vision.title`) }}
+            </div>
+            <div
+              v-if="visionBatch(row)"
+              class="truncate text-xs text-muted-foreground"
+            >
+              {{ $t(`${i18nPrefix}.vision.batch`) }} #{{ visionBatch(row) }}
+            </div>
+          </div>
+        </div>
+        <div v-else class="flex items-center gap-2.5">
           <div
             class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-primary/10 text-primary shadow-sm"
           >
@@ -109,8 +127,8 @@ function formatCost(cost?: null | number) {
           <div class="truncate font-medium text-foreground">
             {{ row.model_name || '-' }}
           </div>
-          <div class="text-xs text-muted-foreground">
-            {{ row.total_tokens == null ? '-' : Number(row.total_tokens).toLocaleString() }}
+          <div v-if="!isVisionCall(row)" class="text-xs text-muted-foreground">
+            {{ Number(row.total_tokens ?? 0).toLocaleString() }}
             {{ $t(`${i18nPrefix}.totalTokens`) }}
           </div>
         </div>
@@ -128,15 +146,24 @@ function formatCost(cost?: null | number) {
         </div>
       </template>
       <template #caller_cell="{ row }">
+        <div v-if="isVisionCall(row)" class="min-w-0">
+          <div class="truncate text-sm font-medium text-foreground">
+            {{
+              visionAccount(row)?.name || $t(`${i18nPrefix}.vision.notRecorded`)
+            }}
+          </div>
+          <div
+            v-if="visionTrigger(row) === 'automatic'"
+            class="text-xs text-muted-foreground"
+          >
+            {{ $t(`${i18nPrefix}.vision.enabledBy`) }}
+          </div>
+        </div>
         <IdentityTrigger
+          v-else
           :avatar-size="30"
           badge-wrap="nowrap"
-          :model="
-            createMonitoringCallerIdentityModel(
-              row,
-              $t(`${i18nPrefix}.callerNotRecorded`),
-            )
-          "
+          :model="createMonitoringCallerIdentityModel(row)"
           :meta="buildCallerMeta(row)"
           :context="$t(`${i18nPrefix}.callerName`)"
           :show-secondary-text="false"
@@ -145,7 +172,11 @@ function formatCost(cost?: null | number) {
       </template>
       <template #requestType_cell="{ row }">
         <Tag color="blue">
-          {{ getActivityText(row) }}
+          {{
+            isVisionCall(row)
+              ? $t(`${i18nPrefix}.vision.trigger.${visionTrigger(row)}`)
+              : row.request_type
+          }}
         </Tag>
       </template>
       <template #createdAt_cell="{ row }">
@@ -157,6 +188,13 @@ function formatCost(cost?: null | number) {
       </template>
       <template #status_cell="{ row }">
         <Tag
+          v-if="isVisionCall(row)"
+          :color="visionStatus(row, i18nPrefix).color"
+        >
+          {{ visionStatus(row, i18nPrefix).label }}
+        </Tag>
+        <Tag
+          v-else
           :color="
             row.status === 'success'
               ? 'success'
@@ -168,9 +206,20 @@ function formatCost(cost?: null | number) {
           {{ getStatusText(row.status) }}
         </Tag>
       </template>
+      <template #totalTokens_cell="{ row }">
+        {{
+          isVisionCall(row)
+            ? visionUsage(row, i18nPrefix).total
+            : row.total_tokens
+        }}
+      </template>
       <template #cost_cell="{ row }">
         <span class="font-mono text-sm text-muted-foreground">
-          {{ formatCost(row.cost) }}
+          {{
+            isVisionCall(row)
+              ? visionUsage(row, i18nPrefix).cost
+              : formatCost(row.cost)
+          }}
         </span>
       </template>
     </component>

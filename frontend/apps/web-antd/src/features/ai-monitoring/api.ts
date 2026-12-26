@@ -23,6 +23,19 @@ export interface MonitoringActorInfo {
   username?: null | string;
 }
 
+export interface MonitoringVisionInfo {
+  job_id: null | number;
+  trigger: 'automatic' | 'manual' | null;
+  outcome:
+    | 'failed'
+    | 'interrupted'
+    | 'invalid_response'
+    | 'success'
+    | 'timeout';
+  usage_known: boolean;
+  usage_mode: null | string;
+}
+
 export interface MonitoringCallLogInfo {
   id: number;
   tenant_id: null | number;
@@ -64,6 +77,7 @@ export interface MonitoringCallLogInfo {
   response_data?: null | Record<string, unknown>;
   activity_type?: null | string;
   is_business_vision?: boolean;
+  vision?: MonitoringVisionInfo | null;
   usage_known?: boolean;
   usage_mode?: null | string;
 }
@@ -270,17 +284,6 @@ export async function getMonitoringCallLogDetail(
     `${CALL_LOG_PREFIX[scope]}/${id}`,
     options,
   );
-}
-
-export async function getMonitoringCallLogRootCause(
-  scope: MonitoringScope,
-  id: number,
-): Promise<Record<string, unknown>> {
-  const prefix =
-    scope === 'admin' ? '/admin/ai/call-logs/root-cause' : '/tenant/ai/call-logs/root-cause';
-  return requestClient.get<Record<string, unknown>>(prefix, {
-    params: { call_log_id: id },
-  });
 }
 
 export async function getMonitoringUsageDashboard(

@@ -162,7 +162,7 @@ const columns = computed(() => {
     },
     {
       field: 'agent_name',
-      title: $t(`${props.i18nPrefix}.agentName`),
+      title: $t(`${props.i18nPrefix}.vision.taskOrAgent`),
       minWidth: 220,
       slots: { default: 'agent_cell' },
     },
@@ -196,20 +196,21 @@ const columns = computed(() => {
     },
     {
       field: 'request_type',
-      title: $t(`${props.i18nPrefix}.requestType`),
-      width: 110,
+      title: $t(`${props.i18nPrefix}.vision.typeOrTrigger`),
+      width: 132,
       slots: { default: 'requestType_cell' },
     },
     {
       field: 'status',
       title: $t(`${props.i18nPrefix}.status`),
-      width: 100,
+      width: 130,
       align: 'center',
       slots: { default: 'status_cell' },
     },
     {
       field: 'total_tokens',
       title: $t(`${props.i18nPrefix}.totalTokens`),
+      slots: { default: 'totalTokens_cell' },
       width: 120,
       align: 'right',
     },
