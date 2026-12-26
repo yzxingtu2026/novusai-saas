@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from openai import AsyncOpenAI
+
+from app.ai.adapters.openai_compatible.protocol_chat_completions import (
+    _is_dashscope_vision_flash,
+    execute_chat_via_chat_completions,
+)
+from app.ai.types import ChatMessage
+
+
+@pytest.mark.parametrize(
+    ("model", "base_url", "expected"),
+    [
+        (
+            "qwen3.5-flash",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1/",
+            True,
+        ),
+        (
+            "qwen3.5-flash-2026-02-23",
+            "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+            True,
+        ),
+        (
+            "prefix-qwen3.5-flash",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            False,
+        ),
+        (
+            "qwen3.5-flash-latest",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            False,
+        ),
+        (
+            "qwen3.5-flash-2026-99-99",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            False,
+        ),
+        (
+            "qwen3.5-flash",
+            "http://dashscope.aliyuncs.com/compatible-mode/v1",
+            False,
+        ),
+        (
+            "qwen3.5-flash",
+            "https://dashscope.aliyuncs.com:443/compatible-mode/v1",
+            False,
+        ),
+        (
+            "qwen3.5-flash",
+            "https://dashscope.aliyuncs.com.evil.test/compatible-mode/v1",
+            False,
+        ),
+        (
+            "qwen3.5-flash",
+            "https://dashscope.aliyuncs.com/proxy/compatible-mode/v1",
+            False,
+        ),
+        (
+            "qwen3.5-flash",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1?x=1",
+            False,
+        ),
+    ],
+)
+def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
+    assert _is_dashscope_vision_flash(model, base_url) is expected
+
+
+@pytest.mark.asyncio
+async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire():
+    requests: list[httpx.Request] = []
+
+    def receive(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl_fixture",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "qwen3.5-flash",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+    client = AsyncOpenAI(
+        api_key="fixture-key",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        http_client=http,
+    )
+    adapter = SimpleNamespace(
+        client=client,
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        config={"internal_redact_content": True},
+        _extract_usage_tokens=lambda _usage: (None, None, None),
+        _log_upstream_request=lambda **_kwargs: None,
+    )
+    data_url = "data:image/png;base64,YQ=="
+    messages = [
+        ChatMessage(
+            role="user",
+            content="Describe the image",
+            attachments=[{"type": "image", "mime_type": "image/png", "url": data_url}],
+        )
+    ]
+    params = {
+        "model": "qwen3.5-flash",
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Describe the image"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }
+        ],
+        "extra_body": {"enable_thinking": True, "caller_option": "discard-me"},
+    }
+    try:
+        await execute_chat_via_chat_completions(
+            adapter=adapter,
+            request_params=params,
+            messages=messages,
+            model="qwen3.5-flash",
+        )
+    finally:
+        await client.close()
+
+    assert len(requests) == 1
+    body = json.loads(requests[0].content)
+    assert body["enable_thinking"] is False
+    assert "caller_option" not in body
+    assert "extra_body" not in body
