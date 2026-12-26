@@ -9,6 +9,13 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+pytestmark = pytest.mark.structural
+
+
+@pytest.fixture
+def mock_db():
+    return AsyncMock()
+
 
 @pytest.mark.asyncio
 async def test_second_hard_quota_cancellation_rolls_back_first_precharge(mock_db):
@@ -16,9 +23,7 @@ async def test_second_hard_quota_cancellation_rolls_back_first_precharge(mock_db
 
     manager = QuotaManager(mock_db)
     rules = [
-        SimpleNamespace(
-            id=1, model_id=4, period="daily", quota_type="hard", limit=500
-        ),
+        SimpleNamespace(id=1, model_id=4, period="daily", quota_type="hard", limit=500),
         SimpleNamespace(
             id=2, model_id=4, period="monthly", quota_type="hard", limit=900
         ),
@@ -119,3 +124,32 @@ def test_invalid_business_vision_response_has_specific_provider_error_type():
 
     assert isinstance(error, ProviderError)
     assert error.error_code == "business_vision_invalid_response"
+
+
+@pytest.mark.asyncio
+async def test_disabled_rate_limits_and_expired_windows_are_not_recreated(monkeypatch):
+    from app.ai.rate_limiter import RateLimiter, RateLimitReservation
+
+    redis = AsyncMock()
+    monkeypatch.setattr("app.ai.rate_limiter.get_redis", AsyncMock(return_value=redis))
+    reservation = await RateLimiter.check_and_record(7, 4, 0, 0, 150, current_time=126)
+    assert reservation == RateLimitReservation()
+    await RateLimiter.adjust_tpm_after_response(7, 4, 150, 237, reservation=reservation)
+    redis.eval.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rejection", [200, asyncio.CancelledError()])
+async def test_rpm_member_released_on_failed_tpm(monkeypatch, rejection):
+    from app.ai.rate_limiter import RateLimiter, RateLimitExceeded
+
+    redis = AsyncMock()
+    redis.eval.side_effect = [-1, rejection]
+    monkeypatch.setattr("app.ai.rate_limiter.get_redis", AsyncMock(return_value=redis))
+    with pytest.raises(
+        RateLimitExceeded if isinstance(rejection, int) else asyncio.CancelledError
+    ):
+        await RateLimiter.check_and_record(7, 4, 10, 100, 150, current_time=126)
+    redis.zrem.assert_awaited_once_with(
+        "ai:rate_limit:rpm:7:4", redis.eval.await_args_list[0].args[-2]
+    )

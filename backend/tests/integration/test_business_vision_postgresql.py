@@ -320,3 +320,112 @@ async def test_preflight_reuses_checked_out_connection_and_keeps_local_edits(ses
             event.remove(engine, "checkout", checked_out)
         await caller.rollback()
         assert await caller.scalar(select(Tenant.name).where(Tenant.id == 7)) == "One"
+
+
+@pytest.mark.parametrize("limit, expected", [(1, 1), (None, 2)])
+@pytest.mark.parametrize("scope", ["global_shared", "selected_tenants"])
+async def test_shared_quota_across_vision_and_regular_chat(
+    sessions, monkeypatch, limit, expected, scope
+):
+    """Behavioral. Real competing SQL transactions and SDK requests, no model evaluation."""
+    import asyncio
+
+    from app.ai.gateway import AIGateway
+    from app.ai.types import ChatMessage
+    from app.ai.usage_recorder_context import UsageMeteringContext
+    from app.tasks.ai import log_ai_call_task
+
+    async with sessions.begin() as db:
+        key = await db.get(ProviderApiKey, 2)
+        key.usage_limit = limit
+        key.scope = scope
+        if scope == "global_shared":
+            key.owner_tenant_id = None
+    monkeypatch.setattr(log_ai_call_task, "delay", Mock())
+    monkeypatch.setattr(
+        AdapterRegistry, "_adapters", {"openai_compatible": OpenAIAdapter}
+    )
+    monkeypatch.setattr(ProviderApiKey, "decrypt_key", lambda self: "offline")
+    monkeypatch.setattr(
+        UsageRecorder,
+        "check_rate_and_quota",
+        AsyncMock(return_value=UsageMeteringContext()),
+    )
+    monkeypatch.setattr(UsageRecorder, "record_usage_and_adjust", AsyncMock())
+    first, both = asyncio.Event(), asyncio.Event()
+    requests = []
+
+    async def receive(request):
+        requests.append(request.url.path)
+        first.set()
+        if len(requests) == 2:
+            both.set()
+        try:
+            await asyncio.wait_for(both.wait(), timeout=1.0)
+        except TimeoutError:
+            assert limit == 1
+        return httpx.Response(
+            200,
+            json={
+                "id": "offline",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "vision",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 3,
+                    "total_tokens": 15,
+                },
+            },
+        )
+
+    raw = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(raw, format="JPEG")
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(receive)) as http,
+        sessions() as company,
+        sessions() as other,
+    ):
+        client = AsyncOpenAI(
+            api_key="offline",
+            base_url="https://vision.example.test/v1",
+            http_client=http,
+        )
+        monkeypatch.setattr(
+            "app.ai.adapters.openai_adapter.build_openai_client", lambda **kw: client
+        )
+        ordinary = asyncio.create_task(
+            AIGateway(other).chat(
+                provider_code="provider",
+                model="vision",
+                tenant_id=8 if scope == "global_shared" else 7,
+                messages=[ChatMessage(role="user", content="ping")],
+                cache_enabled=False,
+                allow_failover=False,
+            )
+        )
+        try:
+            await asyncio.wait_for(first.wait(), timeout=3)
+            vision = BusinessVisionService(company, 7).analyze(
+                model_id=13,
+                image_bytes=raw.getvalue(),
+                mime_type="image/jpeg",
+                prompt="fixture",
+            )
+            if limit:
+                with pytest.raises(ProviderError):
+                    await vision
+            else:
+                await vision
+        finally:
+            await ordinary
+    assert requests == ["/v1/chat/completions"] * expected
+    async with sessions() as check:
+        assert (await check.get(ProviderApiKey, 2)).usage_count == expected

@@ -612,7 +612,7 @@ async def test_invalid_answer_rejected_before_sanitizing(service, response):
         await _analyze(service)
 
 
-@pytest.mark.parametrize("error", [QuotaExceeded, RateLimitExceeded])
+@pytest.mark.parametrize("error", [QuotaExceeded, RateLimitExceeded, TimeoutError])
 @pytest.mark.asyncio
 async def test_rejected_reservation_is_audited_and_never_sent(
     service, monkeypatch, error
