@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         AgentQuotaExceeded,
     )
     from app.ai.agent_quota_manager import AgentQuotaManager
+    from app.ai.business_vision import BusinessVisionService, VisionModelOption
     from app.ai.engine import ExecutionDispatcher
     from app.ai.events import EventBus, HookRegistry, get_event_bus, get_hook_registry
     from app.ai.exceptions import (
@@ -74,6 +75,8 @@ _EXPORT_MAP = {
     "ProviderTimeoutError": "app.ai.exceptions",
     "is_retryable": "app.ai.exceptions",
     "AIGateway": "app.ai.gateway",
+    "BusinessVisionService": "app.ai.business_vision",
+    "VisionModelOption": "app.ai.business_vision",
     "ProtocolExecutionPlan": "app.ai.runtime",
     "TurnCommand": "app.ai.runtime",
     "TurnExecutionResult": "app.ai.runtime",
@@ -112,6 +115,8 @@ __all__ = [
     "BaseAdapter",
     "AdapterRegistry",
     "AIGateway",
+    "BusinessVisionService",
+    "VisionModelOption",
     "AIGatewayError",
     "ProviderError",
     "ProviderRateLimitError",

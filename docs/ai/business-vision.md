@@ -1,0 +1,40 @@
+# 企业后台视觉任务
+
+`BusinessVisionService` 供后台任务识别一张本地缩略图。
+
+```python
+from app.ai.business_vision import BusinessVisionService
+
+service = BusinessVisionService(db, tenant_id)
+options = await service.get_vision_model_options()
+if options["available"]:
+    response = await service.analyze(
+        model_id=model_id,
+        image_bytes=thumbnail_bytes,
+        mime_type="image/jpeg",
+        prompt="识别图片中的状态",
+        max_tokens=256,
+    )
+    text = response.message.content
+```
+
+## 资格与事务
+
+- 只接受有效企业 ID。企业须启用、未删除、未过期，并关联有效套餐。按现有 `QuotaService` 读取 `ai_enabled`，企业覆盖优先于套餐，有效套餐未设置时沿用 AI 服务的默认值。已有上下文的企业 ID 必须与入参一致。
+- 只列出启用的视觉 `chat` 模型和启用的 OpenAI 兼容供应商。按现有密钥仓库选择可用的本企业密钥，其次为平台全局共享密钥，排除管理端、其他企业、已过期和已耗尽的密钥。模型配置中的 `authorized_tenant_ids` 或 `tenant_ids` 只可进一步缩小范围。配置时必须为正整数数组，两者同时存在须表达同一集合。空数组、显式空值、字符串、布尔值或其他异常配置均不授权。
+- `list_authorized_vision_models()` 返回选项列表。无可用选项时 `get_vision_model_options()` 返回 `available: false` 和 `no_authorized_vision_model`。预检复用已占用的连接，不提交或刷新调用方的待写改动。执行时会重新检查权限，以已提交的配置为准。
+- `analyze` 使用同一数据库引擎的独立会话，提交用量和审计，不提交调用方事务。长耗时任务应先结束业务事务，避免占用连接等待模型返回。任务持久化、重试和结果的业务校验由调用方负责。
+
+## 输入、输出和计量
+
+仅接受单帧 JPEG、PNG 或 WebP。校验格式、解码和尺寸后按 EXIF 方向转正、剥离元数据并重新编码。宽高各不超过 4096 像素，原图与重编码结果均不得超过 5 MiB 或模型更低的限制。提示最多 4000 字符，输出上限为 1 至 4096 个 token，进一步受模型设置约束。
+
+服务不接收文件地址、工具或凭据。调用真实的 Chat Completions 或 Responses 协议前，会核对请求中有原提示和唯一的内嵌图片。图片缺失或被替换就终止调用。仅接受有效的助手文本，拒绝空白、工具调用和截断结果。调用方只取得文本和必要的计量信息，不会取到原始响应、推理内容或附件。
+
+调用使用网关的 `INTERNAL_TOOL`，不创建会话、Agent、记忆或工具，不使用通用结果缓存，不自动重试或跨模型、供应商回退。成功取供应商用量，缺失时沿用网关文本估算并标记 `estimated`，估算值不含图片的实际 token 开销。收到不合规输出仍按已返回的用量计量。上游失败或请求取消且没有用量时，归还预扣的 token 并保留本次请求频率记录。
+
+发送前和提交审计队列前均限制日志内容，保留租户、模型、供应商、格式、长度、用量、状态和耗时等元信息。失败审计不写入上游错误正文。业务调用方也应避免将图片、原提示、模型文本或完整异常写入日志和队列。
+
+## 隔离验证
+
+`tests/services/test_business_vision.py` 使用合成图和真实 OpenAI SDK 的 `httpx.MockTransport` 验证两种协议、图片缺失、限流、取消、计量及日志脱敏。`tests/integration/test_business_vision_postgresql.py` 仅接受 `BUSINESS_VISION_POSTGRES_DSN` 指定的本机隔离库，验证真实套餐、模型和多密钥筛选、事务隔离及事务提交后的审计投递。测试拦截外部模型请求、Redis 和消息投递，不需要真实密钥或客户图片。

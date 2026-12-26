@@ -124,7 +124,9 @@ class AIModelRepository(BaseRepository[AIModel]):
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_ready_chat_with_active_provider(self, model_id: int) -> AIModel | None:
+    async def get_ready_chat_with_active_provider(
+        self, model_id: int
+    ) -> AIModel | None:
         """
         获取可用于智能体的启用对话模型（供应商也必须启用）。
         Get an active chat model whose provider is also active.
@@ -328,6 +330,27 @@ class AIModelRepository(BaseRepository[AIModel]):
                 nulls_last(AIModel.context_window.desc()),
                 AIModel.id.asc(),
             )
+        )
+        result = await self.db.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_ready_vision_models(self) -> list[AIModel]:
+        """列出启用且由启用供应商提供的视觉对话模型。"""
+        from app.models.ai import AIProvider
+
+        stmt = (
+            select(AIModel)
+            .join(AIProvider, AIProvider.id == AIModel.provider_id)
+            .where(
+                AIModel.type == ModelTypeEnum.CHAT.value,
+                AIModel.supports_vision.is_(True),
+                AIModel.is_active.is_(True),
+                AIModel.is_deleted.is_(False),
+                AIProvider.is_active.is_(True),
+                AIProvider.is_deleted.is_(False),
+            )
+            .options(selectinload(AIModel.provider))
+            .order_by(AIModel.id.asc())
         )
         result = await self.db.execute(stmt)
         return list(result.scalars().all())

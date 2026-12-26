@@ -2,9 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
+from contextlib import nullcontext
 from typing import Any
 
+from anyio import fail_after
+
+from app.ai.business_vision_policy import (
+    authorized_model,
+    image_url,
+    ready_model,
+    valid_answer,
+    vision_key,
+    vision_log_data,
+)
 from app.ai.exceptions import AIGatewayError
 from app.ai.gateway_support.adapter_support import build_adapter_extra
 from app.ai.gateway_support.call_log_bridge import GatewayCallLogBridge
@@ -12,6 +24,8 @@ from app.ai.gateway_support.failover_orchestrator import (
     build_gateway_fallback_requirements,
     scrub_gateway_failover_runtime_kwargs,
 )
+from app.ai.quota_exceptions import QuotaExceeded
+from app.ai.rate_limiter import RateLimitExceeded
 from app.ai.types import ChatMessage, ChatResponse, messages_to_dicts
 from app.ai.usage_mode import resolve_chat_usage
 from app.core.i18n import _
@@ -48,6 +62,10 @@ async def execute_chat(
     routed_model_id: int | None = None,
     route_reason: str | None = None,
     call_type: str = CallTypeEnum.MAIN_CHAT.value,
+    cache_enabled: bool = True,
+    allow_failover: bool = True,
+    redact_call_content: bool = False,
+    call_log_metadata: dict[str, Any] | None = None,
     adapter_registry: Any,
     token_counter: Any,
     cost_calculator: Any,
@@ -59,13 +77,49 @@ async def execute_chat(
     """Execute the chat call chain for AIGateway.chat()."""
     start_time = time.time()
 
-    provider, api_key = await gateway.get_provider_and_key(provider_code, tenant_id)
+    if redact_call_content:
+        if type(tenant_id) is not int or tenant_id <= 0:
+            raise BusinessException(
+                message=_("ai.error.business_vision.tenant_required")
+            )
+        provider = await gateway.provider_repo.get_by_code(provider_code)
+        if not provider or not (
+            api_key := await vision_key(gateway.api_key_repo, provider.id, tenant_id)
+        ):
+            raise BusinessException(
+                message=_("ai.error.business_vision.not_configured")
+            )
+    else:
+        provider, api_key = await gateway.get_provider_and_key(provider_code, tenant_id)
     ai_model = await gateway._get_model(model, provider.id)
 
     if not ai_model:
         raise NotFoundException(message=_("ai.error.model_not_found"))
 
     model_id = ai_model.id
+    if redact_call_content:
+        from app.ai.adapters.openai_adapter import OpenAIAdapter
+
+        call_log_metadata = vision_log_data(call_log_metadata)
+        if (
+            call_type != CallTypeEnum.INTERNAL_TOOL.value
+            or ai_model.id != call_log_metadata.get("model_id")
+            or provider.id != call_log_metadata.get("provider_id")
+            or ai_model.code != model
+            or provider.code != provider_code
+            or not ready_model(ai_model, provider)
+            or not authorized_model(ai_model, tenant_id)
+            or adapter_registry.get_adapter(provider.type) is not OpenAIAdapter
+            or stream
+            or tools
+            or tool_choice
+        ):
+            raise BusinessException(
+                message=_("ai.error.business_vision.model_unavailable")
+            )
+        image_url(messages)
+        cache_enabled = allow_failover = False
+        kwargs = {"supports_vision": True, "_runtime_client_max_retries_override": 0}
     should_meter_usage = GatewayCallLogBridge.should_meter_usage(tenant_id)
     should_record_call_log = GatewayCallLogBridge.should_record_call_log(tenant_id)
     call_user_type = GatewayCallLogBridge.resolve_call_user_type(tenant_id, user_type)
@@ -76,7 +130,7 @@ async def execute_chat(
         billing_context=billing_context,
     )
 
-    use_cache = temperature == 0 and not stream
+    use_cache = cache_enabled and temperature == 0 and not stream
     cache_key = None
 
     if use_cache:
@@ -104,12 +158,9 @@ async def execute_chat(
         estimated_input = token_counter.count_messages_tokens(
             messages_to_dicts(messages)
         )
-    if should_meter_usage:
+    if should_meter_usage and not redact_call_content:
         metering_context = await gateway.usage_recorder.check_rate_and_quota(
-            tenant_id,
-            model_id,
-            ai_model,
-            estimated_input,
+            tenant_id, model_id, ai_model, estimated_input
         )
 
     GatewayCallLogBridge.warn_policy_not_loaded(
@@ -119,6 +170,11 @@ async def execute_chat(
         agent_id=agent_id,
     )
     try:
+        if redact_call_content and should_meter_usage:
+            with fail_after(10, shield=True):
+                metering_context = await gateway.usage_recorder.check_rate_and_quota(
+                    tenant_id, model_id, ai_model, estimated_input
+                )
         response, retry_count, used_api_key = await gateway._execute_with_retry(
             provider=provider,
             api_key=api_key,
@@ -143,21 +199,70 @@ async def execute_chat(
                     ai_model=ai_model,
                     tenant_id=tenant_id,
                 ),
+                **({"internal_redact_content": True} if redact_call_content else {}),
             },
+            **({"max_retries": 0} if redact_call_content else {}),
         )
-    except AIGatewayError as original_error:
+    except (
+        AIGatewayError,
+        asyncio.CancelledError,
+        RateLimitExceeded,
+        QuotaExceeded,
+    ) as original_error:
+        if redact_call_content:
+            # BusinessVisionService uses a dedicated transaction. The queue defers
+            # failure events until commit. Preserve them even under a cancelled deadline.
+            with fail_after(10, shield=True):
+                if metering_context is not None:
+                    await gateway.usage_recorder.record_usage_and_adjust(
+                        tenant_id=tenant_id,
+                        model_id=model_id,
+                        request_type=RequestTypeEnum.CHAT.value,
+                        input_tokens=0,
+                        output_tokens=0,
+                        total_tokens=0,
+                        cost=0,
+                        estimated_input=estimated_input,
+                        latency_ms=int((time.time() - start_time) * 1000),
+                        metering_context=metering_context,
+                    )
+                await gateway.usage_recorder.log_call_failure(
+                    error=original_error,
+                    start_time=start_time,
+                    provider=provider,
+                    model=model,
+                    model_id=model_id,
+                    messages=[],
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    top_p=top_p,
+                    tools=None,
+                    request_type=RequestTypeEnum.CHAT.value,
+                    tenant_id=tenant_id,
+                    call_type=call_type,
+                    redact_content=True,
+                    safe_metadata=call_log_metadata,
+                )
+                await gateway.db.commit()
+            raise
+        if not isinstance(original_error, AIGatewayError):
+            raise
         await gateway.failover.record_provider_runtime_failure(
             provider.id,
             model_id=model_id,
             error=original_error,
         )
-        fallback_model = await gateway.failover.get_fallback_model(
-            model_id,
-            **build_gateway_fallback_requirements(
-                messages=messages,
-                tools=tools,
-                estimated_input=estimated_input,
-            ),
+        fallback_model = (
+            await gateway.failover.get_fallback_model(
+                model_id,
+                **build_gateway_fallback_requirements(
+                    messages=messages,
+                    tools=tools,
+                    estimated_input=estimated_input,
+                ),
+            )
+            if allow_failover
+            else None
         )
         if not fallback_model:
             await gateway.usage_recorder.log_call_failure(
@@ -288,9 +393,10 @@ async def execute_chat(
 
     latency_ms = int((time.time() - start_time) * 1000)
 
+    rejected_answer = redact_call_content and not valid_answer(response)
     usage = resolve_chat_usage(
         messages=messages,
-        output_text=response.message.content or "",
+        output_text="" if rejected_answer else response.message.content or "",
         input_tokens=response.input_tokens,
         output_tokens=response.output_tokens,
         total_tokens=response.total_tokens,
@@ -300,6 +406,10 @@ async def execute_chat(
     output_tokens = usage.output_tokens
     total_tokens = usage.total_tokens
 
+    if redact_call_content:
+        response.input_tokens = input_tokens
+        response.output_tokens = output_tokens
+        response.total_tokens = total_tokens
     cost = cost_calculator.calculate_cost(ai_model, input_tokens, output_tokens)
     GatewayCallLogBridge.attach_runtime_metadata(
         response,
@@ -310,39 +420,50 @@ async def execute_chat(
 
     if should_meter_usage:
         assert tenant_id is not None
-        await gateway.usage_recorder.record_usage_and_adjust(
-            tenant_id=tenant_id,
-            model_id=model_id,
-            request_type=RequestTypeEnum.CHAT.value,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            total_tokens=total_tokens,
-            cost=cost,
-            estimated_input=estimated_input,
-            latency_ms=latency_ms,
-            user_id=user_id,
-            metering_context=metering_context,
-        )
+        with fail_after(10, shield=True) if redact_call_content else nullcontext():
+            await gateway.usage_recorder.record_usage_and_adjust(
+                tenant_id=tenant_id,
+                model_id=model_id,
+                request_type=RequestTypeEnum.CHAT.value,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_tokens=total_tokens,
+                cost=cost,
+                estimated_input=estimated_input,
+                latency_ms=latency_ms,
+                user_id=user_id,
+                metering_context=metering_context,
+            )
 
     used_api_key.increment_usage()
 
     if should_record_call_log:
         try:
             assert tenant_id is not None
-            request_data = GatewayCallLogBridge.build_request_log_data(
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                top_p=top_p,
-                tools=tools,
-                tool_choice=tool_choice,
-                all_tool_names=all_tool_names,
-                retry_count=retry_count,
-                tool_use_policy_family=tool_use_policy_family,
-                tool_use_policy_mode=tool_use_policy_mode,
-                allowed_tool_names=allowed_tool_names,
-                breach_retry_result=breach_retry_result,
-            )
+            if redact_call_content:
+                request_data = vision_log_data(call_log_metadata)
+                response_data = {
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "total_tokens": total_tokens,
+                    "usage_mode": usage.usage_mode,
+                }
+            else:
+                request_data = GatewayCallLogBridge.build_request_log_data(
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    top_p=top_p,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    all_tool_names=all_tool_names,
+                    retry_count=retry_count,
+                    tool_use_policy_family=tool_use_policy_family,
+                    tool_use_policy_mode=tool_use_policy_mode,
+                    allowed_tool_names=allowed_tool_names,
+                    breach_retry_result=breach_retry_result,
+                )
+                response_data = usage_recorder_cls.serialize_response(response)
 
             await gateway.usage_recorder.call_log_service.log_call_async(
                 tenant_id=tenant_id,
@@ -350,13 +471,15 @@ async def execute_chat(
                 provider_id=provider.id,
                 request_type=RequestTypeEnum.CHAT.value,
                 request_data=request_data,
-                response_data=usage_recorder_cls.serialize_response(response),
+                response_data=response_data,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 total_tokens=total_tokens,
                 cost=cost,
                 latency_ms=latency_ms,
-                status=CallStatusEnum.SUCCESS.value,
+                status=CallStatusEnum.FAILED.value
+                if rejected_answer
+                else CallStatusEnum.SUCCESS.value,
                 user_id=user_id,
                 user_type=call_user_type,
                 agent_id=agent_id,
@@ -371,9 +494,13 @@ async def execute_chat(
                 call_type=call_type,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.error("AI call log enqueue failed: {}", str(exc))
+            logger.error(
+                "AI call log enqueue failed: {}",
+                type(exc).__name__ if redact_call_content else str(exc),
+            )
 
-    await gateway.db.commit()
+    with fail_after(10, shield=True) if redact_call_content else nullcontext():
+        await gateway.db.commit()
 
     if use_cache and cache_key:
         try:

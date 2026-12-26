@@ -102,7 +102,13 @@ class RetryService:
                     log_key,
                 )
 
-                response = await call_fn(adapter)
+                if extra.get("internal_redact_content"):
+                    from app.ai.business_vision_policy import private_sdk_logging
+
+                    with private_sdk_logging():
+                        response = await call_fn(adapter)
+                else:
+                    response = await call_fn(adapter)
 
                 if attempt > 0:
                     logger.info(
@@ -115,6 +121,8 @@ class RetryService:
                 return response, attempt, current_key
 
             except AIGatewayError as e:
+                if extra.get("internal_redact_content"):
+                    break  # Raise a clean ProviderError outside the upstream exception context.
                 last_error = e
 
                 if not is_retryable(e):
@@ -168,6 +176,8 @@ class RetryService:
                 await asyncio.sleep(delay)
 
             except Exception as e:
+                if extra.get("internal_redact_content"):
+                    break
                 logger.error(
                     "Unexpected error: provider={} model={} error={}",
                     provider.code,

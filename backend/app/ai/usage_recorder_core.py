@@ -16,6 +16,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.business_vision_policy import vision_log_data
 from app.ai.quota_exceptions import QuotaExceeded
 from app.ai.quota_manager import QuotaManager
 from app.ai.rate_limiter import (
@@ -243,6 +244,8 @@ class UsageRecorder:
         context_sources: list[dict[str, Any]] | None = None,
         metering_context: UsageMeteringContext | None = None,
         call_type: str = CallTypeEnum.MAIN_CHAT.value,
+        redact_content: bool = False,
+        safe_metadata: dict[str, Any] | None = None,
     ) -> None:
         """
         记录失败调用日志到 DB（用于审计追踪）/ Log failed call to DB (for audit trail).
@@ -254,63 +257,79 @@ class UsageRecorder:
         try:
             assert tenant_id is not None
             latency_ms = self._elapsed_milliseconds(start_time)
-            request_data = {
-                "messages": messages_to_dicts(messages),
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "top_p": top_p,
-                "tools": tools,
-                "tool_choice": tool_choice,
-                "runtime_identity": get_runtime_identity_tag(),
-                "selected_tool_names": selected_tool_names or [],
-                "all_tool_names": all_tool_names or selected_tool_names or [],
-                "tool_use_policy": {
-                    "family": tool_use_policy_family or "none",
-                    "mode": tool_use_policy_mode or ("auto" if tools else "none"),
-                    "allowed_tool_names": allowed_tool_names or [],
-                },
-            }
-            if breach_retry_result:
-                request_data["breach_retry_result"] = breach_retry_result
-            request_data = self._inject_turn_diagnostics(
-                request_data,
-                status=CallStatusEnum.FAILED.value,
-                default_termination_reason="error",
-                selected_tool_names=selected_tool_names,
-                selected_skill_names=self._normalize_string_list(
-                    (turn_record or {}).get("selected_skill_names")
-                    if isinstance(turn_record, dict)
-                    else []
-                ),
-                turn_record=turn_record,
-                protocol_path=protocol_path,
-                context_sources=context_sources,
-                fallback_history=(
-                    (turn_record or {}).get("fallback_history")
-                    if isinstance(turn_record, dict)
-                    else None
-                ),
-                sync_rescue=(
-                    (turn_record or {}).get("metadata", {}).get("sync_rescue")
-                    if isinstance((turn_record or {}).get("metadata"), dict)
-                    else None
-                ),
-                should_record_call_log=True,
+            request_data = (
+                vision_log_data(safe_metadata)
+                if redact_content
+                else {
+                    "messages": messages_to_dicts(messages),
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "top_p": top_p,
+                    "tools": tools,
+                    "tool_choice": tool_choice,
+                    "runtime_identity": get_runtime_identity_tag(),
+                    "selected_tool_names": selected_tool_names or [],
+                    "all_tool_names": all_tool_names or selected_tool_names or [],
+                    "tool_use_policy": {
+                        "family": tool_use_policy_family or "none",
+                        "mode": tool_use_policy_mode or ("auto" if tools else "none"),
+                        "allowed_tool_names": allowed_tool_names or [],
+                    },
+                }
             )
+            if redact_content:
+                turn_record = protocol_path = context_sources = route_reason = None
+                billing_context = None
+                agent_id = conversation_id = routed_model_id = user_id = None
+                call_type = CallTypeEnum.INTERNAL_TOOL.value
+            else:
+                if breach_retry_result:
+                    request_data["breach_retry_result"] = breach_retry_result
+                request_data = self._inject_turn_diagnostics(
+                    request_data,
+                    status=CallStatusEnum.FAILED.value,
+                    default_termination_reason="error",
+                    selected_tool_names=selected_tool_names,
+                    selected_skill_names=self._normalize_string_list(
+                        (turn_record or {}).get("selected_skill_names")
+                        if isinstance(turn_record, dict)
+                        else []
+                    ),
+                    turn_record=turn_record,
+                    protocol_path=protocol_path,
+                    context_sources=context_sources,
+                    fallback_history=(
+                        (turn_record or {}).get("fallback_history")
+                        if isinstance(turn_record, dict)
+                        else None
+                    ),
+                    sync_rescue=(
+                        (turn_record or {}).get("metadata", {}).get("sync_rescue")
+                        if isinstance((turn_record or {}).get("metadata"), dict)
+                        else None
+                    ),
+                    should_record_call_log=True,
+                )
             await self.call_log_service.log_call_async(
                 tenant_id=tenant_id,
                 model_id=model_id,
                 provider_id=provider.id,
                 request_type=request_type,
                 request_data=request_data,
-                response_data={"error": str(error)},
+                response_data=(
+                    {"status": "failed", "error_type": type(error).__name__}
+                    if redact_content
+                    else {"error": str(error)}
+                ),
                 input_tokens=0,
                 output_tokens=0,
                 total_tokens=0,
                 cost=0,
                 latency_ms=latency_ms,
                 status=CallStatusEnum.FAILED.value,
-                error_message=str(error),
+                error_message=(
+                    "AI internal call failed" if redact_content else str(error)
+                ),
                 user_id=user_id,
                 user_type=self._resolve_call_user_type(tenant_id, user_type),
                 agent_id=agent_id,
@@ -333,7 +352,10 @@ class UsageRecorder:
                 should_record_call_log=True,
             )
         except Exception as log_err:
-            logger.error("Record usage failed: {}", str(log_err))
+            logger.error(
+                "Record usage failed: {}",
+                type(log_err).__name__ if redact_content else str(log_err),
+            )
 
     async def on_stream_complete(
         self,
