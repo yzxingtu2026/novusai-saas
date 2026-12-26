@@ -27,6 +27,7 @@ from app.ai.rate_limiter import RateLimitExceeded
 from app.ai.types import ChatMessage, ChatResponse
 from app.ai.usage_recorder_core import UsageRecorder
 from app.core.data_permission import data_permission_ctx
+from app.core.security import TOKEN_SCOPE_TENANT_ADMIN
 from app.exceptions import AuthorizationException, BusinessException, NotFoundException
 from app.models.tenant import Tenant, TenantPlan
 
@@ -242,6 +243,76 @@ async def test_failure_audit_redacts_prompt_and_image():
     assert "secret prompt" not in str(kwargs)
     assert "provider saw" not in str(kwargs)
     assert kwargs["request_data"]["image_bytes"] == 123
+    assert kwargs["billing_context"] == {"billing_tenant_id": 7}
+    assert kwargs["input_tokens"] is None
+    assert kwargs["cost"] is None
+
+
+@pytest.mark.parametrize(
+    ("job_id", "trigger"),
+    [
+        (1, "manual"),
+        (7, "automatic"),
+        (None, None),
+    ],
+)
+def test_job_context_accepts_only_complete_valid_pairs(job_id, trigger):
+    BusinessVisionService._validate_job_context(job_id, trigger)
+
+
+@pytest.mark.parametrize(
+    ("job_id", "trigger"),
+    [
+        (1, None),
+        (None, "manual"),
+        (0, "manual"),
+        (True, "manual"),
+        (1, "scheduled"),
+        (1, []),
+    ],
+)
+def test_job_context_rejects_partial_or_invalid_pairs(job_id, trigger):
+    with pytest.raises(BusinessException):
+        BusinessVisionService._validate_job_context(job_id, trigger)
+
+
+@pytest.mark.asyncio
+async def test_verified_tenant_admin_identity_is_resolved_from_permission_context(
+    service,
+):
+    service.db.get.return_value = SimpleNamespace(
+        id=19, tenant_id=7, is_active=True, is_deleted=False
+    )
+    token = data_permission_ctx.set(
+        {
+            "current_tenant_id": 7,
+            "current_user_id": 19,
+            "current_user_scope": TOKEN_SCOPE_TENANT_ADMIN,
+        }
+    )
+    try:
+        assert await service._resolve_verified_identity() == 19
+    finally:
+        data_permission_ctx.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_identity_with_wrong_tenant_admin_ownership_is_rejected(service):
+    service.db.get.return_value = SimpleNamespace(
+        id=19, tenant_id=8, is_active=True, is_deleted=False
+    )
+    token = data_permission_ctx.set(
+        {
+            "current_tenant_id": 7,
+            "current_user_id": 19,
+            "current_user_scope": TOKEN_SCOPE_TENANT_ADMIN,
+        }
+    )
+    try:
+        with pytest.raises(AuthorizationException):
+            await service._resolve_verified_identity()
+    finally:
+        data_permission_ctx.reset(token)
 
 
 async def _analyze(service, **overrides):
@@ -567,7 +638,9 @@ async def test_isolated_openai_sdk_wire_and_redaction(
         event["request_data"]["task"] == "business_vision"
         and event["request_data"]["image_mime"] == "image/png"
     )
-    assert event["total_tokens"] == usage["total_tokens"]
+    assert event["total_tokens"] == (usage["total_tokens"] if case == "ok" else None)
+    assert event["user_type"] is None and event["user_id"] is None
+    assert event["billing_context"]["billing_tenant_id"] == 7
     if case == "ok":
         assert event["response_data"]["usage_mode"] == "actual"
     for private in (

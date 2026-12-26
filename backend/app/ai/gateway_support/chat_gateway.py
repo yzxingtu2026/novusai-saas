@@ -139,7 +139,16 @@ async def execute_chat(
         kwargs = {"supports_vision": True, "_runtime_client_max_retries_override": 0}
     should_meter_usage = GatewayCallLogBridge.should_meter_usage(tenant_id)
     should_record_call_log = GatewayCallLogBridge.should_record_call_log(tenant_id)
-    call_user_type = GatewayCallLogBridge.resolve_call_user_type(tenant_id, user_type)
+    if redact_call_content:
+        # Vision identities have been checked by the business entrypoint.
+        # No actor is preferable to assigning an administrator to a system job.
+        call_user_type = "tenant_admin" if user_id else None
+        billing_context = {"access_channel": "tenant_admin"} if user_id else {}
+        agent_id = conversation_id = routed_model_id = route_reason = None
+    else:
+        call_user_type = GatewayCallLogBridge.resolve_call_user_type(
+            tenant_id, user_type
+        )
     resolved_billing_context = GatewayCallLogBridge.resolve_billing_context(
         tenant_id,
         user_id=user_id,
@@ -260,6 +269,9 @@ async def execute_chat(
                     tools=None,
                     request_type=RequestTypeEnum.CHAT.value,
                     tenant_id=tenant_id,
+                    user_id=user_id,
+                    user_type=call_user_type,
+                    billing_context=resolved_billing_context,
                     call_type=call_type,
                     redact_content=True,
                     safe_metadata=call_log_metadata,
@@ -470,6 +482,14 @@ async def execute_chat(
                     "output_tokens": output_tokens,
                     "total_tokens": total_tokens,
                     "usage_mode": usage.usage_mode,
+                    **(
+                        {
+                            "status": "invalid_response",
+                            "error_type": "BusinessVisionInvalidResponse",
+                        }
+                        if rejected_answer
+                        else {}
+                    ),
                 }
             else:
                 request_data = GatewayCallLogBridge.build_request_log_data(

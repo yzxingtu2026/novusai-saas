@@ -9,6 +9,7 @@ Extracted from AIGateway to reduce God Object complexity.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import time
 from datetime import date
@@ -289,8 +290,15 @@ class UsageRecorder:
             )
             if redact_content:
                 turn_record = protocol_path = context_sources = route_reason = None
-                billing_context = None
-                agent_id = conversation_id = routed_model_id = user_id = None
+                # Do not forward a caller-provided billing payload or chat context.
+                billing_context = {"billing_tenant_id": tenant_id}
+                if user_id:
+                    billing_context.update(
+                        actor_user_id=user_id,
+                        actor_user_type="tenant_admin",
+                        access_channel="tenant_admin",
+                    )
+                agent_id = conversation_id = routed_model_id = None
                 call_type = CallTypeEnum.INTERNAL_TOOL.value
             else:
                 if breach_retry_result:
@@ -320,28 +328,37 @@ class UsageRecorder:
                     ),
                     should_record_call_log=True,
                 )
+            if redact_content:
+                state = "failed"
+                if isinstance(error, asyncio.CancelledError):
+                    state = "interrupted"
+                elif isinstance(error, TimeoutError):
+                    state = "timeout"
+                response = {"status": state, "error_type": type(error).__name__}
+                message = f"AI internal call {state}"
+            else:
+                response = {"error": str(error)}
+                message = str(error)
             await self.call_log_service.log_call_async(
                 tenant_id=tenant_id,
                 model_id=model_id,
                 provider_id=provider.id,
                 request_type=request_type,
                 request_data=request_data,
-                response_data=(
-                    {"status": "failed", "error_type": type(error).__name__}
-                    if redact_content
-                    else {"error": str(error)}
-                ),
-                input_tokens=0,
-                output_tokens=0,
-                total_tokens=0,
-                cost=0,
+                response_data=response,
+                # A reservation release has zero tokens. A failed call without a
+                # response has unknown usage, which is different in the audit.
+                input_tokens=None if redact_content else 0,
+                output_tokens=None if redact_content else 0,
+                total_tokens=None if redact_content else 0,
+                cost=None if redact_content else 0,
                 latency_ms=latency_ms,
                 status=CallStatusEnum.FAILED.value,
-                error_message=(
-                    "AI internal call failed" if redact_content else str(error)
-                ),
+                error_message=message,
                 user_id=user_id,
-                user_type=self._resolve_call_user_type(tenant_id, user_type),
+                user_type=user_type
+                if redact_content
+                else self._resolve_call_user_type(tenant_id, user_type),
                 agent_id=agent_id,
                 conversation_id=conversation_id,
                 billing_context=billing_context,

@@ -14,6 +14,9 @@ if options["available"]:
         mime_type="image/jpeg",
         prompt="识别图片中的状态",
         max_tokens=256,
+        # 定时任务必须成对提供；manual / automatic 只用于安全审计元数据。
+        job_id=42,
+        trigger="manual",
     )
     text = response.message.content
 ```
@@ -30,6 +33,13 @@ if options["available"]:
 后台非流式视觉识别使用 Chat Completions 时，只有百炼官方兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1`，且模型为 `qwen3.5-flash` 或其日期快照，才由服务端固定发送 `enable_thinking=false`。这能减少短答案请求的思考耗时。该入口不接受外部 `extra_body`。普通聊天和 Responses 保持原有配置。
 
 ## 输入、输出和计量
+
+### 发起人和审计归属
+
+- 传入任务时，`job_id` 必须为正整数，`trigger` 只能为 `manual` 或 `automatic`。两项一起提供，调用前重新核验 `data_permission_ctx` 中的企业与管理员。原有不带批次的系统调用可以不提供身份。
+- 计费归属以本次调用的企业为准。自动任务标明系统自动和启用人。账号与任务元数据只用于审计，不发给供应商。
+- 列表和详情通过原权限返回 `vision`，只含批次、触发方式、调用结果和计量可信度。视觉详情不返回原始请求或响应。历史 `task=business_vision`、`internal=true`、`call_type=internal_tool` 记录缺少身份时标明未记录，不推测调用人。
+- 取消表示调用中断，不能推断发生在哪一环。没有真实用量时费用和用量均显示未知。收到无效响应时保留实际计量。调用结果不代表业务已经采纳。
 
 仅接受单帧 JPEG、PNG 或 WebP。校验格式、解码和尺寸后按 EXIF 方向转正、剥离元数据并重新编码。宽高各不超过 4096 像素，原图与重编码结果均不得超过 5 MiB 或模型更低的限制。提示最多 4000 字符，输出上限为 1 至 4096 个 token，进一步受模型设置约束。
 

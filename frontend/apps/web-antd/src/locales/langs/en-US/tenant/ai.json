@@ -107,6 +107,36 @@
     "name": "Call Logs",
     "pageDesc": "View all AI call records in your tenant, including status, usage, and error details.",
     "requestType": "Request Type",
+    "vision": {
+      "title": "Business vision task",
+      "taskOrAgent": "Agent / Task",
+      "typeOrTrigger": "Type / Trigger",
+      "batch": "Batch",
+      "duration": "Duration",
+      "triggerLabel": "Trigger",
+      "trigger": {
+        "manual": "Manual",
+        "automatic": "Automatic",
+        "unknown": "Not recorded"
+      },
+      "initiatedBy": "Initiated by",
+      "enabledBy": "Enabled by",
+      "notRecorded": "Not recorded",
+      "unknown": "Unknown",
+      "status": {
+        "success": "Success",
+        "interrupted": "Interrupted",
+        "timeout": "Timed out",
+        "invalid_response": "Invalid result",
+        "failed": "Failed"
+      },
+      "reason": {
+        "interrupted": "The task was interrupted before completion. The cause was not recorded.",
+        "timeout": "The task did not finish within the time limit.",
+        "invalid_response": "The model returned a result that could not be used for recognition.",
+        "failed": "The task failed. The cause is unknown."
+      }
+    },
     "inputTokens": "Input Tokens",
     "outputTokens": "Output Tokens",
     "totalTokens": "Total Tokens",

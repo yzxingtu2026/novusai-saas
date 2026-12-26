@@ -23,6 +23,19 @@ export interface MonitoringActorInfo {
   username?: null | string;
 }
 
+export interface MonitoringVisionInfo {
+  job_id: null | number;
+  trigger: 'automatic' | 'manual' | null;
+  outcome:
+    | 'failed'
+    | 'interrupted'
+    | 'invalid_response'
+    | 'success'
+    | 'timeout';
+  usage_known: boolean;
+  usage_mode: null | string;
+}
+
 export interface MonitoringCallLogInfo {
   id: number;
   tenant_id: null | number;
@@ -51,10 +64,10 @@ export interface MonitoringCallLogInfo {
   agent_name?: null | string;
   caller_name?: null | string;
   request_type: string;
-  input_tokens: number;
-  output_tokens: number;
-  total_tokens: number;
-  cost: number;
+  input_tokens: null | number;
+  output_tokens: null | number;
+  total_tokens: null | number;
+  cost: null | number;
   latency_ms: null | number;
   status: string;
   trace_id?: null | string;
@@ -62,6 +75,11 @@ export interface MonitoringCallLogInfo {
   created_at: string;
   request_data?: null | Record<string, unknown>;
   response_data?: null | Record<string, unknown>;
+  activity_type?: null | string;
+  is_business_vision?: boolean;
+  vision?: MonitoringVisionInfo | null;
+  usage_known?: boolean;
+  usage_mode?: null | string;
 }
 
 export interface MonitoringConversationMessage {

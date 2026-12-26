@@ -107,6 +107,36 @@
     "name": "调用日志",
     "pageDesc": "查看企业内所有 AI 调用记录，包括状态、用量和错误详情。",
     "requestType": "请求类型",
+    "vision": {
+      "title": "后台视觉任务",
+      "taskOrAgent": "智能体 / 任务",
+      "typeOrTrigger": "类型 / 触发方式",
+      "batch": "任务批次",
+      "duration": "耗时",
+      "triggerLabel": "触发方式",
+      "trigger": {
+        "manual": "手动发起",
+        "automatic": "系统自动",
+        "unknown": "未记录"
+      },
+      "initiatedBy": "发起账号",
+      "enabledBy": "启用人",
+      "notRecorded": "未记录",
+      "unknown": "未知",
+      "status": {
+        "success": "成功",
+        "interrupted": "已中断",
+        "timeout": "超时",
+        "invalid_response": "结果无效",
+        "failed": "失败"
+      },
+      "reason": {
+        "interrupted": "任务在完成前中断，具体原因未记录。",
+        "timeout": "任务未在规定时间内完成。",
+        "invalid_response": "模型返回的结果不符合要求，无法用于识别。",
+        "failed": "任务未完成，暂时无法确定失败原因。"
+      }
+    },
     "inputTokens": "输入 Tokens",
     "outputTokens": "输出 Tokens",
     "totalTokens": "总 Tokens",

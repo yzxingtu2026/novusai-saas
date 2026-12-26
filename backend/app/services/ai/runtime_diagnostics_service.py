@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
+from app.core.vision_audit import vision_details
 from app.exceptions import NotFoundException
 from app.models.ai.call_log import AICallLog
 from app.services.ai.monitoring_read_model_projector import (
@@ -230,6 +231,9 @@ class RuntimeDiagnosticsService:
         if call_log is None and conversation_turn is None:
             raise NotFoundException(message="AI call log not found")
 
+        if call_log is not None and vision_details(call_log):
+            return self._build_business_vision_root_cause(call_log)
+
         call_log_diagnostics = (
             MonitoringReadModelProjector.extract_call_trace_diagnostics(
                 call_log.request_metadata
@@ -295,6 +299,53 @@ class RuntimeDiagnosticsService:
                 "provider_id": call_log.provider_id if call_log is not None else None,
                 "model_id": call_log.model_id if call_log is not None else None,
                 "turn": turn,
+            },
+        }
+
+    @staticmethod
+    def _build_business_vision_root_cause(call_log: AICallLog) -> dict[str, Any]:
+        vision = vision_details(call_log)
+        if not vision:
+            raise ValueError("Not a business vision call")
+        state = vision["outcome"]
+        code, summary = {
+            "success": (None, "The visual model returned a response."),
+            "interrupted": (
+                "interrupted",
+                "The call was interrupted before completion.",
+            ),
+            "timeout": ("timeout", "The call reached a time limit."),
+            "invalid_response": (
+                "business_vision_invalid_response",
+                "The model response was unusable.",
+            ),
+            "failed": ("business_vision_failed", "The visual model call failed."),
+        }[state]
+        measured = vision["usage_known"]
+        usage = {
+            field: getattr(call_log, field) if measured else None
+            for field in ("input_tokens", "output_tokens", "total_tokens", "cost")
+        }
+        usage.update(known=measured, usage_mode=vision["usage_mode"])
+        return {
+            "status": "success" if state == "success" else "failed",
+            "activity_type": "business_vision",
+            "failure_layer": None,
+            "cause_code": code,
+            "summary": summary,
+            "evidence": [{"type": "business_vision", "usage": usage}],
+            "first_fix": None,
+            "confidence": None,
+            "recovered_via_retry": False,
+            "related_ids": {
+                "call_log_id": call_log.id,
+                "trace_id": call_log.trace_id,
+                "conversation_id": None,
+                "conversation_message_id": None,
+                "agent_id": None,
+                "provider_id": call_log.provider_id,
+                "model_id": call_log.model_id,
+                "turn": None,
             },
         }
 

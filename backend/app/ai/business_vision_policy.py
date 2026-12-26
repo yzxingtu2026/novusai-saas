@@ -170,6 +170,10 @@ def vision_log_data(metadata: dict[str, Any] | None) -> dict[str, Any]:
         mime = metadata.get("image_mime")
         if mime in ("image/jpeg", "image/png", "image/webp"):
             data["image_mime"] = mime
+        trigger = metadata.get("trigger")
+        job_id = metadata.get("job_id")
+        if type(job_id) is int and job_id > 0 and trigger in ("manual", "automatic"):
+            data.update(job_id=job_id, trigger=trigger)
     return data
 
 
