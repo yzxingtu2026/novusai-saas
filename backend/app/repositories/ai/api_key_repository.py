@@ -4,7 +4,7 @@ AI 供应商密钥 Repository / AI API Key Repository
 处理 AI API Key 数据访问 / Handles AI API key data access.
 """
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, update
 
 from app.core.base_repository import BaseRepository
 from app.enums.common import ResourceScopeEnum
@@ -27,6 +27,50 @@ class ProviderApiKeyRepository(BaseRepository[ProviderApiKey]):
     """
 
     model = ProviderApiKey
+
+    async def reserve_limited_usage(self, key: ProviderApiKey) -> bool:
+        """Atomically reserve one use before an upstream request is sent."""
+        if key.usage_limit is None:
+            return True
+        stmt = (
+            update(ProviderApiKey)
+            .where(
+                ProviderApiKey.id == key.id,
+                ProviderApiKey.is_active.is_(True),
+                ProviderApiKey.is_deleted.is_(False),
+                ProviderApiKey.usage_limit.is_not(None),
+                ProviderApiKey.usage_count < ProviderApiKey.usage_limit,
+            )
+            .values(
+                usage_count=ProviderApiKey.usage_count + 1,
+                last_used_at=aware_utc_now(),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        result = await self.db.execute(stmt)
+        if result.rowcount == 1:
+            key._usage_reserved = True
+            return True
+        return False
+
+    async def release_limited_usage(self, key: ProviderApiKey) -> None:
+        """Return a failed/cancelled attempt's limited-key reservation."""
+        if not getattr(key, "_usage_reserved", False):
+            return
+        stmt = (
+            update(ProviderApiKey)
+            .where(ProviderApiKey.id == key.id, ProviderApiKey.usage_count > 0)
+            .values(usage_count=ProviderApiKey.usage_count - 1)
+            .execution_options(synchronize_session=False)
+        )
+        await self.db.execute(stmt)
+        key._usage_reserved = False
+
+    async def record_successful_usage(self, key: ProviderApiKey) -> None:
+        """Persist a successful use without a read/modify/write counter race."""
+        if getattr(key, "_usage_reserved", False):
+            return
+        await self.update_usage_count(key.id)
 
     async def get_available_key(
         self, provider_id: int, tenant_id: int | None = None
@@ -250,11 +294,17 @@ class ProviderApiKeyRepository(BaseRepository[ProviderApiKey]):
             key_id: API Key ID
             increment: 增量
         """
-        key = await self.get_by_id(key_id)
-        if key:
-            key.usage_count += increment
-            key.last_used_at = aware_utc_now()
-            await self.db.commit()
+        stmt = (
+            update(ProviderApiKey)
+            .where(ProviderApiKey.id == key_id)
+            .values(
+                usage_count=ProviderApiKey.usage_count + increment,
+                last_used_at=aware_utc_now(),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await self.db.execute(stmt)
+        await self.db.commit()
 
 
 __all__ = [

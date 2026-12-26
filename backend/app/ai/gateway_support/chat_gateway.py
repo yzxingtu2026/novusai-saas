@@ -209,6 +209,13 @@ async def execute_chat(
         RateLimitExceeded,
         QuotaExceeded,
     ) as original_error:
+        if metering_context is not None:
+            from dataclasses import replace
+
+            await gateway.usage_recorder.rollback_rate_limit(
+                metering_context, estimated_input
+            )
+            metering_context = replace(metering_context, rate_limit_reservation=None)
         if redact_call_content:
             # BusinessVisionService uses a dedicated transaction. The queue defers
             # failure events until commit. Preserve them even under a cancelled deadline.
@@ -435,7 +442,10 @@ async def execute_chat(
                 metering_context=metering_context,
             )
 
-    used_api_key.increment_usage()
+    if hasattr(gateway, "api_key_repo"):
+        await gateway.api_key_repo.record_successful_usage(used_api_key)
+    else:
+        used_api_key.increment_usage()
 
     if should_record_call_log:
         try:

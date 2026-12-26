@@ -84,6 +84,9 @@ class RateLimiter:
     # KEYS[1] = tpm_key, ARGV[1] = diff
     # Returns adjusted value / 返回调整后的值
     _TPM_ADJUST_LUA = """
+    if redis.call('EXISTS', KEYS[1]) == 0 then
+        return -1
+    end
     local new_val = redis.call('INCRBY', KEYS[1], ARGV[1])
     if new_val < 0 then
         redis.call('SET', KEYS[1], '0', 'KEEPTTL')
@@ -132,7 +135,11 @@ class RateLimiter:
         tpm_key: str | None = None
 
         # RPM atomic check + record / RPM 原子检查+记录
-        if rpm_limit:
+        if rpm_limit is not None and rpm_limit <= 0:
+            raise RateLimitExceeded(
+                _("ai.error.rpm_limit_exceeded").format(count=0, limit=rpm_limit)
+            )
+        if rpm_limit is not None:
             rpm_key = f"{RateLimiter.PREFIX_RPM}{tenant_id}:{model_id}"
             window_start = current_time - RateLimiter.WINDOW_SIZE
             unique_member = f"{current_time}:{os.urandom(4).hex()}"
@@ -164,7 +171,15 @@ class RateLimiter:
             rpm_member = unique_member
 
         # TPM atomic pre-deduct + check / TPM 原子预扣减+检查
-        if tpm_limit and estimated_tokens > 0:
+        if tpm_limit is not None and tpm_limit <= 0:
+            if rpm_key and rpm_member:
+                await redis.zrem(rpm_key, rpm_member)
+            raise RateLimitExceeded(
+                _("ai.error.tpm_limit_exceeded").format(
+                    count=estimated_tokens, limit=tpm_limit
+                )
+            )
+        if tpm_limit is not None and estimated_tokens > 0:
             minute_key = current_time // 60
             prev_minute = minute_key - 1
             key_current = f"{RateLimiter.PREFIX_TPM}{tenant_id}:{model_id}:{minute_key}"
@@ -188,6 +203,8 @@ class RateLimiter:
                     tpm_count,
                     tpm_limit,
                 )
+                if rpm_key and rpm_member:
+                    await redis.zrem(rpm_key, rpm_member)
                 raise RateLimitExceeded(
                     _("ai.error.tpm_limit_exceeded").format(
                         count=tpm_count, limit=tpm_limit
@@ -229,6 +246,7 @@ class RateLimiter:
         estimated_tokens: int,
         actual_tokens: int,
         request_minute_key: int | None = None,
+        reservation: RateLimitReservation | None = None,
     ) -> None:
         """
         Adjust TPM after response: from estimated to actual.
@@ -245,15 +263,10 @@ class RateLimiter:
                 避免跨分钟边界时调整到错误的 key。缺省时使用当前时间。
         """
         diff = actual_tokens - estimated_tokens
-        if diff == 0:
+        if diff == 0 or estimated_tokens <= 0 or reservation is None or not reservation.tpm_key:
             return
         redis = await get_redis()
-        minute_key = (
-            request_minute_key
-            if request_minute_key is not None
-            else int(time.time()) // 60
-        )
-        tpm_key = f"{RateLimiter.PREFIX_TPM}{tenant_id}:{model_id}:{minute_key}"
+        tpm_key = reservation.tpm_key
         # Atomic adjust: INCRBY + floor-at-zero guard (eliminates TOCTOU race) / 原子调整：INCRBY + 不低于 0 保护（消除 TOCTOU 竞态）
         await redis.eval(
             RateLimiter._TPM_ADJUST_LUA,

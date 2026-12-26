@@ -112,7 +112,10 @@ async def execute_embedding(
             metering_context=metering_context,
         )
 
-    used_api_key.increment_usage()
+    if hasattr(gateway, "api_key_repo"):
+        await gateway.api_key_repo.record_successful_usage(used_api_key)
+    else:
+        used_api_key.increment_usage()
 
     if should_record_call_log:
         try:

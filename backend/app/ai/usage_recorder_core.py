@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import time
+from anyio import CancelScope
 from datetime import date
 from typing import Any
 
@@ -152,16 +153,18 @@ class UsageRecorder:
                 estimated_tokens=estimated_tokens,
                 request_stat_date=metering_context.request_stat_date,
             )
-        except QuotaExceeded as e:
-            await RateLimiter.rollback_precharge(
-                reservation=rate_limit_reservation,
-                estimated_tokens=estimated_tokens,
-            )
-            logger.warning(
-                "Quota blocked: tenant={} error={}",
-                tenant_id,
-                str(e),
-            )
+        except BaseException as e:
+            with CancelScope(shield=True):
+                await RateLimiter.rollback_precharge(
+                    reservation=rate_limit_reservation,
+                    estimated_tokens=estimated_tokens,
+                )
+            if isinstance(e, QuotaExceeded):
+                logger.warning(
+                    "Quota blocked: tenant={} error={}",
+                    tenant_id,
+                    str(e),
+                )
             raise
 
         return dataclasses.replace(
@@ -200,6 +203,7 @@ class UsageRecorder:
                 estimated_tokens=estimated_input,
                 actual_tokens=total_tokens,
                 request_minute_key=context.request_minute_key,
+                reservation=context.rate_limit_reservation,
             )
 
         await self.quota_manager.adjust_usage(
@@ -210,6 +214,19 @@ class UsageRecorder:
             quota_result=context.quota_check,
             stat_date=context.request_stat_date,
         )
+
+    async def rollback_rate_limit(
+        self,
+        metering_context: UsageMeteringContext | None,
+        estimated_tokens: int,
+    ) -> None:
+        if metering_context is None:
+            return
+        with CancelScope(shield=True):
+            await RateLimiter.rollback_precharge(
+                reservation=metering_context.rate_limit_reservation,
+                estimated_tokens=estimated_tokens,
+            )
 
     async def log_call_failure(
         self,
