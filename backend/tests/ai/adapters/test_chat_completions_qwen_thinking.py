@@ -30,6 +30,31 @@ pytestmark = pytest.mark.structural
             True,
         ),
         (
+            "qwen3.7-plus",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            True,
+        ),
+        (
+            "qwen3.7-plus-2026-05-26",
+            "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/",
+            True,
+        ),
+        (
+            "qwen4-max",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1/",
+            True,
+        ),
+        (
+            "qwen3.7-plus-latest",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            False,
+        ),
+        (
+            "qwen3.7-plus-2026-99-99",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            False,
+        ),
+        (
             "prefix-qwen3.5-flash",
             "https://dashscope.aliyuncs.com/compatible-mode/v1",
             False,
@@ -77,16 +102,44 @@ def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("internal", "endpoint"),
+    ("internal", "endpoint", "model", "expect_disabled"),
     [
-        (True, "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-        (True, "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/"),
-        (True, "https://other.example.test/v1"),
-        (False, "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        (
+            True,
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "qwen3.7-plus",
+            True,
+        ),
+        (
+            True,
+            "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/",
+            "qwen3.7-plus-2026-05-26",
+            True,
+        ),
+        (
+            True,
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "qwen4-max",
+            True,
+        ),
+        (
+            True,
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "qwen3.7-plus-latest",
+            False,
+        ),
+        (True, "https://other.example.test/v1", "qwen3.7-plus", False),
+        (False, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.7-plus", False),
+        (
+            True,
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "qwen3.5-flash",
+            True,
+        ),
     ],
 )
 async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
-    internal, endpoint
+    internal, endpoint, model, expect_disabled
 ):
     requests: list[httpx.Request] = []
 
@@ -98,7 +151,7 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
                 "id": "chatcmpl_fixture",
                 "object": "chat.completion",
                 "created": 1,
-                "model": "qwen3.5-flash",
+                "model": model,
                 "choices": [
                     {
                         "index": 0,
@@ -131,7 +184,7 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
         )
     ]
     params = {
-        "model": "qwen3.5-flash",
+        "model": model,
         "messages": [
             {
                 "role": "user",
@@ -148,7 +201,7 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
             adapter=adapter,
             request_params=params,
             messages=messages,
-            model="qwen3.5-flash",
+            model=model,
         )
     finally:
         await client.close()
@@ -158,10 +211,10 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
     if not internal:
         assert body["enable_thinking"] is True
         assert body["caller_option"] == "discard-me"
-    elif "example.test" in endpoint:
-        assert "enable_thinking" not in body
+    elif expect_disabled:
+        assert body["enable_thinking"] is False
         assert "caller_option" not in body
     else:
-        assert body["enable_thinking"] is False
+        assert "enable_thinking" not in body
         assert "caller_option" not in body
     assert "extra_body" not in body
