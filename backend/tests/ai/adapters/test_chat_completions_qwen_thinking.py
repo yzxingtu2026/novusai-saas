@@ -8,7 +8,7 @@ import pytest
 from openai import AsyncOpenAI
 
 from app.ai.adapters.openai_compatible.protocol_chat_completions import (
-    _is_dashscope_vision_flash,
+    _is_dashscope_vision_thinking_model,
     execute_chat_via_chat_completions,
 )
 from app.ai.types import ChatMessage
@@ -55,6 +55,11 @@ pytestmark = pytest.mark.structural
             False,
         ),
         (
+            "qwen4-max-2026-05-26",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            False,
+        ),
+        (
             "prefix-qwen3.5-flash",
             "https://dashscope.aliyuncs.com/compatible-mode/v1",
             False,
@@ -97,7 +102,7 @@ pytestmark = pytest.mark.structural
     ],
 )
 def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
-    assert _is_dashscope_vision_flash(model, base_url) is expected
+    assert _is_dashscope_vision_thinking_model(model, base_url) is expected
 
 
 @pytest.mark.asyncio
@@ -129,7 +134,12 @@ def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
             False,
         ),
         (True, "https://other.example.test/v1", "qwen3.7-plus", False),
-        (False, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.7-plus", False),
+        (
+            False,
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "qwen3.7-plus",
+            False,
+        ),
         (
             True,
             "https://dashscope.aliyuncs.com/compatible-mode/v1",
@@ -218,3 +228,56 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
         assert "enable_thinking" not in body
         assert "caller_option" not in body
     assert "extra_body" not in body
+
+
+@pytest.mark.asyncio
+async def test_regular_chat_request_does_not_apply_vision_thinking_policy():
+    requests: list[httpx.Request] = []
+
+    def receive(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl_fixture",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "qwen3.7-plus",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+    client = AsyncOpenAI(api_key="fixture-key", base_url=endpoint, http_client=http)
+    adapter = SimpleNamespace(
+        client=client,
+        base_url=endpoint,
+        config={"internal_redact_content": False},
+        _extract_usage_tokens=lambda _usage: (None, None, None),
+        _log_upstream_request=lambda **_kwargs: None,
+    )
+    messages = [ChatMessage(role="user", content="Hello")]
+    params = {
+        "model": "qwen3.7-plus",
+        "messages": [{"role": "user", "content": "Hello"}],
+        "extra_body": {"enable_thinking": True},
+    }
+    try:
+        await execute_chat_via_chat_completions(
+            adapter=adapter,
+            request_params=params,
+            messages=messages,
+            model="qwen3.7-plus",
+        )
+    finally:
+        await client.close()
+
+    assert len(requests) == 1
+    assert json.loads(requests[0].content)["enable_thinking"] is True

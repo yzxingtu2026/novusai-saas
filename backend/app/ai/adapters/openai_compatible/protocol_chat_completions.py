@@ -25,18 +25,20 @@ from app.core.logging import LogManager
 
 logger = LogManager.get_logger("ai")
 
-_QWEN_FLASH_MODEL = re.compile(r"qwen3\.5-flash(?:-\d{4}-\d{2}-\d{2})?\Z")
+_QWEN_VISION_THINKING_MODEL = re.compile(
+    r"(?:qwen3\.5-flash(?:-\d{4}-\d{2}-\d{2})?|"
+    r"qwen3\.7-plus(?:-2026-05-26)?|qwen4-max)\Z"
+)
 _DASHSCOPE_WORKSPACE_HOST = re.compile(
     r"llm-[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com\Z"
 )
 
 
-def _is_dashscope_vision_flash(model: str, base_url: Any) -> bool:
-    """Match only the supported Qwen Flash model and official DashScope URLs."""
-    match = _QWEN_FLASH_MODEL.fullmatch(model)
-    if not match:
+def _is_dashscope_vision_thinking_model(model: str, base_url: Any) -> bool:
+    """Match supported Qwen vision models and official DashScope URLs."""
+    if not _QWEN_VISION_THINKING_MODEL.fullmatch(model):
         return False
-    if model != "qwen3.5-flash":
+    if model.startswith("qwen3.5-flash-"):
         try:
             date.fromisoformat(model.removeprefix("qwen3.5-flash-"))
         except ValueError:
@@ -107,7 +109,7 @@ async def execute_chat_via_chat_completions(
         client_max_retries = 0
         # Keep final wire fields server-controlled even on non-DashScope endpoints.
         request_params.pop("extra_body", None)
-        if _is_dashscope_vision_flash(
+        if _is_dashscope_vision_thinking_model(
             effective_model,
             getattr(adapter, "base_url", getattr(adapter.client, "base_url", None)),
         ):
