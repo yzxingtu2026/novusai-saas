@@ -138,6 +138,43 @@ async def test_analyze_sends_real_multimodal_image_and_safe_gateway_options(serv
 
 
 @pytest.mark.asyncio
+async def test_deep_thinking_is_strict_and_context_is_restored(service):
+    from app.ai.business_vision_policy import VISION_DEEP_THINKING
+
+    for value in (None, 1, "true", [], {}):
+        with pytest.raises(BusinessException):
+            await service.analyze(
+                model_id=13,
+                image_bytes=_image_bytes("PNG"),
+                mime_type="image/png",
+                prompt="describe this image",
+                deep_thinking=value,
+            )
+        assert VISION_DEEP_THINKING.get() is None
+
+
+@pytest.mark.asyncio
+async def test_deep_thinking_support_is_reported_and_enabled_per_call(service):
+    model = service.model_repo.get_ready_chat_with_active_provider.return_value
+    model.code = "qwen3.7-plus"
+    model.provider.base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+    options = await service.list_authorized_vision_models()
+    assert options[0]["supports_deep_thinking"] is True
+
+    await service.analyze(
+        model_id=13,
+        image_bytes=_image_bytes("PNG"),
+        mime_type="image/png",
+        prompt="describe this image",
+        deep_thinking=True,
+    )
+    from app.ai.business_vision_policy import VISION_DEEP_THINKING
+
+    assert VISION_DEEP_THINKING.get() is None
+
+
+@pytest.mark.asyncio
 async def test_analyze_rejects_invalid_and_oversized_dimensions(service):
     with pytest.raises(BusinessException):
         await service.analyze(

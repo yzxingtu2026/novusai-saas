@@ -834,6 +834,7 @@
                 "tenant_unavailable": "企业不可用",
                 "tenant_ai_disabled": "当前企业套餐未启用后台视觉任务",
                 "model_unavailable": "视觉模型不存在或不可用",
+                "invalid_deep_thinking": "深度思考参数无效",
                 "model_unauthorized": "当前企业未获授权使用该视觉模型",
                 "provider_unavailable": "视觉模型供应商不可用",
                 "not_configured": "当前没有可用的视觉模型密钥",

@@ -411,6 +411,80 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
 
 
 @pytest.mark.asyncio
+async def test_internal_vision_deep_thinking_is_enabled_on_wire():
+    from app.ai.business_vision_policy import VISION_DEEP_THINKING
+
+    requests: list[httpx.Request] = []
+
+    def receive(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl_fixture",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "qwen3.7-plus",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+    client = AsyncOpenAI(api_key="fixture-key", base_url=endpoint, http_client=http)
+    adapter = SimpleNamespace(
+        client=client,
+        base_url=endpoint,
+        config={"internal_redact_content": True},
+        _extract_usage_tokens=lambda _usage: (None, None, None),
+        _log_upstream_request=lambda **_kwargs: None,
+    )
+    data_url = "data:image/png;base64,YQ=="
+    messages = [
+        ChatMessage(
+            role="user",
+            content="Describe the image",
+            attachments=[{"type": "image", "mime_type": "image/png", "url": data_url}],
+        )
+    ]
+    params = {
+        "model": "qwen3.7-plus",
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Describe the image"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }
+        ],
+        "extra_body": {"enable_thinking": False, "caller_option": "discard-me"},
+    }
+    token = VISION_DEEP_THINKING.set(True)
+    try:
+        await execute_chat_via_chat_completions(
+            adapter=adapter,
+            request_params=params,
+            messages=messages,
+            model="qwen3.7-plus",
+        )
+    finally:
+        VISION_DEEP_THINKING.reset(token)
+        await client.close()
+
+    body = json.loads(requests[0].content)
+    assert body["enable_thinking"] is True
+    assert "caller_option" not in body
+    assert "extra_body" not in body
+
+
+@pytest.mark.asyncio
 async def test_regular_chat_request_does_not_apply_vision_thinking_policy():
     requests: list[httpx.Request] = []
 

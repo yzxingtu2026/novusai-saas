@@ -20,9 +20,12 @@ from typing import Any
 from PIL import Image, ImageOps
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
+from app.ai.adapters.openai_compatible.capabilities import OpenAIProtocolCapabilities
 from app.ai.business_vision_policy import (
+    VISION_DEEP_THINKING,
     authorized_model,
     ready_model,
+    supports_deep_thinking,
     valid_answer,
     vision_key,
 )
@@ -63,6 +66,7 @@ class VisionModelOption:
     provider_code: str
     provider_name: str
     available: bool = True
+    supports_deep_thinking: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -72,6 +76,7 @@ class VisionModelOption:
             "provider_code": self.provider_code,
             "provider_name": self.provider_name,
             "available": self.available,
+            "supports_deep_thinking": self.supports_deep_thinking,
         }
 
 
@@ -118,19 +123,26 @@ class BusinessVisionService:
         max_tokens: int = 256,
         job_id: int | None = None,
         trigger: str | None = None,
+        deep_thinking: bool = False,
     ) -> ChatResponse:
         """Analyze a local thumbnail with an authorized visual chat model."""
+        self._validate_deep_thinking(deep_thinking)
         self._validate_job_context(job_id, trigger)
-        async with self._isolated_service() as service:
-            return await service._analyze(
-                model_id,
-                image_bytes,
-                mime_type,
-                prompt,
-                max_tokens,
-                job_id=job_id,
-                trigger=trigger,
-            )
+        token = VISION_DEEP_THINKING.set(deep_thinking)
+        try:
+            async with self._isolated_service() as service:
+                return await service._analyze(
+                    model_id,
+                    image_bytes,
+                    mime_type,
+                    prompt,
+                    max_tokens,
+                    job_id=job_id,
+                    trigger=trigger,
+                    deep_thinking=deep_thinking,
+                )
+        finally:
+            VISION_DEEP_THINKING.reset(token)
 
     async def _analyze(
         self,
@@ -142,7 +154,9 @@ class BusinessVisionService:
         *,
         job_id: int | None = None,
         trigger: str | None = None,
+        deep_thinking: bool = False,
     ) -> ChatResponse:
+        self._validate_deep_thinking(deep_thinking)
         await self._ensure_tenant_eligible()
         identity = await self._resolve_verified_identity()
         if job_id is not None and identity is None:
@@ -173,6 +187,10 @@ class BusinessVisionService:
                 message=_("ai.error.business_vision.model_unauthorized")
             )
         provider = model.provider
+        if deep_thinking and not self._supports_deep_thinking(model, provider):
+            raise BusinessException(
+                message=_("ai.error.business_vision.model_unavailable")
+            )
         image_limit = min(MAX_IMAGE_BYTES, (model.max_image_size_mb or 5) * 1024 * 1024)
         clean_image, normalized_mime = await asyncio.to_thread(
             self._validate_and_strip_image, image_bytes, mime_type, image_limit
@@ -337,6 +355,9 @@ class BusinessVisionService:
                         name=model.name,
                         provider_code=provider.code,
                         provider_name=getattr(provider, "name", provider.code),
+                        supports_deep_thinking=self._supports_deep_thinking(
+                            model, provider
+                        ),
                     ).as_dict()
                 )
         return options
@@ -389,6 +410,34 @@ class BusinessVisionService:
             raise AuthorizationException(
                 message=_("ai.error.business_vision.tenant_ai_disabled")
             )
+
+    @staticmethod
+    def _validate_deep_thinking(value: bool) -> None:
+        if type(value) is not bool:
+            raise BusinessException(
+                message=_("ai.error.business_vision.invalid_deep_thinking")
+            )
+
+    @staticmethod
+    def _provider_wire_api(provider: Any) -> str | None:
+        try:
+            capabilities = OpenAIProtocolCapabilities.from_provider_config(
+                provider_config=(
+                    provider.config if isinstance(provider.config, dict) else {}
+                ),
+                configured_wire_api=None,
+            )
+        except Exception:
+            return None
+        return capabilities.primary_wire_api
+
+    @classmethod
+    def _supports_deep_thinking(cls, model: Any, provider: Any) -> bool:
+        return supports_deep_thinking(
+            model=str(getattr(model, "code", "")),
+            base_url=getattr(provider, "base_url", None),
+            wire_api=cls._provider_wire_api(provider),
+        )
 
     @staticmethod
     def _valid_features(values: Any) -> bool:
