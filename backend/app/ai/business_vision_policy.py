@@ -3,15 +3,93 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import date
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.ai.exceptions import ProviderError
 from app.ai.types import ChatMessage, ChatResponse
 from app.enums.ai import CallTypeEnum
 from app.enums.common import ResourceScopeEnum
+
+_QWEN_VISION_THINKING_MODEL = re.compile(
+    r"(?:qwen3\.5-flash(?:-\d{4}-\d{2}-\d{2})?|"
+    r"qwen3\.7-plus(?:-2026-05-26)?|qwen4-max)\Z"
+)
+_DASHSCOPE_WORKSPACE_HOST = re.compile(
+    r"llm-[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com\Z"
+)
+_VOLCENGINE_VISION_THINKING_MODEL = "doubao-seed-2-1-lite-260915"
+
+# This value is deliberately scoped to one task context.  It must never be
+# copied into adapter kwargs or provider/model configuration.
+VISION_DEEP_THINKING: ContextVar[bool | None] = ContextVar(
+    "business_vision_deep_thinking", default=None
+)
+
+
+def _is_dashscope_vision_thinking_model(model: str, base_url: Any) -> bool:
+    """Match the exact Qwen models and official DashScope endpoints."""
+    if not isinstance(model, str) or not _QWEN_VISION_THINKING_MODEL.fullmatch(model):
+        return False
+    if model.startswith("qwen3.5-flash-"):
+        try:
+            date.fromisoformat(model.removeprefix("qwen3.5-flash-"))
+        except ValueError:
+            return False
+    try:
+        parsed = urlsplit(str(base_url or ""))
+        port = parsed.port
+    except ValueError:
+        return False
+    if (
+        parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in ("/compatible-mode/v1", "/compatible-mode/v1/")
+    ):
+        return False
+    host = (parsed.hostname or "").lower()
+    return host == "dashscope.aliyuncs.com" or bool(
+        _DASHSCOPE_WORKSPACE_HOST.fullmatch(host)
+    )
+
+
+def _is_volcengine_vision_thinking_model(model: str, base_url: Any) -> bool:
+    """Match the exact Seed model and official Volcengine Ark endpoint."""
+    if model != _VOLCENGINE_VISION_THINKING_MODEL:
+        return False
+    try:
+        parsed = urlsplit(str(base_url or ""))
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and (parsed.hostname or "").lower() == "ark.cn-beijing.volces.com"
+        and parsed.username is None
+        and parsed.password is None
+        and port is None
+        and not parsed.query
+        and not parsed.fragment
+        and parsed.path in ("/api/v3", "/api/v3/")
+    )
+
+
+def supports_deep_thinking(*, model: str, base_url: Any, wire_api: str | None) -> bool:
+    """Return whether a model/provider pair supports explicit vision thinking."""
+    if wire_api != "chat_completions":
+        return False
+    return _is_dashscope_vision_thinking_model(
+        model, base_url
+    ) or _is_volcengine_vision_thinking_model(model, base_url)
 
 
 def authorized_model(model: Any, tenant_id: int) -> bool:

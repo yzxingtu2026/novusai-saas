@@ -14,6 +14,7 @@ if options["available"]:
         mime_type="image/jpeg",
         prompt="识别图片中的状态",
         max_tokens=256,
+        deep_thinking=False,
         # 定时任务必须成对提供；manual / automatic 只用于安全审计元数据。
         job_id=42,
         trigger="manual",
@@ -30,7 +31,9 @@ if options["available"]:
 
 ## 百炼视觉识别
 
-后台非流式视觉识别使用 Chat Completions 时，只有百炼官方兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1`，且模型为 `qwen3.5-flash` 或其日期快照，才由服务端固定发送 `enable_thinking=false`。这能减少短答案请求的思考耗时。该入口不接受外部 `extra_body`。普通聊天和 Responses 保持原有配置。
+`analyze` 的 `deep_thinking` 是严格布尔值，默认关闭。开启时只允许以下官方 Chat Completions 目标：百炼兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1` 与精确允许的千问型号，以及火山方舟 `ark.cn-beijing.volces.com/api/v3` 与 `doubao-seed-2-1-lite-260915`。不支持的地址、型号或 Responses 协议会在出网前拒绝。模型选项的 `supports_deep_thinking` 使用同一服务端策略。
+
+对于支持的目标，服务端强制发送千问 `enable_thinking=true/false` 或豆包 `thinking.type=enabled/disabled`，外部 `extra_body`、模型配置和普通聊天参数不能覆盖。关闭时保持原有默认关闭行为；普通聊天、流式调用和 Responses 不受影响。
 
 ## 输入、输出和计量
 

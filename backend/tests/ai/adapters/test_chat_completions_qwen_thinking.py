@@ -411,6 +411,92 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ark", [True, False])
+async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark):
+    model = "doubao-seed-2-1-lite-260915" if ark else "qwen3.7-plus"
+    from app.ai.business_vision_policy import VISION_DEEP_THINKING
+
+    requests: list[httpx.Request] = []
+
+    def receive(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl_fixture",
+                "object": "chat.completion",
+                "created": 1,
+                "model": model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    endpoint = (
+        "https://ark.cn-beijing.volces.com/api/v3"
+        if ark
+        else "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    )
+    http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+    client = AsyncOpenAI(api_key="fixture-key", base_url=endpoint, http_client=http)
+    adapter = SimpleNamespace(
+        client=client,
+        base_url=endpoint,
+        config={"internal_redact_content": True},
+        _extract_usage_tokens=lambda _usage: (None, None, None),
+        _log_upstream_request=lambda **_kwargs: None,
+    )
+    data_url = "data:image/png;base64,YQ=="
+    messages = [
+        ChatMessage(
+            role="user",
+            content="Describe the image",
+            attachments=[{"type": "image", "mime_type": "image/png", "url": data_url}],
+        )
+    ]
+    params = {
+        "model": model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Describe the image"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }
+        ],
+        "extra_body": {"enable_thinking": False, "caller_option": "discard-me"},
+    }
+    token = VISION_DEEP_THINKING.set(True)
+    try:
+        await execute_chat_via_chat_completions(
+            adapter=adapter,
+            request_params=params,
+            messages=messages,
+            model=model,
+        )
+    finally:
+        VISION_DEEP_THINKING.reset(token)
+        await client.close()
+
+    body = json.loads(requests[0].content)
+    if ark:
+        assert body["thinking"] == {"type": "enabled"}
+        assert "enable_thinking" not in body
+    else:
+        assert body["enable_thinking"] is True
+        assert "thinking" not in body
+    assert "deep_thinking" not in body
+    assert "caller_option" not in body
+    assert "extra_body" not in body
+
+
+@pytest.mark.asyncio
 async def test_regular_chat_request_does_not_apply_vision_thinking_policy():
     requests: list[httpx.Request] = []
 

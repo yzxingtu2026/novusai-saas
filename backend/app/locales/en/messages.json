@@ -837,6 +837,7 @@
                 "tenant_unavailable": "The tenant is unavailable",
                 "tenant_ai_disabled": "The tenant plan does not enable business vision tasks",
                 "model_unavailable": "The vision model is unavailable",
+                "invalid_deep_thinking": "The deep thinking option is invalid",
                 "model_unauthorized": "The tenant is not authorized to use this vision model",
                 "provider_unavailable": "The vision model provider is unavailable",
                 "not_configured": "No usable vision model key is configured",

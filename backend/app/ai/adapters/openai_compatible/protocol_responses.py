@@ -336,6 +336,12 @@ async def execute_chat_via_responses(
 
         validate_wire_image(request_params, messages, responses=True)
         client_max_retries = 0
+        from app.ai.business_vision_policy import VISION_DEEP_THINKING
+
+        if VISION_DEEP_THINKING.get() is True:
+            # Explicit thinking is supported only by the exact vision
+            # Chat Completions targets; never send it through Responses.
+            raise ProviderError()
     else:
         adapter._log_upstream_request(
             endpoint_path="responses",

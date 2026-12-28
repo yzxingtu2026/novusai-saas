@@ -138,6 +138,43 @@ async def test_analyze_sends_real_multimodal_image_and_safe_gateway_options(serv
 
 
 @pytest.mark.asyncio
+async def test_deep_thinking_is_strict_and_context_is_restored(service):
+    from app.ai.business_vision_policy import VISION_DEEP_THINKING
+
+    for value in (None, 1, "true", [], {}):
+        with pytest.raises(BusinessException):
+            await service.analyze(
+                model_id=13,
+                image_bytes=_image_bytes("PNG"),
+                mime_type="image/png",
+                prompt="describe this image",
+                deep_thinking=value,
+            )
+        assert VISION_DEEP_THINKING.get() is None
+
+
+@pytest.mark.asyncio
+async def test_deep_thinking_support_is_reported_and_enabled_per_call(service):
+    model = service.model_repo.get_ready_chat_with_active_provider.return_value
+    model.code = "qwen3.7-plus"
+    model.provider.base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+    options = await service.list_authorized_vision_models()
+    assert options[0]["supports_deep_thinking"] is True
+
+    await service.analyze(
+        model_id=13,
+        image_bytes=_image_bytes("PNG"),
+        mime_type="image/png",
+        prompt="describe this image",
+        deep_thinking=True,
+    )
+    from app.ai.business_vision_policy import VISION_DEEP_THINKING
+
+    assert VISION_DEEP_THINKING.get() is None
+
+
+@pytest.mark.asyncio
 async def test_analyze_rejects_invalid_and_oversized_dimensions(service):
     with pytest.raises(BusinessException):
         await service.analyze(
@@ -841,3 +878,67 @@ async def test_settlement_timeout_after_response_is_not_a_retry(service, monkeyp
     assert (event["status"], event["total_tokens"]) == ("success", 7)
     assert "private-result" not in repr(event)
     service.db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unsupported", ["protocol", "endpoint", "model"])
+async def test_unsupported_vision_thinking_never_reaches_gateway(service, unsupported):
+    item = service.model_repo.get_ready_chat_with_active_provider.return_value
+    item.code = "qwen3.7-plus" if unsupported != "model" else "other"
+    if unsupported != "endpoint":
+        item.provider.base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    if unsupported == "protocol":
+        item.provider.config = {
+            "protocol_capabilities": {
+                "primary_wire_api": "responses",
+                "allowed_wire_apis": ["responses"],
+            }
+        }
+    assert (await service.list_authorized_vision_models())[0][
+        "supports_deep_thinking"
+    ] is False
+    with pytest.raises(BusinessException):
+        await service.analyze(
+            model_id=13,
+            image_bytes=_image_bytes(),
+            mime_type="image/png",
+            prompt="print",
+            deep_thinking=True,
+        )
+    service.gateway.chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_vision_thinking_isolated_after_error(service):
+    import asyncio
+
+    from app.ai.business_vision_policy import VISION_DEEP_THINKING
+
+    item = service.model_repo.get_ready_chat_with_active_provider.return_value
+    item.code = "doubao-seed-2-1-lite-260915"
+    item.provider.base_url = "https://ark.cn-beijing.volces.com/api/v3"
+    assert (await service.list_authorized_vision_models())[0][
+        "supports_deep_thinking"
+    ] is True
+    barrier = asyncio.Barrier(2)
+
+    async def record(**kwargs):
+        await asyncio.wait_for(barrier.wait(), 2)
+        assert VISION_DEEP_THINKING.get() is (kwargs["messages"][0].content == "deep")
+        raise ProviderError()
+
+    service.gateway.chat.side_effect = record
+
+    async def one(enabled):
+        with pytest.raises(ProviderError):
+            await service.analyze(
+                model_id=13,
+                image_bytes=_image_bytes(),
+                mime_type="image/png",
+                prompt="deep" if enabled else "fast",
+                deep_thinking=enabled,
+            )
+        assert VISION_DEEP_THINKING.get() is None
+
+    await asyncio.gather(one(True), one(False))
+    assert service.gateway.chat.await_count == 2
