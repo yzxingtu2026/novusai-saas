@@ -7,6 +7,7 @@ import httpx
 import pytest
 from openai import AsyncOpenAI
 
+from app.ai.adapters.openai_compatible import protocol_chat_completions
 from app.ai.adapters.openai_compatible.protocol_chat_completions import (
     _is_dashscope_vision_thinking_model,
     execute_chat_via_chat_completions,
@@ -103,6 +104,183 @@ pytestmark = pytest.mark.structural
 )
 def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
     assert _is_dashscope_vision_thinking_model(model, base_url) is expected
+
+
+@pytest.mark.parametrize(
+    ("model", "base_url", "expected"),
+    [
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com/api/v3",
+            True,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com/api/v3/",
+            True,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915-latest",
+            "https://ark.cn-beijing.volces.com/api/v3",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260916",
+            "https://ark.cn-beijing.volces.com/api/v3",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "http://ark.cn-beijing.volces.com/api/v3",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com:443/api/v3",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://user@ark.cn-beijing.volces.com/api/v3",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com.evil.test/api/v3",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com/proxy/api/v3",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com/api/v3/extra",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com/api/v3?region=cn",
+            False,
+        ),
+        (
+            "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com/api/v3#fragment",
+            False,
+        ),
+    ],
+)
+def test_volcengine_model_and_endpoint_are_exact(model, base_url, expected):
+    is_supported = getattr(
+        protocol_chat_completions, "_is_volcengine_vision_thinking_model", lambda *_: False
+    )
+    assert is_supported(model, base_url) is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("endpoint", "model", "expect_disabled"),
+    [
+        (
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "doubao-seed-2-1-lite-260915",
+            True,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3/",
+            "doubao-seed-2-1-lite-260915",
+            True,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "doubao-seed-2-1-lite-260915-latest",
+            False,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/v1",
+            "doubao-seed-2-1-lite-260915",
+            False,
+        ),
+    ],
+)
+async def test_internal_volcengine_vision_sends_top_level_thinking(
+    endpoint, model, expect_disabled
+):
+    requests: list[httpx.Request] = []
+
+    def receive(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl_fixture",
+                "object": "chat.completion",
+                "created": 1,
+                "model": model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+    client = AsyncOpenAI(api_key="fixture-key", base_url=endpoint, http_client=http)
+    adapter = SimpleNamespace(
+        client=client,
+        base_url=endpoint,
+        config={"internal_redact_content": True},
+        _extract_usage_tokens=lambda _usage: (None, None, None),
+        _log_upstream_request=lambda **_kwargs: None,
+    )
+    data_url = "data:image/png;base64,YQ=="
+    messages = [
+        ChatMessage(
+            role="user",
+            content="Describe the image",
+            attachments=[{"type": "image", "mime_type": "image/png", "url": data_url}],
+        )
+    ]
+    params = {
+        "model": model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Describe the image"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }
+        ],
+        "extra_body": {
+            "thinking": {"type": "enabled"},
+            "enable_thinking": True,
+            "caller_option": "discard-me",
+        },
+    }
+    try:
+        await execute_chat_via_chat_completions(
+            adapter=adapter,
+            request_params=params,
+            messages=messages,
+            model=model,
+        )
+    finally:
+        await client.close()
+
+    assert len(requests) == 1
+    body = json.loads(requests[0].content)
+    if expect_disabled:
+        assert body["thinking"] == {"type": "disabled"}
+    else:
+        assert "thinking" not in body
+    assert "enable_thinking" not in body
+    assert "caller_option" not in body
+    assert "extra_body" not in body
 
 
 @pytest.mark.asyncio
