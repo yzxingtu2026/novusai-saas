@@ -32,6 +32,7 @@ _QWEN_VISION_THINKING_MODEL = re.compile(
 _DASHSCOPE_WORKSPACE_HOST = re.compile(
     r"llm-[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com\Z"
 )
+_VOLCENGINE_VISION_THINKING_MODEL = "doubao-seed-2-1-lite-260915"
 
 
 def _is_dashscope_vision_thinking_model(model: str, base_url: Any) -> bool:
@@ -62,6 +63,28 @@ def _is_dashscope_vision_thinking_model(model: str, base_url: Any) -> bool:
     host = (parsed.hostname or "").lower()
     return host == "dashscope.aliyuncs.com" or bool(
         _DASHSCOPE_WORKSPACE_HOST.fullmatch(host)
+    )
+
+
+def _is_volcengine_vision_thinking_model(model: str, base_url: Any) -> bool:
+    """Match the supported Seed model and official Volcengine Ark endpoint."""
+    if model != _VOLCENGINE_VISION_THINKING_MODEL:
+        return False
+    try:
+        parsed = urlsplit(str(base_url or ""))
+        # Accessing port also validates malformed/out-of-range port syntax.
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and (parsed.hostname or "").lower() == "ark.cn-beijing.volces.com"
+        and parsed.username is None
+        and parsed.password is None
+        and port is None
+        and not parsed.query
+        and not parsed.fragment
+        and parsed.path in ("/api/v3", "/api/v3/")
     )
 
 
@@ -109,10 +132,12 @@ async def execute_chat_via_chat_completions(
         client_max_retries = 0
         # Keep final wire fields server-controlled even on non-DashScope endpoints.
         request_params.pop("extra_body", None)
-        if _is_dashscope_vision_thinking_model(
-            effective_model,
-            getattr(adapter, "base_url", getattr(adapter.client, "base_url", None)),
-        ):
+        base_url = getattr(
+            adapter, "base_url", getattr(adapter.client, "base_url", None)
+        )
+        if _is_volcengine_vision_thinking_model(effective_model, base_url):
+            request_params["extra_body"] = {"thinking": {"type": "disabled"}}
+        elif _is_dashscope_vision_thinking_model(effective_model, base_url):
             # Caller/provider extras cannot override this server-controlled policy.
             request_params["extra_body"] = {"enable_thinking": False}
     else:
