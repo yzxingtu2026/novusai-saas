@@ -173,7 +173,9 @@ def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
 )
 def test_volcengine_model_and_endpoint_are_exact(model, base_url, expected):
     is_supported = getattr(
-        protocol_chat_completions, "_is_volcengine_vision_thinking_model", lambda *_: False
+        protocol_chat_completions,
+        "_is_volcengine_vision_thinking_model",
+        lambda *_: False,
     )
     assert is_supported(model, base_url) is expected
 
