@@ -7,12 +7,6 @@ from typing import Any, Protocol
 
 from openai import APIError
 
-from app.ai.business_vision_policy import (
-    VISION_DEEP_THINKING,
-    _is_dashscope_vision_thinking_model,
-    _is_volcengine_vision_thinking_model,
-    supports_deep_thinking,
-)
 from app.ai.adapters.openai_compatible.support.client_options import (
     with_client_retry_override,
 )
@@ -21,12 +15,19 @@ from app.ai.adapters.openai_compatible.support.protocol_chat_completions_helpers
     convert_chat_chunk,
     convert_chat_response,
 )
+from app.ai.business_vision_policy import (
+    VISION_DEEP_THINKING,
+    _is_dashscope_vision_thinking_model,
+    _is_volcengine_vision_thinking_model,
+    supports_deep_thinking,
+)
 from app.ai.exceptions import ProviderError
 from app.ai.types import ChatChunk, ChatMessage, ChatResponse
 from app.core.i18n import _
 from app.core.logging import LogManager
 
 logger = LogManager.get_logger("ai")
+
 
 class ChatCompletionsAdapterProtocol(Protocol):
     client: Any
@@ -87,9 +88,7 @@ async def execute_chat_via_chat_completions(
                 "thinking": {"type": "enabled" if deep_thinking else "disabled"}
             }
         elif _is_dashscope_vision_thinking_model(effective_model, base_url):
-            request_params["extra_body"] = {
-                "enable_thinking": bool(deep_thinking)
-            }
+            request_params["extra_body"] = {"enable_thinking": bool(deep_thinking)}
     else:
         adapter._log_upstream_request(
             endpoint_path="chat/completions",

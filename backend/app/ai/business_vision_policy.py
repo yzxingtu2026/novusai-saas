@@ -16,7 +16,6 @@ from app.ai.types import ChatMessage, ChatResponse
 from app.enums.ai import CallTypeEnum
 from app.enums.common import ResourceScopeEnum
 
-
 _QWEN_VISION_THINKING_MODEL = re.compile(
     r"(?:qwen3\.5-flash(?:-\d{4}-\d{2}-\d{2})?|"
     r"qwen3\.7-plus(?:-2026-05-26)?|qwen4-max)\Z"

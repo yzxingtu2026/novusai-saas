@@ -411,7 +411,9 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
 
 
 @pytest.mark.asyncio
-async def test_internal_vision_deep_thinking_is_enabled_on_wire():
+@pytest.mark.parametrize("ark", [True, False])
+async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark):
+    model = "doubao-seed-2-1-lite-260915" if ark else "qwen3.7-plus"
     from app.ai.business_vision_policy import VISION_DEEP_THINKING
 
     requests: list[httpx.Request] = []
@@ -424,7 +426,7 @@ async def test_internal_vision_deep_thinking_is_enabled_on_wire():
                 "id": "chatcmpl_fixture",
                 "object": "chat.completion",
                 "created": 1,
-                "model": "qwen3.7-plus",
+                "model": model,
                 "choices": [
                     {
                         "index": 0,
@@ -435,7 +437,11 @@ async def test_internal_vision_deep_thinking_is_enabled_on_wire():
             },
         )
 
-    endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    endpoint = (
+        "https://ark.cn-beijing.volces.com/api/v3"
+        if ark
+        else "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    )
     http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
     client = AsyncOpenAI(api_key="fixture-key", base_url=endpoint, http_client=http)
     adapter = SimpleNamespace(
@@ -454,7 +460,7 @@ async def test_internal_vision_deep_thinking_is_enabled_on_wire():
         )
     ]
     params = {
-        "model": "qwen3.7-plus",
+        "model": model,
         "messages": [
             {
                 "role": "user",
@@ -472,14 +478,20 @@ async def test_internal_vision_deep_thinking_is_enabled_on_wire():
             adapter=adapter,
             request_params=params,
             messages=messages,
-            model="qwen3.7-plus",
+            model=model,
         )
     finally:
         VISION_DEEP_THINKING.reset(token)
         await client.close()
 
     body = json.loads(requests[0].content)
-    assert body["enable_thinking"] is True
+    if ark:
+        assert body["thinking"] == {"type": "enabled"}
+        assert "enable_thinking" not in body
+    else:
+        assert body["enable_thinking"] is True
+        assert "thinking" not in body
+    assert "deep_thinking" not in body
     assert "caller_option" not in body
     assert "extra_body" not in body
 
