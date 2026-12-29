@@ -431,13 +431,15 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ark", [True, False])
-async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark):
-    model = (
-        "deepseek-v4-1-flash-economy-261017"
-        if ark
-        else "qwen3.7-plus"
-    )
+@pytest.mark.parametrize(
+    ("ark", "model"),
+    [
+        (True, "doubao-seed-2-1-lite-260915"),
+        (True, "deepseek-v4-1-flash-economy-261017"),
+        (False, "qwen3.7-plus"),
+    ],
+)
+async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark, model):
     from app.ai.business_vision_policy import VISION_DEEP_THINKING
 
     requests: list[httpx.Request] = []

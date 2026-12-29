@@ -473,6 +473,8 @@ async def test_rejects_untrusted_input_before_sending(service):
         {"mime_type": "image/jpeg"},
         {"mime_type": "image/svg+xml"},
         {"max_tokens": True},
+        {"max_tokens": 0},
+        {"max_tokens": 1.5},
         {"max_tokens": 16385},
         {"prompt": " "},
         {"prompt": "a" * 4001},
