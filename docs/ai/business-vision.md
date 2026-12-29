@@ -31,9 +31,9 @@ if options["available"]:
 
 ## 百炼视觉识别
 
-`analyze` 的 `deep_thinking` 是严格布尔值，默认关闭。开启时只允许以下官方 Chat Completions 目标：百炼兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1` 与精确允许的千问型号，以及火山方舟 `ark.cn-beijing.volces.com/api/v3` 与 `doubao-seed-2-1-lite-260915`。不支持的地址、型号或 Responses 协议会在出网前拒绝。模型选项的 `supports_deep_thinking` 使用同一服务端策略。
+`analyze` 的 `deep_thinking` 是严格布尔值，默认关闭。开启时只允许以下官方 Chat Completions 目标：百炼兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1` 与精确允许的千问型号，以及火山方舟 `ark.cn-beijing.volces.com/api/v3` 与 `doubao-seed-2-1-lite-260915` 或 `deepseek-v4-1-flash-economy-261017`。不支持的地址、型号或 Responses 协议会在出网前拒绝。模型选项的 `supports_deep_thinking` 使用同一服务端策略。
 
-对于支持的目标，服务端强制发送千问 `enable_thinking=true/false` 或豆包 `thinking.type=enabled/disabled`，外部 `extra_body`、模型配置和普通聊天参数不能覆盖。关闭时保持原有默认关闭行为；普通聊天、流式调用和 Responses 不受影响。
+对于支持的目标，服务端强制发送千问 `enable_thinking=true/false` 或方舟 `thinking.type=enabled/disabled`，外部 `extra_body`、模型配置和普通聊天参数不能覆盖。关闭时保持原有默认关闭行为；普通聊天、流式调用和 Responses 不受影响。
 
 ## 输入、输出和计量
 
@@ -44,7 +44,7 @@ if options["available"]:
 - 列表和详情通过原权限返回 `vision`，只含批次、触发方式、调用结果和计量可信度。视觉详情不返回原始请求或响应。历史 `task=business_vision`、`internal=true`、`call_type=internal_tool` 记录缺少身份时标明未记录，不推测调用人。
 - 取消表示调用中断，不能推断发生在哪一环。没有真实用量时费用和用量均显示未知。收到无效响应时保留实际计量。调用结果不代表业务已经采纳。
 
-仅接受单帧 JPEG、PNG 或 WebP。校验格式、解码和尺寸后按 EXIF 方向转正、剥离元数据并重新编码。宽高各不超过 4096 像素，原图与重编码结果均不得超过 5 MiB 或模型更低的限制。提示最多 4000 字符，输出上限为 1 至 4096 个 token，进一步受模型设置约束。
+仅接受单帧 JPEG、PNG 或 WebP。校验格式、解码和尺寸后按 EXIF 方向转正、剥离元数据并重新编码。宽高各不超过 4096 像素，原图与重编码结果均不得超过 5 MiB 或模型更低的限制。提示最多 4000 字符，输出上限为 1 至 16384 个 token，进一步受模型设置约束。
 
 服务不接收文件地址、工具或凭据。调用真实的 Chat Completions 或 Responses 协议前，会核对请求中有原提示和唯一的内嵌图片。图片缺失或被替换就终止调用。仅接受有效的助手文本，拒绝空白、工具调用和截断结果。调用方只取得文本和必要的计量信息，不会取到原始响应、推理内容或附件。
 

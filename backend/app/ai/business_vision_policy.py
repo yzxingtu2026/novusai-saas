@@ -24,6 +24,12 @@ _DASHSCOPE_WORKSPACE_HOST = re.compile(
     r"llm-[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com\Z"
 )
 _VOLCENGINE_VISION_THINKING_MODEL = "doubao-seed-2-1-lite-260915"
+_VOLCENGINE_VISION_THINKING_MODELS = frozenset(
+    {
+        _VOLCENGINE_VISION_THINKING_MODEL,
+        "deepseek-v4-1-flash-economy-261017",
+    }
+)
 
 # This value is deliberately scoped to one task context.  It must never be
 # copied into adapter kwargs or provider/model configuration.
@@ -63,8 +69,8 @@ def _is_dashscope_vision_thinking_model(model: str, base_url: Any) -> bool:
 
 
 def _is_volcengine_vision_thinking_model(model: str, base_url: Any) -> bool:
-    """Match the exact Seed model and official Volcengine Ark endpoint."""
-    if model != _VOLCENGINE_VISION_THINKING_MODEL:
+    """Match exact supported models and the official Volcengine Ark endpoint."""
+    if model not in _VOLCENGINE_VISION_THINKING_MODELS:
         return False
     try:
         parsed = urlsplit(str(base_url or ""))
