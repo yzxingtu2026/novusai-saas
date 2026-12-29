@@ -175,6 +175,17 @@ async def test_deep_thinking_support_is_reported_and_enabled_per_call(service):
 
 
 @pytest.mark.asyncio
+async def test_deepseek_vision_thinking_support_is_reported(service):
+    model = service.model_repo.get_ready_chat_with_active_provider.return_value
+    model.code = "deepseek-v4-1-flash-economy-261017"
+    model.provider.base_url = "https://ark.cn-beijing.volces.com/api/v3"
+
+    options = await service.list_authorized_vision_models()
+
+    assert options[0]["supports_deep_thinking"] is True
+
+
+@pytest.mark.asyncio
 async def test_analyze_rejects_invalid_and_oversized_dimensions(service):
     with pytest.raises(BusinessException):
         await service.analyze(
@@ -462,13 +473,28 @@ async def test_rejects_untrusted_input_before_sending(service):
         {"mime_type": "image/jpeg"},
         {"mime_type": "image/svg+xml"},
         {"max_tokens": True},
-        {"max_tokens": 4097},
+        {"max_tokens": 16385},
         {"prompt": " "},
         {"prompt": "a" * 4001},
     ):
         with pytest.raises(BusinessException):
             await _analyze(service, **values)
     service.gateway.chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_output_budget_accepts_16384_and_clips_to_model_limit(service):
+    model = service.model_repo.get_ready_chat_with_active_provider.return_value
+    model.max_output_tokens = 16384
+
+    await _analyze(service, max_tokens=16384)
+
+    assert service.gateway.chat.await_args.kwargs["max_tokens"] == 16384
+
+    model.max_output_tokens = 1024
+    await _analyze(service, max_tokens=16384)
+
+    assert service.gateway.chat.await_args.kwargs["max_tokens"] == 1024
 
 
 def _gateway(service, monkeypatch, wire):

@@ -115,12 +115,22 @@ def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
             True,
         ),
         (
+            "deepseek-v4-1-flash-economy-261017",
+            "https://ark.cn-beijing.volces.com/api/v3",
+            True,
+        ),
+        (
             "doubao-seed-2-1-lite-260915",
             "https://ark.cn-beijing.volces.com/api/v3/",
             True,
         ),
         (
             "doubao-seed-2-1-lite-260915-latest",
+            "https://ark.cn-beijing.volces.com/api/v3",
+            False,
+        ),
+        (
+            "deepseek-v4-1-flash-economy-261017-latest",
             "https://ark.cn-beijing.volces.com/api/v3",
             False,
         ),
@@ -146,6 +156,11 @@ def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
         ),
         (
             "doubao-seed-2-1-lite-260915",
+            "https://ark.cn-beijing.volces.com.evil.test/api/v3",
+            False,
+        ),
+        (
+            "deepseek-v4-1-flash-economy-261017",
             "https://ark.cn-beijing.volces.com.evil.test/api/v3",
             False,
         ),
@@ -187,6 +202,11 @@ def test_volcengine_model_and_endpoint_are_exact(model, base_url, expected):
         (
             "https://ark.cn-beijing.volces.com/api/v3",
             "doubao-seed-2-1-lite-260915",
+            True,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "deepseek-v4-1-flash-economy-261017",
             True,
         ),
         (
@@ -413,7 +433,11 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ark", [True, False])
 async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark):
-    model = "doubao-seed-2-1-lite-260915" if ark else "qwen3.7-plus"
+    model = (
+        "deepseek-v4-1-flash-economy-261017"
+        if ark
+        else "qwen3.7-plus"
+    )
     from app.ai.business_vision_policy import VISION_DEEP_THINKING
 
     requests: list[httpx.Request] = []
