@@ -31,7 +31,7 @@ if options["available"]:
 
 ## 百炼视觉识别
 
-`analyze` 的 `deep_thinking` 是严格布尔值，默认关闭。开启时只允许以下官方 Chat Completions 目标：百炼兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1` 与精确允许的千问型号，以及火山方舟 `ark.cn-beijing.volces.com/api/v3` 与 `doubao-seed-2-1-lite-260915` 或 `deepseek-v4-1-flash-economy-261017`。不支持的地址、型号或 Responses 协议会在出网前拒绝。模型选项的 `supports_deep_thinking` 使用同一服务端策略。
+`analyze` 的 `deep_thinking` 是严格布尔值，默认关闭。开启时只允许以下官方 Chat Completions 目标：百炼兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1` 与精确允许的千问型号，以及火山方舟 `ark.cn-beijing.volces.com/api/v3` 与 `doubao-seed-2-1-lite-260915`、`doubao-seed-2-2-turbo-261215` 或 `deepseek-v4-1-flash-economy-261017`。不支持的地址、型号或 Responses 协议会在出网前拒绝。模型选项的 `supports_deep_thinking` 使用同一服务端策略。
 
 对于支持的目标，服务端强制发送千问 `enable_thinking=true/false` 或方舟 `thinking.type=enabled/disabled`，外部 `extra_body`、模型配置和普通聊天参数不能覆盖。关闭时保持原有默认关闭行为；普通聊天、流式调用和 Responses 不受影响。
 
