@@ -12,6 +12,7 @@ from app.ai.adapters.openai_compatible.protocol_chat_completions import (
     _is_dashscope_vision_thinking_model,
     execute_chat_via_chat_completions,
 )
+from app.ai.business_vision_policy import supports_deep_thinking
 from app.ai.types import ChatMessage
 
 pytestmark = pytest.mark.structural
@@ -115,6 +116,11 @@ def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
             True,
         ),
         (
+            "doubao-seed-2-2-turbo-261215",
+            "https://ark.cn-beijing.volces.com/api/v3",
+            True,
+        ),
+        (
             "deepseek-v4-1-flash-economy-261017",
             "https://ark.cn-beijing.volces.com/api/v3",
             True,
@@ -123,6 +129,16 @@ def test_dashscope_model_and_endpoint_are_exact(model, base_url, expected):
             "doubao-seed-2-1-lite-260915",
             "https://ark.cn-beijing.volces.com/api/v3/",
             True,
+        ),
+        (
+            "doubao-seed-2-2-turbo-261215",
+            "https://ark.cn-beijing.volces.com/api/v3/",
+            True,
+        ),
+        (
+            "doubao-seed-2-2-turbo-261215-latest",
+            "https://ark.cn-beijing.volces.com/api/v3",
+            False,
         ),
         (
             "doubao-seed-2-1-lite-260915-latest",
@@ -195,6 +211,28 @@ def test_volcengine_model_and_endpoint_are_exact(model, base_url, expected):
     assert is_supported(model, base_url) is expected
 
 
+@pytest.mark.parametrize(
+    ("base_url", "wire_api", "expected"),
+    [
+        ("https://ark.cn-beijing.volces.com/api/v3", "chat_completions", True),
+        ("https://ark.cn-beijing.volces.com/api/v3/", "chat_completions", True),
+        ("https://ark.cn-beijing.volces.com/api/v3", "responses", False),
+        ("https://other.example.test/api/v3", "chat_completions", False),
+    ],
+)
+def test_volcengine_thinking_capability_matches_protocol_and_endpoint(
+    base_url, wire_api, expected
+):
+    assert (
+        supports_deep_thinking(
+            model="doubao-seed-2-2-turbo-261215",
+            base_url=base_url,
+            wire_api=wire_api,
+        )
+        is expected
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("endpoint", "model", "expect_disabled"),
@@ -206,12 +244,22 @@ def test_volcengine_model_and_endpoint_are_exact(model, base_url, expected):
         ),
         (
             "https://ark.cn-beijing.volces.com/api/v3",
+            "doubao-seed-2-2-turbo-261215",
+            True,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3",
             "deepseek-v4-1-flash-economy-261017",
             True,
         ),
         (
             "https://ark.cn-beijing.volces.com/api/v3/",
             "doubao-seed-2-1-lite-260915",
+            True,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3/",
+            "doubao-seed-2-2-turbo-261215",
             True,
         ),
         (
@@ -341,6 +389,12 @@ async def test_internal_volcengine_vision_sends_top_level_thinking(
             False,
         ),
         (
+            False,
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "doubao-seed-2-2-turbo-261215",
+            False,
+        ),
+        (
             True,
             "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "qwen3.5-flash",
@@ -432,14 +486,16 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("ark", "model"),
+    ("ark", "model", "enabled"),
     [
-        (True, "doubao-seed-2-1-lite-260915"),
-        (True, "deepseek-v4-1-flash-economy-261017"),
-        (False, "qwen3.7-plus"),
+        (True, "doubao-seed-2-1-lite-260915", True),
+        (True, "doubao-seed-2-2-turbo-261215", True),
+        (True, "doubao-seed-2-2-turbo-261215", False),
+        (True, "deepseek-v4-1-flash-economy-261017", True),
+        (False, "qwen3.7-plus", True),
     ],
 )
-async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark, model):
+async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark, model, enabled):
     from app.ai.business_vision_policy import VISION_DEEP_THINKING
 
     requests: list[httpx.Request] = []
@@ -498,7 +554,7 @@ async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark, model):
         ],
         "extra_body": {"enable_thinking": False, "caller_option": "discard-me"},
     }
-    token = VISION_DEEP_THINKING.set(True)
+    token = VISION_DEEP_THINKING.set(enabled)
     try:
         await execute_chat_via_chat_completions(
             adapter=adapter,
@@ -512,7 +568,7 @@ async def test_internal_vision_deep_thinking_is_enabled_on_wire(ark, model):
 
     body = json.loads(requests[0].content)
     if ark:
-        assert body["thinking"] == {"type": "enabled"}
+        assert body["thinking"]["type"] == ("enabled" if enabled else "disabled")
         assert "enable_thinking" not in body
     else:
         assert body["enable_thinking"] is True
