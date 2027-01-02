@@ -29,11 +29,14 @@ if options["available"]:
 - `list_authorized_vision_models()` 返回选项列表。无可用选项时 `get_vision_model_options()` 返回 `available: false` 和 `no_authorized_vision_model`。预检复用已占用的连接，不提交或刷新调用方的待写改动。执行时会重新检查权限，以已提交的配置为准。
 - `analyze` 使用同一数据库引擎的独立会话，提交用量和审计，不提交调用方事务。网关用量结算不提前提交调用方事务；响应后的 TPM 校正失败不会截断日/月配额结算、成功审计和密钥计次。长耗时任务应先结束业务事务，避免占用连接等待模型返回。任务持久化、重试和结果的业务校验由调用方负责。
 
-## 百炼视觉识别
+## 业务视觉的深度思考
 
-`analyze` 的 `deep_thinking` 是严格布尔值，默认关闭。开启时只允许以下官方 Chat Completions 目标：百炼兼容地址 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1` 与精确允许的千问型号，以及火山方舟 `ark.cn-beijing.volces.com/api/v3` 与 `doubao-seed-2-1-lite-260915`、`doubao-seed-2-2-turbo-261215` 或 `deepseek-v4-1-flash-economy-261017`。不支持的地址、型号或 Responses 协议会在出网前拒绝。模型选项的 `supports_deep_thinking` 使用同一服务端策略。
+`analyze` 的 `deep_thinking` 只接受布尔值，默认关闭。模型选项的 `supports_deep_thinking` 和请求发送前的检查使用同一策略。只有以下官方 Chat Completions 地址和型号组合支持该开关。
 
-对于支持的目标，服务端强制发送千问 `enable_thinking=true/false` 或方舟 `thinking.type=enabled/disabled`，外部 `extra_body`、模型配置和普通聊天参数不能覆盖。关闭时保持原有默认关闭行为；普通聊天、流式调用和 Responses 不受影响。
+- 百炼支持 `dashscope.aliyuncs.com` 或 `llm-*.区域.maas.aliyuncs.com` 的 HTTPS `/compatible-mode/v1` 和允许的千问型号，服务端发送 `enable_thinking=true/false`。
+- 火山方舟支持 `https://ark.cn-beijing.volces.com/api/v3`，可带一个尾斜线。型号须精确匹配 `doubao-seed-2-1-lite-260915`、`doubao-seed-2-2-turbo-261215`、`deepseek-v4-1-flash-260910`、`deepseek-v4-1-flash-261017` 或 `deepseek-v4-1-flash-economy-261017`。省略参数或传入 `False` 时发送 `thinking.type=disabled`，传入 `True` 时发送 `thinking.type=enabled`。
+
+外部 `extra_body`、模型配置和普通聊天参数不能覆盖这些字段。在不支持的地址、型号或 Responses 协议上显式开启时，服务会在出网前拒绝请求。普通聊天和流式调用不受影响。
 
 ## 输入、输出和计量
 

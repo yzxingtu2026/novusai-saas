@@ -28,6 +28,8 @@ _VOLCENGINE_VISION_THINKING_MODELS = frozenset(
     {
         _VOLCENGINE_VISION_THINKING_MODEL,
         "doubao-seed-2-2-turbo-261215",
+        "deepseek-v4-1-flash-260910",
+        "deepseek-v4-1-flash-261017",
         "deepseek-v4-1-flash-economy-261017",
     }
 )
