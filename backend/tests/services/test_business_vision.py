@@ -538,6 +538,66 @@ def _gateway(service, monkeypatch, wire):
     return gateway
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "code", ["deepseek-v4-1-flash-260910", "deepseek-v4-1-flash-261017"]
+)
+@pytest.mark.parametrize(
+    ("wire", "options", "expected"),
+    [
+        ("chat_completions", {}, "disabled"),
+        ("chat_completions", {"deep_thinking": False}, "disabled"),
+        ("chat_completions", {"deep_thinking": True}, "enabled"),
+        ("responses", {}, None),
+    ],
+)
+async def test_ark_flash_vision_capability_and_sdk_request(
+    service, monkeypatch, code, wire, options, expected
+):
+    """#282: check the final SDK payload and reject retries on a transient 503."""
+    gateway = _gateway(service, monkeypatch, wire)
+    model = gateway._get_model.return_value
+    model.code = code
+    model.provider.base_url = "https://ark.cn-beijing.volces.com/api/v3/"
+    model.max_output_tokens = 4864
+    models = await service.list_authorized_vision_models()
+    requests = []
+
+    def receive(request):
+        requests.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(503, json={"error": {"message": "unavailable"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as http:
+        client = AsyncOpenAI(
+            api_key="synthetic", base_url=model.provider.base_url, http_client=http
+        )
+        monkeypatch.setattr(
+            "app.ai.adapters.openai_adapter.build_openai_client",
+            lambda **_kwargs: client,
+        )
+        if wire == "responses":
+            with pytest.raises(BusinessException):
+                await _analyze(service, deep_thinking=True)
+            assert requests == []
+        with pytest.raises(ProviderError):
+            await _analyze(service, max_tokens=8192, **options)
+
+    assert len(requests) == 1
+    path, body = requests[0]
+    assert body["model"] == code
+    assert "deep_thinking" not in body and "enable_thinking" not in body
+    if wire == "responses":
+        assert path == "/api/v3/responses"
+        assert "thinking" not in body
+        assert body["max_output_tokens"] == 4864
+    else:
+        assert path == "/api/v3/chat/completions"
+        assert body["thinking"] == {"type": expected}
+        assert body["max_tokens"] == 4864
+    assert models[0]["supports_deep_thinking"] is (wire == "chat_completions")
+    gateway.failover.get_fallback_model.assert_not_awaited()
+
+
 @pytest.mark.parametrize("wire", ["chat_completions", "responses"])
 @pytest.mark.parametrize("case", ["ok", "error", "missing_image"])
 @pytest.mark.asyncio
