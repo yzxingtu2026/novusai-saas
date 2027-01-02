@@ -212,6 +212,14 @@ def test_volcengine_model_and_endpoint_are_exact(model, base_url, expected):
 
 
 @pytest.mark.parametrize(
+    "model",
+    [
+        "doubao-seed-2-2-turbo-261215",
+        "deepseek-v4-1-flash-260910",
+        "deepseek-v4-1-flash-261017",
+    ],
+)
+@pytest.mark.parametrize(
     ("base_url", "wire_api", "expected"),
     [
         ("https://ark.cn-beijing.volces.com/api/v3", "chat_completions", True),
@@ -221,14 +229,10 @@ def test_volcengine_model_and_endpoint_are_exact(model, base_url, expected):
     ],
 )
 def test_volcengine_thinking_capability_matches_protocol_and_endpoint(
-    base_url, wire_api, expected
+    model, base_url, wire_api, expected
 ):
     assert (
-        supports_deep_thinking(
-            model="doubao-seed-2-2-turbo-261215",
-            base_url=base_url,
-            wire_api=wire_api,
-        )
+        supports_deep_thinking(model=model, base_url=base_url, wire_api=wire_api)
         is expected
     )
 
@@ -251,6 +255,31 @@ def test_volcengine_thinking_capability_matches_protocol_and_endpoint(
             "https://ark.cn-beijing.volces.com/api/v3",
             "deepseek-v4-1-flash-economy-261017",
             True,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "deepseek-v4-1-flash-260910",
+            True,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3/",
+            "deepseek-v4-1-flash-261017",
+            True,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "deepseek-v4-1-flash-260911",
+            False,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "deepseek-v4-1-flash-261017-latest",
+            False,
+        ),
+        (
+            "https://ark.cn-beijing.volces.com.example.test/api/v3",
+            "deepseek-v4-1-flash-260910",
+            False,
         ),
         (
             "https://ark.cn-beijing.volces.com/api/v3/",
@@ -395,6 +424,18 @@ async def test_internal_volcengine_vision_sends_top_level_thinking(
             False,
         ),
         (
+            False,
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "deepseek-v4-1-flash-260910",
+            False,
+        ),
+        (
+            False,
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "deepseek-v4-1-flash-261017",
+            False,
+        ),
+        (
             True,
             "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "qwen3.5-flash",
@@ -473,6 +514,7 @@ async def test_internal_vision_request_sends_fixed_thinking_flag_on_wire(
     assert len(requests) == 1
     body = json.loads(requests[0].content)
     if not internal:
+        assert "thinking" not in body
         assert body["enable_thinking"] is True
         assert body["caller_option"] == "discard-me"
     elif expect_disabled:
